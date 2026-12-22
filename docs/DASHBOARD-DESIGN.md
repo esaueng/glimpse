@@ -90,7 +90,7 @@ Everything needed to reopen a view is in the query string.
 ## App registry
 
 `GET /api/apps` supplies the switcher, names and colours. If it fails (most often
-because migration 0008 is pending), the three built-in apps still work on every
+because migration 0008 or 0009 is pending), the three built-in apps still work on every
 health and product page. Overview shows its earlier health view, and the other
 web analytics pages show the server's message, which names the fix, and a retry.
 

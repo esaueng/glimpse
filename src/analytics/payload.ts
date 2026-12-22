@@ -11,7 +11,14 @@ import {
 } from "./contract";
 import { cleanText, isCredentialName } from "./text";
 
-const URL_MAX = 2048;
+// The longest URL the tracker sends has 5,818 characters: scheme, host and port 267, path 1,000,
+// five campaign names 51, and their values 5 x 100 at up to 9 characters each when encoded.
+const URL_MAX = 6144;
+// Cleaning takes time that grows with the square of the length, so the parts keep the tracker's own
+// limits: everything before the query, and each decoded campaign field.
+const PAGE_MAX = 1300,
+  TAG_MAX = 100,
+  TAGS = ["utm_source", "utm_medium", "utm_campaign", "ref", "source"];
 type Raw = Record<string, unknown>;
 const record = (value: unknown): value is Raw => !!value && typeof value === "object" && !Array.isArray(value);
 const only = (value: Raw, keys: readonly string[]) => Object.keys(value).every((key) => keys.includes(key));
@@ -51,6 +58,12 @@ const validDetails = (d: unknown): d is DetailedPayload =>
   optional(d.a, /^[\w .+()-]{1,40}$/) &&
   validProps(d.p);
 
+function parsePage(url: unknown): URL | null {
+  if (typeof url !== "string" || url.length > URL_MAX || url.split("?", 1)[0]!.length > PAGE_MAX || !URL.canParse(url)) return null;
+  const page = new URL(url);
+  return TAGS.every((name) => (page.searchParams.get(name) ?? "").length <= TAG_MAX) ? page : null;
+}
+
 export function parseEvent(body: string): (TrackPayload & { page: URL }) | null {
   const p = parse(body);
   if (
@@ -62,14 +75,12 @@ export function parseEvent(body: string): (TrackPayload & { page: URL }) | null 
     typeof p.n !== "string" ||
     !/^\P{Cc}{1,60}$/u.test(p.n) ||
     !p.n.trim() ||
-    typeof p.u !== "string" ||
-    p.u.length > URL_MAX ||
     (p.r !== undefined && (typeof p.r !== "string" || p.r.length > URL_MAX || !URL.canParse(p.r))) ||
-    (p.d !== undefined && !validDetails(p.d)) ||
-    !URL.canParse(p.u)
+    (p.d !== undefined && !validDetails(p.d))
   )
     return null;
-  return { ...(p as unknown as TrackPayload), page: new URL(p.u) };
+  const page = parsePage(p.u);
+  return page && { ...(p as unknown as TrackPayload), page };
 }
 
 export function parseForget(body: string): ForgetPayload | null {

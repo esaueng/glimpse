@@ -27,6 +27,20 @@ describe("scrub", () => {
     expect(scrub("  ")).toBeNull();
     expect(scrub({})).toBeNull();
   });
+  it("removes any word after a credential label, because error text contains real ones", () => {
+    for (const [text, clean] of [
+      ["Invalid token abc", "Invalid [secret]"],
+      ["wrong password letmein for user", "wrong [secret] for user"],
+      ["Password reset failed", "[secret] failed"],
+      ["key  =  value", "[secret]"],
+      ["user-key abc", "user-[secret]"],
+      ["auth Bearer abcdef", "[secret] abcdef"],
+      ["password token abc", "[secret] abc"],
+      ["key =", "[secret]"],
+      ["bad key ", "bad key"],
+    ])
+      expect(scrub(text), text).toBe(clean);
+  });
   it("keeps only stack frames, with file names and no query strings", () => {
     expect(
       frames(

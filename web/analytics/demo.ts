@@ -645,12 +645,16 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
   };
   const keptFrom = (days: number) => isoDay(new Date(clock - (days - 1) * DAY)),
     detailedOnly = (q: Pick<Query, "filters">) => q.filters.some((f) => (DETAILED_DIMENSIONS as readonly Dimension[]).includes(f.dim));
-  const summary = (scope: Visit[], q: Pick<Query, "from" | "to" | "filters">) => {
+  const summary = (scope: Visit[], q: Query) => {
     const count = counted(q.filters),
       before = comparisonOf(q, now),
-      // Apps with data for the whole earlier period. An app with visits now but not then would
-      // show growth that never happened, and so would days whose details are already erased.
-      complete = new Set(scope.filter((v) => v.day <= before.from).map((v) => v.app)),
+      // Apps known for the whole earlier period: these have had visits since the day they were added.
+      // A newer app would show growth that never happened, and so would days whose details are erased.
+      complete = new Set(
+        apps
+          .filter((a) => (q.app === "all" || a.id === q.app) && a.lastSeen !== null && a.createdAt.slice(0, 10) <= before.from)
+          .map((a) => a.id),
+      ),
       current = select(scope, q),
       kept = before.from >= keptFrom(detailedOnly(q) ? DETAILED_RETENTION_DAYS : BASIC_RETENTION_DAYS),
       earlier =
@@ -723,15 +727,14 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
       }),
     overview: (range, signal) =>
       answer(signal, () => {
-        const q = { ...range, filters: [] },
-          byApp = new Map<string, Visit[]>(apps.map((a) => [a.id, []]));
+        const byApp = new Map<string, Visit[]>(apps.map((a) => [a.id, []]));
         for (const v of visits()) byApp.get(v.app)!.push(v);
         return {
           ...range,
           granularity: range.from === range.to ? "hour" : "day",
           comparison: comparisonOf(range, now),
           apps: apps.map((a): OverviewApp => {
-            const s = summary(byApp.get(a.id)!, q);
+            const s = summary(byApp.get(a.id)!, { ...range, app: a.id, filters: [] });
             return { id: a.id, totals: s.totals, previous: s.previous, series: s.series, live: s.live };
           }),
           receivedAt: iso,

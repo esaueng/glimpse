@@ -331,7 +331,7 @@ leaves Glimpse that way.
 
 **Status: written 22 December 2026, awaiting the owner's review.** It describes the design in
 [ADR 0002](decisions/0002-general-purpose-analytics.md), which is Proposed, and the code beside
-it. Nothing is collected until migration `0008_web_analytics.sql` is applied, `/t` is opened and
+it. Nothing is collected until migrations `0008_web_analytics.sql` and `0009_first_visit.sql` are applied, `/t` is opened and
 an app has a hostname; see the [rollout checklist](ROADMAP.md#web-analytics-rollout). This is a
 technical review, not legal advice.
 
@@ -347,7 +347,7 @@ recognises a visitor within a UTC day, and with an opt-in recognises a browser o
 | Source | Channel, source name, referring hostname, `utm_medium`, `utm_campaign` | Same |
 | Visitor | Country, browser, system and device class, without versions; a daily hash of IP address and user agent | Same, but the daily hash is made from the random ID instead |
 | Event | Name, page path, UTC day and hour | Also the exact time, up to 10 properties and the random ID |
-| In the browser | Nothing | One `localStorage` entry: the random ID, the consent version and the time of the choice |
+| In the browser | Nothing | One `localStorage` entry: the random ID, the consent version and the time of the choice. After an opt-out, the ID and the time of the opt-out until the deletion is confirmed |
 
 The detailed switch is off for a new app unless the owner turns it on. The Worker drops detailed
 fields when either condition fails, and a database `CHECK` refuses a basic row that holds one.
@@ -361,13 +361,21 @@ input. With `data-hash`, the route in the fragment counts as part of the path.
 **Replaced before storage:** path segments that look like an ID, long token, long number, IP address
 or email address become `:id`. Event names, campaign fields and property text are scrubbed of
 the same kinds of values, and properties named like a credential are dropped. Percent-encoded values
-are recognised too.
+are recognised too. A value assigned with `=` or `:` to a word such as `password`, `token` or `key` is always replaced; after a
+space, the next word is replaced only when it looks like a secret, so that "Password reset" stays readable.
+Any other secret after a space is therefore stored as sent, for every visitor: plain words and passphrases ("password
+letmein"), many codes made only of letters, short or grouped numbers ("password 14-02-1987"), and a word joined to a number by
+punctuation ("password Summer-2024"). [INSTALL.md](INSTALL.md#custom-events) lists the patterns. The issue inbox is
+stricter and replaces any word there.
 
 ### Data flow
 
 1. The page loads `/t/script.js` from Glimpse. It is the same file for everyone and sets no cookie.
 2. For each pageview or event the browser sends the site key, event name, page address (path
    and campaign fields only), the referring origin and, after opt-in, the details to `/t/event`.
+   Every four minutes while a page is visible and in use, and when it is left, the browser sends the same with the name
+   `engagement` and without the referring origin. This says that the page was in use, not what the person did, and moves
+   only the visit's last activity.
    No cookies or credentials are sent. As with every request, Cloudflare and the Worker also
    receive the IP address, user agent and `Origin`.
 3. The Worker drops the event when a privacy signal is set, the hostname is not registered, the app
@@ -407,26 +415,29 @@ deletes it, or else the daily job at 03:31 UTC.
 | Detailed fields (random ID, language, screen, version, region, exact event times, properties) | 90 UTC days, today included. Then they are erased and the visit stays as a basic visit until day 180 |
 | Salt | Its own UTC day, until the deletion described above |
 | Mark of an erased ID (SHA-256 of app and ID) | One day, until the next daily job |
-| Apps and their settings | Until deleted |
+| Apps and their settings, with the UTC day of each app's first visit | Until the app is deleted. That day stays when the visit itself expires or is erased; it says nothing about who visited |
 
 The daily job does this, and reads leave out expired visits and expired details even when the job is late. The job
 does not run on Preview.
 
 ### Withdrawal and erasure
 
-- `glimpse.optOut()` removes the choice and ID from the browser, then deletes from the live
+- `glimpse.optOut()` ends detailed collection in that browser at once, then deletes from the live
   database every visit and event stored for that ID. Later events are basic. A short-lived hash of
   the erased ID stops events still on their way from being stored.
+- The browser keeps the ID until the deletion is confirmed, and uses it only to ask again, on every
+  page with the script and every `optOut()` call. After 90 days, when the database no longer holds the ID, the next
+  visit removes the entry whatever the answer. That page still asks, in case the device's clock was wrong.
 - It works with a privacy signal on, while the app is paused and after its hostname was removed. Knowing the
   random ID and the current site key is the only authorization. The answer is a failure when the key is unknown.
 - **Not reachable by an opt-out:** visits before the opt-in; what remains as basic after 90 days, because the ID has gone; and rows whose ID the
-  browser has lost, through a failed request, cleared browser data or a replaced site key.
+  browser has lost, through cleared browser data, a replaced site key, or a failed request that storage could not keep.
 - Basic data cannot be erased for one person, because Glimpse has no way to find it.
 - Deleting an app deletes its visits and events. The three built-in apps can be paused but not deleted.
 
 ### Global Privacy Control and Do Not Track
 
-Both stop both levels. The script sends nothing and refuses an opt-in; the Worker also drops
+Both stop both levels. The script sends nothing, apart from a deletion request that is still unconfirmed, and refuses an opt-in; the Worker also drops
 events with `Sec-GPC: 1` or `DNT: 1` before reading them. The browser still loads the script. A
 withdrawal is always honoured.
 
@@ -449,8 +460,10 @@ withdrawal is always honoured.
 - **Small numbers.** Exact start times, a rare country and an unusual page can single out a visit
   in a small app. The database also keeps the order of events within a basic visit. There is no
   minimum count. Dashboard access is limited to the owner and agents the owner connects.
-- **What sites send.** Glimpse cannot recognise a name in a path, event name, campaign or property.
-  Sites must not put personal data there.
+- **What sites send.** Glimpse cannot recognise a name in a path, event name, campaign or property,
+  nor every secret: after a space, one that matches none of the listed patterns is stored as sent, such as a plain word, a
+  letter-only code, a short or grouped number, or a word joined to a number by punctuation. Sites must not put personal
+  data or secrets there.
 - **Accuracy.** Anyone can imitate a browser and send events with the public site key. Ad blockers and privacy
   signals reduce the counts. Opted-in visitors are not a sample of everyone.
 

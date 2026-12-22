@@ -17,7 +17,11 @@ const rows: [string, ReactNode, ReactNode][] = [
     "Also event details, returning visits, journeys with times, language, screen size, app version and region",
   ],
   ["Time", "The hour of each event; start and end of the visit", "The exact time"],
-  ["Stored in the browser", "Nothing", "The opt-in choice and the random ID"],
+  [
+    "Stored in the browser",
+    "Nothing",
+    "The opt-in choice, its time and the random ID. After opting out, the ID and the time of the opt-out stay only until the deletion is confirmed",
+  ],
   [
     "Kept for",
     `${BASIC_RETENTION_DAYS} days`,

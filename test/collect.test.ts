@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { acquisition } from "../src/analytics/acquisition";
 import { isBot, parseAgent } from "../src/analytics/agent";
+import { track } from "../src/analytics/collect";
 import { CONSENT_VERSION } from "../src/analytics/contract";
 import { hostMatches, normalizeHost } from "../src/analytics/hosts";
 import { cleanPath } from "../src/analytics/paths";
@@ -20,6 +22,38 @@ const KEY = "gl_00112233445566aa",
   PERSON = "3f2a9c1e-1b2c-4d5e-8f90-123456789abc",
   OTHER = "4f2a9c1e-1b2c-4d5e-8f90-123456789abc",
   IP = "203.0.113.77";
+
+// The longest things the real script can send: the longest hostname with a port, a path and campaign
+// fields it has to cut, and details whose text grows most in JSON.
+const LONGEST_HOST = `${["a", "b", "c"].map((c) => c.repeat(63)).join(".")}.${"d".repeat(49)}.example.org:65535`,
+  LONG_TAG = "日".repeat(100);
+/** The bodies the tracker sends for a custom event and then a pageview on such a page. */
+function longestBodies(hash: boolean, value = "\ud83d"): string[] {
+  const bodies: string[] = [],
+    query = new URLSearchParams({ utm_source: `${"日".repeat(99)}🎉`, utm_medium: LONG_TAG, utm_campaign: `${LONG_TAG} and more`, ref: LONG_TAG, source: LONG_TAG, other: LONG_TAG }),
+    // The cut falls inside an emoji. Browsers encode the hash, but the script does not rely on it.
+    route = `${"日".repeat(998)}🎉${"x".repeat(500)}`,
+    location = { protocol: "https:", host: LONGEST_HOST, hostname: LONGEST_HOST.split(":")[0], search: `?${query}`, pathname: hash ? "/" : `/${encodeURIComponent("日".repeat(998))}`, hash: hash ? `#/${route}` : "" };
+  const page: Record<string, unknown> = {
+    location,
+    navigator: { language: "deu-abcdefgh-abcdefgh-abcdefgh" },
+    innerWidth: 1280,
+    document: { currentScript: { src: "https://glimpse.test/t/script.js", dataset: { site: KEY, manual: "", version: "1".repeat(50), ...(hash && { hash: "" }) } }, referrer: `https://${LONGEST_HOST}/`, addEventListener() {} },
+    addEventListener() {},
+    setInterval() {},
+    localStorage: { getItem: () => JSON.stringify({ c: CONSENT_VERSION, id: PERSON }) },
+    fetch: (_url: URL, init: { body: string }) => (bodies.push(init.body), Promise.resolve({ ok: true })),
+    URL,
+    URLSearchParams,
+  };
+  page.window = page;
+  runInNewContext(readFileSync("public/t/script.js", "utf8"), page);
+  const glimpse = page.glimpse as (name: string, props?: Record<string, string>) => void,
+    props = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${"k".repeat(38)}${10 + i}`, value.repeat(200)]));
+  glimpse("\ud83d".repeat(80), props);
+  glimpse("pageview", props);
+  return bodies;
+}
 
 describe("hostnames", () => {
   it("accepts names, pasted URLs and subdomain wildcards", () => {
@@ -114,6 +148,15 @@ describe("paths", () => {
       ["/a;jsessionid=ABC123/b", "/a/b"],
       ["/bad/%E0%A4%A", "/bad/%E0%A4%A"],
       ["/a%2Fb", "/a%2Fb"],
+      ["/docs/key%20concepts", "/docs/key concepts"],
+      ["/docs/auth%20flow", "/docs/auth flow"],
+      ["/help/Password%2520reset", "/help/Password reset"],
+      ["/docs/key%C2%A0concepts", "/docs/key\u00a0concepts"],
+      ["/reset/token%20abc123def", "/reset/:id"],
+      ["/reset/token%09abc123def", "/reset/:id"],
+      ["/reset/password%C2%A0hunter2", "/reset/:id"],
+      ["/reset/password%3A%20letmein", "/reset/:id"],
+      ["/reset/bearer%20abcdef", "/reset/:id"],
     ])
       expect(cleanPath(path!), path).toBe(clean);
     expect(cleanPath("/word".repeat(200))).toHaveLength(300);
@@ -137,10 +180,88 @@ describe("text", () => {
     ])
       expect(cleanText(text!, 60), text).toBe(clean);
   });
+  it("ends the text at a word of more than 1000 characters", () => {
+    expect(cleanText(`go ${"a.".repeat(600)} password hunter2`, 60)).toBe("go [id]");
+  });
   it("replaces identifiers in property text", () => {
     for (const id of [["sk", "live", "51Habcdefghijklmnop"].join("_"), "AKIAIOSFODNN7EXAMPLE", "abcDEF123ghiJKL456mnoPQR", "user1234567", PERSON, "12345"])
       expect(cleanText(`for ${id} only`, 120, true), id).toBe("for [id] only");
     for (const words of ["step", "1.4.0-beta", "2026-12-22", "/docs/getting-started", "1920x1080", "Export as STEP (AP214)"]) expect(cleanText(words, 120, true)).toBe(words);
+  });
+  it("keeps ordinary names with a word such as password, token or key", () => {
+    const names = [
+      "Password reset", "Password changed", "Token created", "Token revoked", "Key pressed", "Auth success", "Auth failed", "Secret found", "API key created",
+      "API key deleted", "key accounts", "key accounts-2026", "key accounts-q4", "key 2", "Token v2", "Token v1.2.3", "Key F5", "Key Ctrl+S", "Key ArrowLeft",
+      "Auth GitHub", "Auth GitHubHTTPS", "Auth JavaScript", "KEY CONFIGURATION", "Token $SOL", "key OpenStreetMap", "Password reset: step 2", "Password reset!", "password token key", "Key größer", "Token создан",
+      "Key 2026年12月の設定", "key caf%C3%A9", "Token %D1%81%D0%BE%D0%B7%D0%B4%D0%B0%D0%BD", "Password%20reset",
+    ];
+    for (const strict of [false, true]) {
+      for (const name of names) expect(cleanText(name, 60, strict), name).toBe(name);
+      expect(new Set(names.map((name) => cleanText(name, 60, strict))).size).toBe(names.length);
+    }
+    // INSTALL.md and PRIVACY.md name these limits: nothing tells such secrets from words.
+    for (const missed of ["password letmein", "password letmein!", "password Summer-2024", "password 8245", "password 14-02-1987", "token qwzxkvbnmasdfghj", "key OVYZF-WXSCN-CJWGB"])
+      expect(cleanText(missed, 60, true), missed).toBe(missed);
+    expect(cleanText("Password \t reset", 60)).toBe("Password reset");
+    expect(cleanText("Password\u00a0reset", 60)).toBe("Password reset");
+  });
+  it("replaces what looks like a secret after such a word", () => {
+    for (const [text, clean] of [
+      ["password hunter2", "[secret]"],
+      ["Login password hunter2 failed", "Login [secret] failed"],
+      ["Password reset2", "[secret]"],
+      ["secret santa2026", "[secret]"],
+      ["token abcDEFghiJKL", "[secret]"],
+      ["token hQzTTmbWkeRp", "[secret]"],
+      ["key AB12-CD34-EF56", "[secret]"],
+      ["key AKIAIOSFODNN7EXAMPLE", "[secret]"],
+      ["password pa$$word", "[secret]"],
+      ["token YWJjZGVmZw==", "[secret]"],
+      ["password пароль1", "[secret]"],
+      ['token "abc123def"', "[secret]"],
+      ["password BvNnCmRE", "[secret]"],
+      ["key 1234-5678-9012-3456", "[secret]"],
+      // Access keys and Base32 secrets do not always hold a digit. Invented, and split for the secret scan.
+      ["key AKIA" + "ROKUMEXSFPAMVEER", "[secret]"],
+      ["key JBSWYDPEHPKPXPAB", "[secret]"],
+      ["Bearer abcdef", "[secret]"],
+      ["auth bearer abcdef", "auth [secret]"],
+      // An explicit assignment is replaced whatever the value looks like.
+      ["password: hunter2", "[secret]"],
+      ["auth: login", "[secret]"],
+      ["Key=F5", "[secret]"],
+      ["key  =  value", "[secret]"],
+      ["user-key : value", "user-[secret]"],
+      ["password %3Dletmein", "[secret]"],
+      ["password\u00a0=\u00a0letmein", "[secret]"],
+      // Any whitespace, encoding or a label before the label.
+      ["password   hunter2", "[secret]"],
+      ["password\thunter2", "[secret]"],
+      ["password\u00a0hunter2", "[secret]"],
+      ["password\u2003hunter2", "[secret]"],
+      ["password%20hunter2", "[secret]"],
+      ["password hunter%32", "[secret]"],
+      ["password token abc123def", "password [secret]"],
+      // The later rules still see the next word.
+      ["Password jane@example.com", "Password [email]"],
+      ["Token for 203.0.113.9", "Token for [ip]"],
+      ["Key 203.0.113.9", "[secret]"],
+      ["Password reset 123456", "Password reset [n]"],
+      ["auth 123456", "[secret]"],
+      [`Token created ${PERSON}`, "Token created [id]"],
+      ["key concepts/3f2a9c1e1b2c4d5e8f90", "[secret]"],
+    ])
+      for (const strict of [false, true]) expect(cleanText(text!, 60, strict), text).toBe(clean);
+    expect(cleanProps({ note: "password hunter2", step: "Password reset" })).toBe('{"note":"[secret]","step":"Password reset"}');
+  });
+  it("cleans long hostile text quickly", () => {
+    for (const part of ["key ", "key  ", "password token ", "key=", "key a1", "key%20", "token abcDEF ", "key $a", "Aa", "a-", "1.", `${"a.".repeat(490)} `]) {
+      const text = part.repeat(16384 / part.length),
+        start = performance.now();
+      cleanText(text, 100, true);
+      cleanPath(`/${text}`);
+      expect(performance.now() - start, part).toBeLessThan(250);
+    }
   });
   it("recognises property names that suggest a credential", () => {
     for (const name of [
@@ -240,6 +361,25 @@ describe("payload validation", () => {
     expect(parseEvent("{")).toBeNull();
     expect(parseEvent(`{"v":1,"k":"${KEY}","n":"a","u":"https://a.example/","d":{"c":1,"id":"${PERSON}","p":{"a":1e999}}}`)).toBeNull();
   });
+  it("accepts the longest event the tracker can send, and little more", () => {
+    for (const hash of [false, true])
+      // A control character and half an emoji both take six bytes in JSON.
+      for (const value of ["\u0001", "\ud83d"])
+        for (const body of longestBodies(hash, value)) {
+          const event = parseEvent(body)!;
+          expect(event, `${hash} ${body.length}`).not.toBeNull();
+          expect(event.page.searchParams.get("utm_campaign")).toBe(LONG_TAG);
+          expect(event.page.searchParams.get("source")).toBe(LONG_TAG);
+          expect(event.page.searchParams.get("utm_source")).toBe(`${"日".repeat(99)}\ufffd`);
+        }
+    // The cleaning of a path or field takes longer than its length suggests, so each has its own limit.
+    const url = (path: number, tag: number) => ({ ...good, u: `${good.u}${"a".repeat(path)}?utm_campaign=${"b".repeat(tag)}` });
+    expect(parses(url(1000, 100))).toBe(true);
+    expect(parses(url(1400, 100))).toBe(false);
+    expect(parses(url(1000, 101))).toBe(false);
+    expect(parses({ ...good, u: `https:\\\\app.example.com\\${"a".repeat(1400)}` })).toBe(false);
+    expect(parses({ ...good, u: `${good.u}?x=${"a".repeat(6200)}` })).toBe(false);
+  });
   it("scrubs property text and drops credentials", () => {
     expect(JSON.parse(cleanProps({ note: "mail jane@example.com", plan: "pro", seats: 3, password: "hunter2", empty: " " })!)).toEqual({
       note: "mail [email]",
@@ -324,7 +464,7 @@ describe("tracking service", () => {
     );
     db = await mf.getD1Database("DB", "glimpse");
     await applyMigrations(db);
-    await applyMigrations(await mf.getD1Database("DB", "pending"), MIGRATION_FILES.filter((f) => f !== "0008_web_analytics.sql"));
+    await applyMigrations(await mf.getD1Database("DB", "pending"), MIGRATION_FILES.filter((f) => !["0008_web_analytics.sql", "0009_first_visit.sql"].includes(f)));
     const insert = "INSERT INTO apps(id,name,site_key,hosts,color,detailed,created_at) VALUES(?,?,?,?,?,?,?)";
     await db.prepare(insert).bind("web", "Web", KEY, '["app.example.com","*.example.org"]', "blue", 1, "2026-12-01T00:00:00Z").run();
     await db.prepare(insert).bind("plain", "Plain", PLAIN, '["app.example.com","localhost"]', "green", 0, "2026-12-01T00:00:00Z").run();
@@ -512,6 +652,77 @@ describe("tracking service", () => {
     expect(await events()).toHaveLength(1);
   });
 
+  it("keeps long work on one page in one visit", async () => {
+    const wait = (seconds: number) => db.exec(`UPDATE visits SET started=started-${seconds}, last=last-${seconds}`);
+    await event({ r: "https://news.ycombinator.com" });
+    // The tracker reports every four minutes of use.
+    for (let i = 0; i < 11; i++) {
+      await wait(240);
+      expect(await event({ n: "engagement" })).toBe(202);
+    }
+    await wait(60);
+    await event({ n: "Export finished" });
+    const [visit, ...more] = await visits();
+    expect(more).toEqual([]);
+    expect(visit).toMatchObject({ pageviews: 1, events: 1, source: "Hacker News", channel: "Organic social" });
+    expect((visit!.last as number) - (visit!.started as number)).toBeGreaterThanOrEqual(45 * 60);
+    expect((visit!.last as number) - (visit!.started as number)).toBeLessThan(46 * 60);
+  });
+
+  // The limits that INSTALL.md states for reports of use.
+  it("ends a visit at 00:00 UTC and never starts one from a report of use", async () => {
+    const at = (time: string, n: string) =>
+      track(
+        new Request(`${origin}/t/event`, { method: "POST", headers: headers(), body: JSON.stringify({ v: 1, k: KEY, n, u: `${site}/` }) }),
+        { DB: db } as never,
+        new Date(time),
+      );
+    const rows = async () => (await all("SELECT day, last-started AS seconds, pageviews, events FROM visits ORDER BY started")).map((r) => Object.values(r));
+    await at("2026-12-21T23:50:00Z", "pageview");
+    for (const time of ["2026-12-21T23:58:00Z", "2026-12-22T00:02:00Z", "2026-12-22T00:06:00Z"]) expect((await at(time, "engagement")).status).toBe(202);
+    expect(await rows()).toEqual([["2026-12-21", 480, 1, 0]]);
+    await at("2026-12-22T00:10:00Z", "Export");
+    // A break of more than 30 minutes ends it too.
+    await at("2026-12-22T00:45:00Z", "engagement");
+    expect(await rows()).toEqual([["2026-12-21", 480, 1, 0], ["2026-12-22", 0, 0, 1]]);
+  });
+
+  it("stores the campaign of the longest event the tracker can send", async () => {
+    for (const hash of [false, true]) {
+      await db.exec("DELETE FROM visits");
+      await db.exec("DELETE FROM events");
+      for (const body of longestBodies(hash)) expect(await event({}, { Origin: `https://${LONGEST_HOST}` }, { body }), `${hash} ${body.length}`).toBe(202);
+      const stored = await visits();
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({ pageviews: 1, events: 1, person: PERSON, campaign: LONG_TAG, medium: LONG_TAG, source: `${"日".repeat(99)}\ufffd` });
+      expect(stored[0]!.entry).toBe(`/${"日".repeat(hash ? 299 : 111)}`);
+    }
+  });
+
+  it("records the day of an app's first stored visit once", async () => {
+    const first = async (id = "web") => (await all(`SELECT first_day FROM apps WHERE id='${id}'`))[0]!.first_day;
+    await db.exec("UPDATE apps SET first_day=NULL");
+    // None of these stores a visit.
+    expect(await event({ n: "engagement" })).toBe(202);
+    expect(await event({ k: "gl_ffffffffffffffff" })).toBe(403);
+    expect(await forget()).toBe(202);
+    expect(await event({ d: d() })).toBe(202);
+    expect([await visits(), await first()]).toEqual([[], null]);
+    await event();
+    expect([await first(), await first("plain")]).toEqual([today, null]);
+    // Neither later visits nor erasure, retention or a pause move it.
+    await db.exec("UPDATE apps SET first_day='2026-01-02' WHERE id='web'");
+    await event({ d: { ...d(), id: OTHER } });
+    await forget({ id: OTHER });
+    await db.exec("DELETE FROM visits");
+    await db.exec("UPDATE apps SET collecting=0");
+    await event();
+    await db.exec("UPDATE apps SET collecting=1");
+    await event();
+    expect(await visits()).toHaveLength(1);
+    expect(await first()).toBe("2026-01-02");
+  });
+
   it("refuses wrong, missing and lookalike origins the same way as an unknown key", async () => {
     for (const bad of ["https://evil.example", "https://app.example.com.evil.example", "https://example.org", "null", "https://www.app.example.com"])
       expect(await event({}, { Origin: bad }), bad).toBe(403);
@@ -528,7 +739,7 @@ describe("tracking service", () => {
   it("rejects malformed and oversized bodies", async () => {
     expect(await event({ extra: true })).toBe(400);
     expect(await event({}, {}, { body: "{" })).toBe(400);
-    expect(await event({}, {}, { body: " ".repeat(4097) })).toBe(413);
+    expect(await event({}, {}, { body: " ".repeat(16385) })).toBe(413);
     expect(await event({ n: "password" })).toBe(202);
   });
 

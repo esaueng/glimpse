@@ -9,7 +9,10 @@
     local = /^(localhost|127[.\d]+|0\.0\.0\.0|\[::1\])$|\.local(host)?$/.test(loc.hostname) || loc.protocol === 'file:',
     off = !key || n.globalPrivacyControl || n.doNotTrack === '1' || (local && !('local' in data)),
     arrival = (/^[\w-]+:\/\/[^/?#]+/.exec(d.referrer) || [])[0], referrer = arrival,
-    sent = Promise.resolve(), lastPage, visibleSince = Date.now();
+    sent = Promise.resolve(), lastPage, reported = Date.now(), active = 0, MINUTE = 60000,
+    // IDs opted out of whose erasure is not confirmed yet. Each has its own entry, so two tabs
+    // never overwrite each other's. `unsaved` holds those that only this page still knows.
+    waiting = store + ':erase:', unsaved = [];
 
   // Re-read for every event, so other tabs follow an opt-in or opt-out at once.
   function saved() {
@@ -26,6 +29,42 @@
       method: 'POST', mode: mode, credentials: 'omit', keepalive: true,
       referrerPolicy: 'strict-origin', body: JSON.stringify(body)
     });
+  }
+
+  function pending() {
+    var ids = unsaved.slice(), now = Date.now();
+    try {
+      Object.keys(localStorage).forEach(function (name) {
+        if (name.indexOf(waiting)) return;
+        var at = parseFloat(localStorage.getItem(name)), id = name.slice(waiting.length);
+        ids.push(id);
+        // After 90 days the server has erased the ID by itself. The clock may have been wrong, so
+        // this page still asks.
+        if (at < now - 90 * 1440 * MINUTE) {
+          unsaved.push(id);
+          return localStorage.removeItem(name);
+        }
+        // An unreadable or future time starts again, so that it does end.
+        if (!(at <= now)) localStorage.setItem(name, now);
+      });
+    } catch (e) {}
+    return ids;
+  }
+  // Resolves to whether the server confirmed. Never rejects.
+  function forget(id) {
+    return new Promise(function (done) {
+      done(post('forget', { v: 1, k: key, id: id }, 'cors'));
+    }).then(function (r) { return r.ok; }).catch(function () { return false; });
+  }
+  // Resolves to true when no erasure is left to confirm.
+  function erase(ids) {
+    return Promise.all(ids.map(function (id) {
+      return forget(id).then(function (ok) {
+        if (!ok) return;
+        unsaved = unsaved.filter(function (other) { return other !== id; });
+        try { localStorage.removeItem(waiting + id); } catch (e) {}
+      });
+    })).then(function () { return !pending().length; });
   }
 
   function pagePath() {
@@ -89,20 +128,20 @@
       return optedIn();
     } catch (e) { return false; }
   };
-  // Resolves to true once the server has deleted everything stored for this browser's ID.
+  // Resolves to true once the server has deleted everything stored for this browser's ID. Until
+  // then the ID waits in storage, and every page load and every call here asks again.
   glimpse.optOut = function () {
-    var id = (saved() || {}).id;
+    var id = (saved() || {}).id, ids;
     try { localStorage.removeItem(store); } catch (e) {}
-    if (!id) return Promise.resolve(true);
-    function forget() {
-      try {
-        return post('forget', { v: 1, k: key, id: id }, 'cors').then(function (r) { return r.ok; }, function () { return false; });
-      } catch (e) { return false; }
-    }
+    if (id) try { localStorage.setItem(waiting + id, Date.now()); } catch (e) { unsaved.push(id); }
+    ids = pending();
+    if (!ids.length) return Promise.resolve(true);
     // Now, in case the page closes, and again after every event that was already on its way.
-    return Promise.all([forget(), sent.then(forget)]).then(function (r) { return r[1]; });
+    ids.forEach(forget);
+    return sent.then(function () { return erase(ids); });
   };
   w.glimpse = glimpse;
+  erase(pending());
 
   if (!off && !('manual' in data)) {
     page();
@@ -117,9 +156,29 @@
     // Restored from the back/forward cache: the person is looking at the page again.
     w.addEventListener('pageshow', function (e) { if (e.persisted) { lastPage = null; page(); } });
   }
-  d.addEventListener('visibilitychange', function () {
-    if (d.visibilityState === 'hidden' && Date.now() - visibleSince > 5000) send('engagement');
-    visibleSince = Date.now();
-  });
+  // Time on the page: reported on leaving, and every few minutes of use, because a visit ends
+  // after 30 minutes without news.
+  function engaged() {
+    if (Date.now() - reported <= 5000) return;
+    send('engagement');
+    reported = Date.now();
+    active = 0;
+  }
+  if (!off) {
+    // Not scroll: pages also scroll by themselves.
+    ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach(function (type) {
+      // Capturing, because editors and games often stop these events.
+      w.addEventListener(type, function () { active = Date.now(); }, { passive: true, capture: true });
+    });
+    d.addEventListener('visibilitychange', function () {
+      if (d.visibilityState === 'hidden') engaged();
+      reported = Date.now();
+      active = 0;
+    });
+    // After sleep the timer fires late, and use from before it says nothing about now.
+    setInterval(function () {
+      if (d.visibilityState === 'visible' && Date.now() - active < 5 * MINUTE) engaged();
+    }, 4 * MINUTE);
+  }
   ((prior && prior.q) || []).forEach(function (args) { send(args[0], args[1]); });
 })(window, document);

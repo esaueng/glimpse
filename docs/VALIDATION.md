@@ -23,7 +23,7 @@ Last recorded production check: **16 October 2026 UTC**.
   unverified. The public demo's current deployment is also not recorded. See
   [roadmap open items](ROADMAP.md#open-rollout-and-verification-items).
 - **Checked locally only:** web analytics ([22 December 2026](#web-analytics-local-checks--22-december-2026)).
-  It is not deployed, and no application of migration `0008_web_analytics.sql` is recorded.
+  It is not deployed, and no application of migration `0008_web_analytics.sql` or `0009_first_visit.sql` is recorded.
 - **Still unverified:** account-permission expiry and withdrawal propagation,
   retention cron execution, hourly census delivery, anonymous Access behaviour
   past the zone bot challenge, and infrastructure log/backup retention.
@@ -75,6 +75,15 @@ A second browser run used the production dashboard, the bundled Worker and local
 - Opt-out left nothing of that person's opted-in data. No address, user agent, query value or long ID was stored.
 - All pages opened without console errors. With migration `0008` missing, Performance still worked and Traffic
   named the migration. Without an Access token every dashboard and API path tried returned 401.
+
+**After five bug fixes, same day.** On the working tree before it was committed, 413 tests in 24 files, type checks, both
+Wrangler dry-runs and the 4 script tests pass. The tests apply migrations `0001`–`0009` to local D1. They now cover
+retrying a failed opt-out, long sessions on one page, the longest campaign tags, comparisons after old visits
+expire, and names such as "Password reset". In the runs above, the tracker did not yet retry an opt-out
+or report during use. A separate run in Chromium 159 with a controlled clock and a stand-in server checked only the script: wheel
+and keyboard use was reported every four minutes, also when the page stopped the key events; a page scrolling by itself and typing inside
+an embedded frame were not; and an unconfirmed opt-out older than 90 days was asked for once more, then removed.
+The other changes were not checked in a real browser.
 
 **Not checked:** the Access bypass and Managed Challenge exception; a real site; Safari, Firefox, mobile
 browsers and desktop webviews; Cloudflare's real country, region and rate-limit behaviour; the

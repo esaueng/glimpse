@@ -13,10 +13,13 @@ import { cleanProps, parseEvent, parseForget } from "./payload";
 import { cleanText } from "./text";
 import { erasedMark, networkValue, personValue, visitorValue } from "./visitor";
 
-const BODY_LIMIT = 4096;
+// Bytes. The longest event the tracker sends has about 16,300: the URL 7,821 (a path of 1,000 unencoded
+// characters takes 3 each), ten properties 7,660 (120 characters at up to 6 each in JSON, and their names),
+// the event name 360, the referring origin 267, and about 200 for the other fields and the JSON around them.
+const BODY_LIMIT = 16384;
 type Limits = Pick<Env, "INGEST_LIMIT" | "NETWORK_LIMIT" | "APP_LIMIT">;
 type TrackEnv = Pick<Env, "DB" | "ASSETS"> & Partial<Limits>;
-type AppRow = { id: string; hosts: string[]; collecting: number; detailed: number };
+type AppRow = { id: string; hosts: string[]; collecting: number; detailed: number; first_day: string | null };
 
 const HEADERS = {
   "X-Content-Type-Options": "nosniff",
@@ -75,7 +78,7 @@ async function script(request: Request, env: TrackEnv): Promise<Response> {
 
 async function appOf(db: D1Database, key: string): Promise<AppRow | null> {
   const row = await db
-    .prepare("SELECT id, hosts, collecting, detailed FROM apps WHERE site_key=?")
+    .prepare("SELECT id, hosts, collecting, detailed, first_day FROM apps WHERE site_key=?")
     .bind(key)
     .first<Omit<AppRow, "hosts"> & { hosts: string }>();
   return row && { ...row, hosts: JSON.parse(row.hosts) as string[] };
@@ -172,6 +175,16 @@ async function event(request: Request, env: TrackEnv, body: string, now: Date): 
           SELECT ?1,?2,v.id,?5,?6,?7,?8,?9,?10,?11,?4 FROM (${CURRENT}) v`,
         )
         .bind(...current, day, now.getUTCHours(), name, path, +!!d, d ? at : null, d ? cleanProps(d.p) : null),
+    );
+  // Comparisons start here. Set once: retention and erasure delete visits, not the app's history.
+  if (!engagement && !app.first_day)
+    statements.push(
+      db
+        .prepare(
+          `UPDATE apps SET first_day=(SELECT MIN(day) FROM visits WHERE app=?1)
+          WHERE id=?1 AND first_day IS NULL AND EXISTS (SELECT 1 FROM visits WHERE app=?1)`,
+        )
+        .bind(app.id),
     );
   await db.batch(statements);
   return reply(202);

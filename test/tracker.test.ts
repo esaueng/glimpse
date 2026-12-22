@@ -7,7 +7,13 @@ import { parseEvent, parseForget } from "../src/analytics/payload";
 
 const SCRIPT = readFileSync("public/t/script.js", "utf8"),
   KEY = "gl_00112233445566aa",
-  STORE = `glimpse:${KEY}`;
+  STORE = `glimpse:${KEY}`,
+  PENDING = `${STORE}:erase:`,
+  ID = "3f2a9c1e-1b2c-4d5e-8f90-123456789abc",
+  OTHER = "4f2a9c1e-1b2c-4d5e-8f90-123456789abc",
+  MINUTE = 60_000,
+  DAY = 1440 * MINUTE,
+  optedIn = (id = ID): [string, string] => [STORE, JSON.stringify({ c: CONSENT_VERSION, id })];
 
 type Glimpse = { (name: string, props?: Record<string, unknown>): void; optIn(): boolean; optOut(): Promise<boolean>; optedIn(): boolean };
 type Sent = { url: string; body: TrackPayload; init: RequestInit };
@@ -17,17 +23,25 @@ type Options = {
   data?: Record<string, string>;
   navigator?: Record<string, unknown>;
   storage?: Map<string, string> | "blocked";
+  /** Reading and removing work, writing throws. */
+  full?: boolean;
   prerendering?: boolean;
   queue?: unknown[][];
-  network?: () => Promise<unknown>;
+  network?: (body: { id?: string }) => Promise<unknown>;
+  now?: number;
 };
 
 /** Runs the real script against just enough of a page. */
 function load(options: Options = {}) {
   const sent: Sent[] = [],
     writes: string[] = [],
+    timers: { fn: () => void; every: number; next: number }[] = [],
     listeners = { window: new Map<string, ((e: unknown) => void)[]>(), document: new Map<string, ((e: unknown) => void)[]>() };
-  const target = (map: Map<string, ((e: unknown) => void)[]>) => (type: string, fn: (e: unknown) => void) => {
+  const passive: string[] = [],
+    capturing: string[] = [];
+  const target = (map: Map<string, ((e: unknown) => void)[]>) => (type: string, fn: (e: unknown) => void, how?: { passive?: boolean; capture?: boolean }) => {
+    if (how?.passive) passive.push(type);
+    if (how?.capture) capturing.push(type);
     map.set(type, [...(map.get(type) ?? []), fn]);
   };
   const storage = options.storage ?? new Map<string, string>();
@@ -35,7 +49,7 @@ function load(options: Options = {}) {
     const next = new URL(url, page.location.href);
     for (const key of ["href", "protocol", "host", "hostname", "pathname", "search", "hash"] as const) page.location[key] = next[key];
   };
-  const clock = { now: 1_000_000 };
+  const clock = { now: options.now ?? 1_000_000 };
   class FakeDate extends Date {
     static override now = () => clock.now;
   }
@@ -62,15 +76,24 @@ function load(options: Options = {}) {
     addEventListener: target(listeners.window),
     get localStorage() {
       if (storage === "blocked") throw new Error("SecurityError");
-      return {
-        getItem: (k: string) => storage.get(k) ?? null,
-        setItem: (k: string, v: string) => void (writes.push(k), storage.set(k, v)),
-        removeItem: (k: string) => void storage.delete(k),
-      };
+      // As in a browser, the entries are the object's own keys and the methods are inherited.
+      return Object.assign(
+        Object.create({
+          getItem: (k: string) => storage.get(k) ?? null,
+          setItem: (k: string, v: unknown) => {
+            if (options.full) throw new Error("QuotaExceededError");
+            writes.push(k);
+            storage.set(k, String(v));
+          },
+          removeItem: (k: string) => void storage.delete(k),
+        }) as object,
+        Object.fromEntries(storage),
+      );
     },
+    setInterval: (fn: () => void, every: number) => timers.push({ fn, every, next: clock.now + every }),
     fetch(url: URL, init: RequestInit) {
       sent.push({ url: String(url), init, body: JSON.parse(init.body as string) as TrackPayload });
-      return (options.network ?? (() => Promise.resolve({ ok: true })))();
+      return (options.network ?? (() => Promise.resolve({ ok: true })))(JSON.parse(init.body as string) as { id?: string });
     },
     crypto: webcrypto,
     URL,
@@ -94,6 +117,20 @@ function load(options: Options = {}) {
     go,
     fire,
     clock,
+    timers,
+    listeners,
+    passive,
+    capturing,
+    /** Lets time pass with the timers running. */
+    pass(ms: number) {
+      const end = clock.now + ms;
+      for (let due; (due = timers.filter((x) => x.next <= end).sort((a, b) => a.next - b.next)[0]); due.next += due.every) {
+        clock.now = due.next;
+        due.fn();
+      }
+      clock.now = end;
+    },
+    forgets: () => sent.filter((s) => s.url.endsWith("/t/forget")).map((s) => (s.body as unknown as { id: string }).id),
     glimpse: () => page.glimpse as Glimpse,
     names: () => sent.map((s) => s.body.n),
     paths: () => sent.filter((s) => s.body.n === "pageview").map((s) => new URL(s.body.u).pathname),
@@ -104,6 +141,8 @@ function load(options: Options = {}) {
     rerun: () => runInNewContext(SCRIPT, context),
   };
 }
+
+const settle = () => new Promise((next) => setTimeout(next, 5));
 
 describe("tracker script", () => {
   it("sends a basic pageview without storage, credentials or private URL parts", () => {
@@ -238,8 +277,7 @@ describe("tracker script", () => {
     t.glimpse()("Second");
     slow = false;
     const done = t.glimpse().optOut(),
-      forgets = () => t.sent.filter((s) => s.url.endsWith("/t/forget")).length,
-      settle = () => new Promise((next) => setTimeout(next, 5));
+      forgets = () => t.sent.filter((s) => s.url.endsWith("/t/forget")).length;
     waiting[2]!();
     await settle();
     expect(forgets()).toBe(1);
@@ -267,11 +305,13 @@ describe("tracker script", () => {
     t.glimpse().optIn();
     const { id } = JSON.parse((t.storage as Map<string, string>).get(STORE)!) as { id: string };
     const done = t.glimpse().optOut();
-    expect((t.storage as Map<string, string>).size).toBe(0);
+    // Off at once, but the ID waits under another name until the server confirms.
+    expect([...(t.storage as Map<string, string>).keys()]).toEqual([PENDING + id]);
     expect(t.glimpse().optedIn()).toBe(false);
     // The first request leaves at once; the page may be closing.
     expect(t.sent.at(-1)!.url).toBe("https://glimpse.test/t/forget");
     expect(await done).toBe(true);
+    expect((t.storage as Map<string, string>).size).toBe(0);
     const forgets = t.sent.filter((s) => s.url.endsWith("/t/forget"));
     expect(forgets).toHaveLength(2);
     for (const s of forgets) expect(parseForget(s.init.body as string)).toEqual({ v: 1, k: KEY, id });
@@ -309,6 +349,191 @@ describe("tracker script", () => {
     broken.glimpse().optIn();
     expect(await broken.glimpse().optOut()).toBe(false);
     expect(broken.page.history.pushState(null, "", "/x")).toBe("original result");
+  });
+
+  it("keeps the ID of a failed erasure and asks again on the next call and page load", async () => {
+    let answer: () => Promise<unknown> = () => Promise.reject(new TypeError("Failed to fetch"));
+    const storage = new Map([optedIn()]),
+      network = () => answer(),
+      t = load({ storage, network });
+    expect(await t.glimpse().optOut()).toBe(false);
+    expect(t.glimpse().optedIn()).toBe(false);
+    answer = () => Promise.resolve({ ok: false, status: 429 });
+    expect(await t.glimpse().optOut()).toBe(false);
+    expect(t.forgets()).toEqual([ID, ID, ID, ID]);
+    t.glimpse()("After");
+    expect(t.sent.at(-1)!.body).not.toHaveProperty("d");
+    // Every page load retries, also where the tracker itself is switched off.
+    for (const options of [
+      {},
+      { navigator: { globalPrivacyControl: true } },
+      { navigator: { doNotTrack: "1" } },
+      { data: { manual: "" } },
+      { url: "http://localhost:5173/" },
+    ] satisfies Options[]) {
+      const next = load({ ...options, storage, network });
+      await settle();
+      expect(next.forgets(), JSON.stringify(options)).toEqual([ID]);
+      expect([...storage.keys()]).toEqual([PENDING + ID]);
+    }
+    answer = () => Promise.resolve({ ok: true });
+    load({ storage, network });
+    await settle();
+    expect(storage.size).toBe(0);
+    expect(load({ storage, network }).forgets()).toEqual([]);
+  });
+
+  it("lets the second answer decide", async () => {
+    const answers = [true, false],
+      storage = new Map([optedIn()]),
+      t = load({ storage, data: { manual: "" }, network: () => Promise.resolve({ ok: answers.shift() }) });
+    expect(await t.glimpse().optOut()).toBe(false);
+    expect([...storage.keys()]).toEqual([PENDING + ID]);
+  });
+
+  it("creates a new ID when someone opts in again while an erasure is pending", async () => {
+    let failing = [ID];
+    const storage = new Map([optedIn()]),
+      t = load({ storage, network: ({ id }) => Promise.resolve({ ok: !id || !failing.includes(id) }) });
+    expect(await t.glimpse().optOut()).toBe(false);
+    expect(t.glimpse().optIn()).toBe(true);
+    const second = (JSON.parse(storage.get(STORE)!) as { id: string }).id;
+    expect(second).not.toBe(ID);
+    // The confirmed ID goes, the other stays and the result says so.
+    expect(await t.glimpse().optOut()).toBe(false);
+    expect([...storage.keys()]).toEqual([PENDING + ID]);
+    expect(new Set(t.forgets())).toEqual(new Set([ID, second]));
+    failing = [];
+    expect(t.glimpse().optIn()).toBe(true);
+    expect(await t.glimpse().optOut()).toBe(true);
+    expect(storage.size).toBe(0);
+  });
+
+  it("removes only the confirmed ID when two tabs race", async () => {
+    const storage = new Map([[PENDING + ID, "1000000"]]),
+      waiting: (() => void)[] = [];
+    // This tab's retry is on its way while another tab adds its own pending ID.
+    load({ storage, data: { manual: "" }, network: () => new Promise((done) => waiting.push(() => done({ ok: true }))) });
+    storage.set(PENDING + OTHER, "1000000");
+    storage.set(...optedIn("5f2a9c1e-1b2c-4d5e-8f90-123456789abc"));
+    expect(waiting).toHaveLength(1);
+    waiting[0]!();
+    await settle();
+    expect([...storage.keys()]).toEqual([PENDING + OTHER, STORE]);
+  });
+
+  it("asks once more after 90 days before dropping a pending erasure, and survives damaged entries", async () => {
+    const now = 1_000_000 + 200 * DAY,
+      offline = () => Promise.reject(new TypeError("Failed to fetch")),
+      storage = new Map([[PENDING + ID, String(now - 91 * DAY)], [PENDING + OTHER, String(now - 89 * DAY)]]),
+      t = load({ storage, network: offline, now });
+    expect(t.forgets()).toEqual([ID, OTHER]);
+    expect([...storage.keys()]).toEqual([PENDING + OTHER]);
+    // The page that dropped it still knows it, so its answer stays honest. The next page does not.
+    storage.delete(PENDING + OTHER);
+    expect(await t.glimpse().optOut()).toBe(false);
+    expect(load({ storage, network: offline, now }).forgets()).toEqual([]);
+    for (const text of ["{", "null", "5", '"x"', "[]", '{"c":1}']) {
+      const damaged = new Map([[STORE, text], [PENDING + ID, text === "5" ? "soon" : text]]),
+        page = load({ storage: damaged, network: offline, now });
+      expect(page.names(), text).toContain("pageview");
+      expect(page.glimpse().optedIn()).toBe(false);
+      await page.glimpse().optOut();
+    }
+    // Without a readable time the 90 days start now, so the request is neither lost nor kept for ever.
+    for (const text of ["soon", ""]) {
+      const unclear = new Map([[PENDING + ID, text]]);
+      expect(load({ storage: unclear, network: offline, now }).forgets()).toEqual([ID]);
+      expect(unclear.get(PENDING + ID), text).toBe(String(now));
+    }
+  });
+
+  it("still asks for erasure when storage is full, and gives the honest result", async () => {
+    let ok = false;
+    const storage = new Map([optedIn()]),
+      t = load({ storage, full: true, network: () => Promise.resolve({ ok }) });
+    expect(await t.glimpse().optOut()).toBe(false);
+    expect(t.glimpse().optedIn()).toBe(false);
+    // This page still knows the ID.
+    ok = true;
+    expect(await t.glimpse().optOut()).toBe(true);
+    expect(t.forgets()).toEqual([ID, ID, ID, ID]);
+    expect(await t.glimpse().optOut()).toBe(true);
+    expect(t.forgets()).toHaveLength(4);
+  });
+
+  it("writes nothing for a visitor who never opted in", async () => {
+    const t = load();
+    t.glimpse()("Signup");
+    expect(await t.glimpse().optOut()).toBe(true);
+    expect([t.writes, t.forgets()]).toEqual([[], []]);
+  });
+
+  it("reports a long visible session every four minutes while the person is active", () => {
+    const t = load();
+    for (const type of ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"]) {
+      const before = t.names().length;
+      t.pass(MINUTE);
+      t.fire("window", type);
+      t.pass(3 * MINUTE);
+      expect(t.names().slice(before), type).toEqual(["engagement"]);
+    }
+    // Untouched, it says nothing more.
+    const before = t.names().length;
+    t.pass(60 * MINUTE);
+    expect(t.names()).toHaveLength(before);
+    expect(t.names().filter((n) => n === "pageview")).toHaveLength(1);
+  });
+
+  it("does not take a page that scrolls by itself for use", () => {
+    const t = load();
+    // Live logs and carousels scroll from code, and browsers scroll when content above grows.
+    for (let i = 0; i < 60; i++) {
+      t.pass(MINUTE);
+      t.fire("window", "scroll");
+    }
+    expect(t.names()).toEqual(["pageview"]);
+  });
+
+  it("sends no engagement while hidden, and no second one right after a periodic one", () => {
+    const t = load();
+    t.pass(3 * MINUTE);
+    t.fire("window", "keydown");
+    t.pass(MINUTE + 2000);
+    expect(t.names()).toEqual(["pageview", "engagement"]);
+    t.visibility("hidden");
+    t.fire("window", "keydown");
+    t.pass(30 * MINUTE);
+    expect(t.names()).toEqual(["pageview", "engagement"]);
+    // Coming back is not use by itself, and what happened before no longer counts.
+    t.visibility("visible");
+    t.pass(8 * MINUTE);
+    expect(t.names()).toEqual(["pageview", "engagement"]);
+    t.visibility("hidden");
+    expect(t.names()).toEqual(["pageview", "engagement", "engagement"]);
+  });
+
+  it("does not count time asleep, when a timer fires late", () => {
+    const t = load();
+    t.pass(MINUTE);
+    t.fire("window", "pointerdown");
+    t.clock.now += 20 * MINUTE;
+    t.timers[0]!.fn();
+    expect(t.names()).toEqual(["pageview"]);
+    t.fire("window", "pointerdown");
+    t.timers[0]!.fn();
+    expect(t.names()).toEqual(["pageview", "engagement"]);
+  });
+
+  it("listens passively, also with data-manual, and not at all when switched off", () => {
+    const manual = load({ data: { manual: "" } });
+    manual.fire("window", "wheel");
+    manual.pass(4 * MINUTE);
+    expect(manual.names()).toEqual(["engagement"]);
+    // Capturing, so an editor or game that stops these events still counts as use.
+    for (const types of [manual.passive, manual.capturing]) expect(types.sort()).toEqual(["keydown", "pointerdown", "pointermove", "touchstart", "wheel"]);
+    const off = load({ navigator: { globalPrivacyControl: true } });
+    expect([off.timers.length, off.listeners.window.size, off.listeners.document.size]).toEqual([0, 0, 0]);
   });
 
   it("runs once even when the tag is included twice", () => {

@@ -142,6 +142,23 @@ describe("demo analytics", () => {
     expect((await client.report(query("field-guide", 90))).previous).not.toBeNull();
     expect((await client.report(query("unit-converter"))).firstDay).toBeNull();
     expect((await client.report(query("unit-converter"))).previous).toBeNull();
+    // On the overview too, and all apps together still compare over the longest range.
+    const { apps } = await client.overview(query("all", 90));
+    expect(apps.filter((a) => a.previous === null).map((a) => a.id)).toEqual(["unit-converter"]);
+    expect((await client.report(query("all", 90))).previous!.visits).toBe(apps.reduce((n, a) => n + (a.previous?.visits ?? 0), 0));
+  });
+
+  it("compares by the day an app was added, not by its oldest visit", async () => {
+    const mine = demoAnalytics(now),
+      { from } = (await mine.report(query("openzcad"))).comparison!;
+    const compared = async (createdAt: string) => {
+      // The pages cannot change this day; here it stands for an app with another history.
+      await mine.updateApp("openzcad", { createdAt } as never);
+      const { apps } = await mine.overview(query());
+      return [(await mine.report(query("openzcad"))).previous, apps.find((a) => a.id === "openzcad")!.previous].map((p) => p !== null);
+    };
+    expect(await compared(`${from}T12:00:00.000Z`)).toEqual([true, true]);
+    expect(await compared(new Date(Date.parse(from) + DAY).toISOString())).toEqual([false, false]);
   });
 
   it("describes opted-in visitors only", async () => {

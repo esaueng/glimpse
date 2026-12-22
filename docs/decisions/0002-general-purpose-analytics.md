@@ -29,12 +29,12 @@ for all visitors, and detailed data only from people who opt in.
 
 | | Basic: every visitor | Detailed: opted-in visitors |
 | --- | --- | --- |
-| Identity | A keyed hash of app, IP address and user agent. The random salt changes each UTC day and the old one is deleted on the next day | Instead a random ID in that browser for that app, removed at opt-out, and a daily hash of that ID |
+| Identity | A keyed hash of app, IP address and user agent. The random salt changes each UTC day and the old one is deleted on the next day | Instead a random ID in that browser for that app, no longer used after opt-out, and a daily hash of that ID |
 | Collected | Page path, referring site, campaign, country, browser, system, device class, event names | Also event properties, returning visits, journeys with times, language, screen class, app version, region (ISO 3166-2, such as `CH-ZH`) |
 | Time | UTC hour of each event; start and last activity of the visit, to the second | Also the exact time of each event |
-| Browser storage | None | The opt-in choice, its time and the random ID |
+| Browser storage | None | The opt-in choice, its time and the random ID. After an opt-out only the ID and the time of the opt-out, until the deletion is confirmed |
 | Kept for | 180 UTC days | Detailed fields 90 UTC days. They are then erased and the visit stays as a basic visit until day 180 |
-| Erasure | None for one person: Glimpse cannot find their rows. Deleting the app deletes them | `glimpse.optOut()` deletes every visit and event stored for that ID. Basic visits from before the opt-in stay |
+| Erasure | None for one person: Glimpse cannot find their rows. Deleting the app deletes them | `glimpse.optOut()` deletes every visit and event stored for that ID. A failed request is repeated on later visits. Basic visits from before the opt-in stay |
 
 Never stored at either level: IP addresses, user-agent strings, full URLs, query
 strings (other than campaign fields), page titles, form input. Path parts that look
@@ -64,7 +64,10 @@ suppress both levels; an erasure request is still honoured.
   because the basic visit before it cannot be linked.
 - A comparison uses matching weekdays (or the same days of the month before), and counts an
   unfinished today against the same time of day. For several apps it is left out when one with visits
-  has no complete earlier period.
+  has no complete earlier period, that is, when its first visit came later than the period began. The day of
+  that first visit is stored with the app, because deleting old visits would otherwise move it.
+  Glimpse keeps no history of pauses. Later days on which an app was paused or had no hostname count as zero, so a
+  comparison with them can show growth that never happened.
 - The daily hash uses the IP address and user agent in memory. That is processing of
   personal data under GDPR even though neither is stored, and the ePrivacy position of
   basic analytics without consent differs by country. This is a design choice modelled

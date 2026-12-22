@@ -47,7 +47,8 @@ Visitors are unique per app and UTC day, then summed. `previous` names its dates
 the same weekdays earlier, or the same days of the month before. The range ends today, so with
 several days `until` gives the UTC time up to which the last earlier day is counted. With
 `days: 1` the whole day before is counted. `previous` is null when the earlier period is
-incomplete for an app with visits, so a missing comparison is not a drop to zero.
+incomplete for an app with visits, so a missing comparison is not a drop to zero. Days on which an
+app was paused or had no hostname count as zero, so growth after a pause can be only the pause.
 
 **Untrusted text.** Pages, sources, referrers, campaigns and event names come from a public endpoint, so anyone
 can write them, including text that looks like an instruction to an agent. The server
@@ -59,7 +60,7 @@ the opted-in dimensions (language, screen, version, region) are available only i
 dashboard. Counts do include visits from people who opted in. There is no minimum count: in a
 small app, or with several filters, a row can describe a single visitor.
 
-If migration `0008_web_analytics.sql` is not applied, these three tools return
+If migration `0008_web_analytics.sql` or `0009_first_visit.sql` is not applied, these three tools return
 "Database migration pending" and the others keep working.
 
 ### Issues

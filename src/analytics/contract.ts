@@ -42,7 +42,7 @@ export interface TrackPayload {
 export interface DetailedPayload {
   /** Consent version the visitor accepted. */
   c: number;
-  /** Random per-app browser ID (UUID), created at opt-in and deleted at opt-out. */
+  /** Random per-app browser ID (UUID), created at opt-in and not used again after opt-out. */
   id: string;
   /** Language tag, e.g. "de-CH". */
   l?: string;
@@ -247,7 +247,7 @@ export interface Report {
   totals: Totals;
   /**
    * Same measures for `comparison`, or null when that period is incomplete: past retention, or
-   * before the first data of any app that has visits in the range. An app whose first data falls
+   * before the first visit ever of any app that has visits in the range. An app whose first visit falls
    * inside the earlier period and that has no visits in the range is left out of `previous`.
    */
   previous: Totals | null;
@@ -263,7 +263,7 @@ export interface Report {
   live: number;
   /** Visits in range from opted-in visitors. */
   detailedVisits: number;
-  /** Earliest day with any data for this scope, or null when nothing was ever received. */
+  /** Earliest day still kept with any data for this scope, or null when there is none. */
   firstDay: string | null;
   receivedAt: string;
 }

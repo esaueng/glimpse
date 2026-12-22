@@ -58,7 +58,9 @@ function rows(v: Visit): D1PreparedStatement[] {
     ),
   ];
 }
-const seed = (...visits: Visit[]) => db.batch(visits.flatMap(rows));
+// Like the tracker, a visit sets the first day of an app that has none.
+const seed = (...visits: Visit[]) =>
+  db.batch([...visits.flatMap(rows), db.prepare("UPDATE apps SET first_day=(SELECT MIN(day) FROM visits WHERE app=apps.id) WHERE first_day IS NULL")]);
 const register = (id: string) =>
   db
     .prepare("INSERT INTO apps(id,name,site_key,hosts,color,created_at) VALUES(?1,?1,'gl_'||lower(hex(randomblob(8))),'[]','teal','2026-01-01T00:00:00Z')")
@@ -376,6 +378,47 @@ describe("overview", () => {
     expect(o.apps.find((a) => a.id === "openfea")).toMatchObject({ previous: null, totals: { visitors: 0 }, series: { length: 3 } });
     const today = await ok<Overview>(`overview?${TODAY}`);
     expect(today.apps.find((a) => a.id === "shop")!.series).toEqual((await report(`app=shop&${TODAY}`)).series);
+  });
+});
+
+describe("history", () => {
+  const NINETY = "from=2026-09-24&to=2026-12-22",
+    OLDEST = "2026-06-26",
+    visit = (app: string, day: string): Visit => ({ app, at: `${day}T12:00:00`, visitor: `${app}${day}`, source: "Daily", steps: [[0, "pageview", "/"]] });
+  beforeAll(async () => {
+    for (const app of ["steady", "quiet", "back"]) await register(app);
+    const days = Array.from({ length: 180 }, (_, n) => new Date(Date.parse(OLDEST) + n * 86400000).toISOString().slice(0, 10));
+    expect(days.at(-1)).toBe("2026-12-22");
+    await seed(...days.flatMap((day) => [visit("steady", day), visit("quiet", day)]));
+    // Known since May, silent until yesterday: retention has removed the early visit.
+    await seed(visit("back", "2026-05-01"));
+    await seed(visit("back", "2026-12-21"));
+    for (const [app, day] of [["quiet", OLDEST], ["back", "2026-05-01"]])
+      for (const table of ["events", "visits"]) await db.prepare(`DELETE FROM ${table} WHERE app=? AND day=?`).bind(app, day).run();
+  });
+  it("keeps the 90-day comparison when the oldest kept day has no visits", async () => {
+    const r = await report(`app=quiet&${NINETY}`);
+    expect(r.comparison!.from).toBe(OLDEST);
+    expect([r.totals.visits, r.previous?.visits]).toEqual([90, 89]);
+    expect(r.previousSeries!.slice(0, 2).map((p) => p.visits)).toEqual([0, 1]);
+    // The first day shown is still the first one kept.
+    expect(r.firstDay).toBe("2026-06-27");
+  });
+  it("keeps it for all apps together", async () => {
+    const r = await report(`${NINETY}${f("source:Daily")}`);
+    expect([r.totals.visits, r.previous?.visits]).toEqual([181, 179]);
+  });
+  it("keeps it on the overview", async () => {
+    const { apps } = await ok<Overview>(`overview?${NINETY}`);
+    expect(["steady", "quiet", "back"].map((id) => apps.find((a) => a.id === id)!.previous?.visits)).toEqual([90, 89, 0]);
+  });
+  it("compares an app that was silent in the earlier period with zero", async () => {
+    const zero = { visitors: 0, visits: 0, pageviews: 0, events: 0, bounceRate: null, duration: null };
+    const r = await report("app=back&from=2026-12-20&to=2026-12-21");
+    expect(r).toMatchObject({ totals: { visits: 1 }, previous: zero, firstDay: "2026-12-21" });
+    expect(r.previousSeries!.map((p) => p.visits)).toEqual([0, 0]);
+    const { apps } = await ok<Overview>("overview?from=2026-12-20&to=2026-12-21");
+    expect(apps.find((a) => a.id === "back")!.previous).toEqual(zero);
   });
 });
 

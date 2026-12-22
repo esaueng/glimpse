@@ -20,7 +20,7 @@ and key.
 
 These steps change production and need the owner's authorization.
 
-1. Apply migration `0008_web_analytics.sql` to Preview, then Production:
+1. Apply migrations `0008_web_analytics.sql` and `0009_first_visit.sql` to Preview, then Production:
 
    ```sh
    npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
@@ -28,7 +28,7 @@ These steps change production and need the owner's authorization.
    ```
 
    Until then `/t/event`, `/t/forget`, `/api/apps` and `/api/analytics/*` return 503. The
-   script is still served and the rest of Glimpse is unaffected. The migration registers
+   script is still served and the rest of Glimpse is unaffected. `0008` registers
    OpenZCAD, OpenFEA and OpenLattice3D without hostnames, so it starts no collection.
 
 2. Put `/t` outside Cloudflare Access. Create a separate self-hosted Access application
@@ -126,6 +126,20 @@ glimpse('Export finished', { format: 'step', seconds: 12 });
   replaced before storage, percent-encoded ones included. In property text, every word that would be
   `:id` in a path becomes `[id]`: numbers of five or more digits, long codes and also single
   mixed-case words of 20 or more letters.
+- After `password`, `pwd`, `token`, `key`, `secret` or `auth`, a value written with `=` or `:` is always replaced
+  (`key=F5` becomes `[secret]`). Any word after `bearer` is replaced too. After a space, the next word is replaced
+  only when it looks like a secret. `Password reset` and `key accounts` are kept. Paths follow the same rules. A word
+  looks like a secret when it has one of these:
+  - Six or more characters in parts that each mix letters and digits (`hunter2`, `AB12-CD34`, but also `reset2`).
+    Punctuation separates parts.
+  - Capitals in odd places in a part of eight or more characters (`abcDEFghiJKL`), or 16 or more capitals in a row.
+  - 12 or more digits, also in groups (`1234-5678-9012-3456`).
+  - One of `! @ # $ ^ * ~ | =` between letters or digits, or `=` at the end.
+  - Anything that would be `:id` in a path.
+- Every other secret after a space is **stored as sent**, for every visitor. Examples are plain words and
+  passphrases (`password letmein`), many codes made only of letters (`qwzxkvbnmasdfghj`, `OVYZF-WXSCN-CJWGB`), short
+  or grouped numbers (`8245`, `14-02-1987`), a word joined to a number by punctuation (`Summer-2024`) and a word with a
+  symbol only at its start or end (`letmein!`). Never send one.
 - Properties with a word in their name such as `password`, `token`, `key`, `secret`, `session`,
   `cookie` or `auth` are dropped (`accessKey`, `session_id`). `hotkey` is one word and is kept.
 - This is a safety net. Glimpse cannot recognise every secret, so do not send any.
@@ -176,7 +190,7 @@ asking. Glimpse does not supply the wording or decide whether it meets your lega
   };
   stop.onclick = async () => {
     const deleted = await api.optOut();
-    status.textContent = deleted ? 'Sharing is off and your data was deleted.' : 'Sharing is off, but your stored data could not be deleted now.';
+    status.textContent = deleted ? 'Sharing is off and your data was deleted.' : 'Sharing is off. Your stored data could not be deleted now; this will be tried again on your next visit.';
     show();
   };
   show();
@@ -187,7 +201,7 @@ asking. Glimpse does not supply the wording or decide whether it meets your lega
 | --- | --- |
 | `glimpse.optIn()` | Saves the choice and a random ID in `localStorage`. Detailed data starts with the next page or event, as a new visit. Returns `true`, or `false` when it could not: Global Privacy Control, Do Not Track, blocked storage or a page without HTTPS. |
 | `glimpse.optedIn()` | `true` when a current opt-in is saved in this browser. |
-| `glimpse.optOut()` | Removes the choice and ID, asks Glimpse to delete the data, then continues with basic data. Returns a promise: `true` when the deletion succeeded or there was nothing to delete. |
+| `glimpse.optOut()` | Ends sharing at once, asks Glimpse to delete the data, then continues with basic data. The ID stays in `localStorage` until the deletion is confirmed. Returns a promise: `true` when nothing is left to delete, `false` when a deletion still has to be confirmed. |
 
 ### What withdrawal deletes
 
@@ -196,8 +210,12 @@ another tab, are not stored: Glimpse keeps a hash of the erased ID for one to tw
 recognise them. It works while collection is paused, with Global Privacy Control on, and
 after the page's hostname was removed from the app. Limits to know:
 
-- The ID is removed from the browser first. If the deletion request then fails, for example
-  offline, it cannot be sent again. `optOut()` then returns `false`.
+- If the deletion request fails, for example offline, `optOut()` returns `false`. The browser keeps the
+  ID and the time of the opt-out, only to ask again: on every page with the script, also with Global
+  Privacy Control on, and on every `optOut()` call. The entry goes when the deletion is confirmed, or on the
+  first visit after 90 days, when Glimpse has erased the ID anyway. That page still asks, later ones do not.
+  Opting in again meanwhile creates a new ID.
+- If the browser's storage refuses that entry, only the open page can ask again.
 - The choice belongs to one site key and one web origin. Replacing the site key turns
   everyone's opt-in off, and data stored under the old choice can no longer be deleted
   by the visitor. An installed app that still sends the old key gets `false` from `optOut()`.
@@ -216,7 +234,15 @@ are treated as basic until they opt in again.
   changes to the query string alone do not.
 - **Hash routing** (`/#/settings`) needs `data-hash`.
 - **Browser games, editors and other one-page tools**: use custom events for the
-  important steps, because there is only one pageview.
+  important steps, because there is only one pageview. While the page is visible and in use (pointer,
+  keyboard, mouse wheel or touch), the script reports that every four minutes, so long work stays one visit.
+  An untouched page reports only when it is left, also when it scrolls by itself. Limits to know:
+  - A visit ends after 30 minutes without a report, and always at 00:00 UTC, which is afternoon or evening in
+    America, because the visitor value changes then.
+  - Reports extend a visit but never start one. After such an end, and after `glimpse.optIn()`, time counts again
+    only from the next pageview or custom event. That event starts a new visit, often with the source "Direct".
+  - Use inside an embedded frame (`<iframe>`) is not seen by the page around it. Send custom events from that page, or
+    add the script inside the frame.
 - **Desktop webviews** need a page with a real origin. For Tauri, add `data-local` and
   register `tauri.localhost` (Windows, Android) and `localhost` (macOS, Linux, iOS). For
   Electron, serve the app from a custom standard scheme with a hostname such as
@@ -253,7 +279,7 @@ To test on your own machine, add `localhost` to a separate test app's hostnames 
 | `event` returns 400 | The page sent something the endpoint does not accept. An old cached copy of the script is the usual cause. |
 | `event` returns 403 | The page's hostname is not registered (check `www.`), or the site key was replaced. |
 | `event` returns 429 | A [limit](#prepare-glimpse-once) was reached: a page sends an event in a loop, many visitors share one address, or the app has more traffic than its limit. |
-| `event` returns 503 | Migration 0008 is not applied, or the database is unavailable. |
+| `event` returns 503 | Migration 0008 or 0009 is not applied, or the database is unavailable. |
 | `event` returns 202, nothing appears | Collection is paused, or your browser is headless or automated. |
 | Events appear without properties | Detailed collection is off, or the visitor has not opted in. |
 | Everything is "Direct" | The linking sites send no referrer. Use `utm_source` in links you control. |

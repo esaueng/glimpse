@@ -20,7 +20,8 @@ describe("scheduled triggers", () => {
 
 describe("web analytics retention", () => {
   const now = new Date("2026-12-22T03:31:00Z"),
-    WEB = "0008_web_analytics.sql";
+    WEB = "0008_web_analytics.sql",
+    FIRST = "0009_first_visit.sql";
   let mf: Miniflare, db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
   const env = () => ({ DB: db }) as never;
   const day = (ago: number) => new Date(now.getTime() - ago * 86400000).toISOString().slice(0, 10);
@@ -39,14 +40,26 @@ describe("web analytics retention", () => {
   beforeAll(async () => {
     mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", compatibilityDate: "2026-10-15", d1Databases: ["DB"] }));
     db = await mf.getD1Database("DB");
-    await applyMigrations(db, MIGRATION_FILES.filter((f) => f !== WEB));
+    await applyMigrations(db, MIGRATION_FILES.filter((f) => f !== WEB && f !== FIRST));
   }, 30000);
   afterAll(() => mf?.dispose());
 
-  it("is skipped until its migration is applied", async () => {
+  const firstDays = async () => (await db.prepare("SELECT id, first_day FROM apps ORDER BY id").all<{ id: string; first_day: string | null }>()).results.map((r) => [r.id, r.first_day]);
+
+  it("needs only the tables, and the later migration takes over the first day of earlier visits", async () => {
     expect(await retainWeb(db as never, now)).toBe(false);
     await retain(env(), now);
     await applyMigration(db, WEB);
+    // Expired data goes even while the first-visit migration is still pending.
+    await add("expired", 180, 0);
+    await db.prepare("INSERT INTO visitor_salts VALUES(?,'old')").bind(day(1)).run();
+    expect(await retainWeb(db as never, now)).toBe(true);
+    expect(await visits()).toEqual([]);
+    expect(await db.prepare("SELECT count(*) AS n FROM visitor_salts").first("n")).toBe(0);
+    await add("before", 200, 0);
+    await add("after", 199, 0);
+    await applyMigration(db, FIRST);
+    expect(await firstDays()).toEqual([["openfea", day(200)], ["openlattice3d", null], ["openzcad", null]]);
   });
 
   it("keeps visits for 180 days, their details for 90 and only today's salt", async () => {
@@ -61,6 +74,8 @@ describe("web analytics retention", () => {
     await db.prepare("INSERT INTO visitor_salts VALUES(?,'a'),(?,'b')").bind(day(1), day(0)).run();
     await retain(env(), now);
     expect(await visits()).toEqual(["basic-179", "detailed-89", "detailed-90", "today"]);
+    // The day of the first visit outlives the visit itself.
+    expect((await firstDays())[0]).toEqual(["openfea", day(200)]);
     // Every surviving visit keeps both events, and no event outlives its visit.
     expect((await db.prepare("SELECT visit, count(*) AS n FROM events GROUP BY visit ORDER BY visit").all()).results).toEqual(
       ["basic-179", "detailed-89", "detailed-90", "today"].map((visit) => ({ visit, n: 2 })),

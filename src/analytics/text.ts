@@ -3,15 +3,18 @@
 import { scrub } from "../sources/scrub";
 
 const EMAIL = /[^\s@]@[^\s@]+\.[^\s@]/,
-  mixed = (s: string) => /[a-z]/.test(s) && /[A-Z]/.test(s);
+  mixed = (s: string) => /[a-z]/.test(s) && /[A-Z]/.test(s),
+  // No name is this long, and some rules take quadratic time on one long word.
+  LONG = 1000,
+  OVERLONG = new RegExp(`(?<![^\\s/])[^\\s/]{${LONG + 1},}[^]*`);
 
 /** True when a path segment, word or referral code looks like an identifier rather than words. */
 export function isIdentifier(segment: string): boolean {
-  if (EMAIL.test(segment) || /\d{5,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-/i.test(segment)) return true;
+  if (segment.length > LONG || EMAIL.test(segment) || /\d{5,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-/i.test(segment)) return true;
   // Tokens, IP addresses, credentials: anything the shared scrubber would remove. Words are
   // separated first, because it takes any 32 characters with hyphens for a token.
   const words = segment.replace(/[-_]/g, "/").replace(/\s+/g, " ").trim();
-  if (scrub(words, 1000) !== words) return true;
+  if (scrub(words, LONG, isSecret) !== words) return true;
   const parts = segment.split(/[^A-Za-z0-9]+/);
   return parts.some(
     (part) =>
@@ -22,6 +25,31 @@ export function isIdentifier(segment: string): boolean {
       part.length >= 40 ||
       // Short random IDs (nanoid, video IDs): mixed case with digits between letters.
       (segment.length >= 10 && mixed(part) && /[A-Za-z]\d+[A-Za-z]/.test(part)),
+  );
+}
+
+/**
+ * True when the word after "password ", "token " or "key " looks like a secret, so that names such
+ * as "Password reset" survive. Error text in the issue inbox is stricter: there, any word is one.
+ */
+function isSecret(raw: string): boolean {
+  const word = decode(raw),
+    // Letters of scripts with upper and lower case; others write whole phrases without spaces.
+    parts = word.match(/[\p{Lu}\p{Ll}\p{M}\p{N}]+/gu) ?? [];
+  return (
+    // An encoded assignment: "password %3Dabc".
+    /^[=:]/.test(word) ||
+    // Six or more characters that mix letters and digits: "hunter2", "AB12-CD34", not "v1.2.3".
+    parts.filter((part) => /[\p{Lu}\p{Ll}]/u.test(part) && /\p{N}/u.test(part)).join("").length >= 6 ||
+    // Digits in groups, such as a card number; a date has fewer.
+    word.replace(/\D/g, "").length >= 12 ||
+    // Access keys and Base32 secrets without a digit. Few words in capitals are this long.
+    parts.some((part) => /^[A-Z]{16,}$/.test(part)) ||
+    // Capitals in odd places, at least twice: "abcDEFghiJKL", not "ArrowLeft".
+    parts.some((part) => part.length >= 8 && mixed(part) && (part.match(/[A-Z]{2,}|[A-Z][a-z]?(?![a-z])/g) ?? []).length > 1) ||
+    // Symbols inside a word, and Base64 padding.
+    /[\p{L}\p{N}][!@#$^*~|=]+[\p{L}\p{N}]|[\p{L}\p{N}]=+$/u.test(word) ||
+    isIdentifier(word)
   );
 }
 
@@ -47,20 +75,21 @@ export function decode(text: string): string {
 /**
  * Event names, campaign fields and property text as they are stored. Addresses are replaced as
  * whole words, also in other scripts and percent-encoded; the shared scrubber does the rest.
- * `strict` also replaces every word that would be ":id" in a path.
+ * `strict` also replaces every word that would be ":id" in a path. The text ends at a word of more
+ * than 1000 characters.
  */
 export function cleanText(text: string, max: number, strict = false): string | null {
   const words = (value: string, replace: (word: string) => string) => value.replace(/[^\s/]+/g, replace);
-  const readable = words(text, (word) => {
+  const readable = words(text.replace(OVERLONG, "[id]"), (word) => {
     const decoded = decode(word);
     if (EMAIL.test(decoded)) return "[email]";
     if (decoded === word) return word;
     const plain = decoded.replace(/\s+/g, " "),
-      clean = scrub(plain, 1000);
+      clean = scrub(plain, LONG, isSecret);
     return clean === plain ? word : (clean ?? "");
   });
-  const clean = scrub(readable, 1000);
-  return clean && scrub(strict ? words(clean, (word) => (isIdentifier(decode(word)) ? "[id]" : word)) : clean, max);
+  const clean = scrub(readable, LONG, isSecret);
+  return clean && scrub(strict ? words(clean, (word) => (isIdentifier(decode(word)) ? "[id]" : word)) : clean, max, isSecret);
 }
 
 const CREDENTIAL =

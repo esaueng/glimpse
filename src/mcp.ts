@@ -387,7 +387,7 @@ async function call(db: D1Database, name: string, raw: unknown, now: Date): Prom
         visitorsNow: report.live,
         firstDay: report.firstDay,
         notes:
-          `Visitors are unique per app and UTC day, then summed. The last day or hour is still in progress. previous covers from to to; when until is set, its last day counts only visits started by that UTC time, like today. With days: 1 it is the whole day before, so a lower number today is not yet a fall. previous is null when there is no complete earlier period for every app with visits. ${UNTRUSTED}`,
+          `Visitors are unique per app and UTC day, then summed. The last day or hour is still in progress. previous covers from to to; when until is set, its last day counts only visits started by that UTC time, like today. With days: 1 it is the whole day before, so a lower number today is not yet a fall. previous is null when there is no complete earlier period for every app with visits. Days on which an app was paused count as zero in it. ${UNTRUSTED}`,
       };
     }
     case "get_breakdown": {

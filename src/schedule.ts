@@ -16,7 +16,7 @@ export const CRONS = [RETENTION_CRON, COLLECT_CRON] as const;
  * salt older than today and erasure marks for a day. Returns false when the tables do not exist yet.
  */
 export async function retainWeb(db: D1Database, now = new Date()): Promise<boolean> {
-  if ((await missingMigrations(db, "analytics")).length) return false;
+  if ((await missingMigrations(db, "web_retention")).length) return false;
   const first = (days: number) => isoDay(new Date(now.getTime() - (days - 1) * DAY)),
     basic = first(BASIC_RETENTION_DAYS),
     detailed = first(DETAILED_RETENTION_DAYS),

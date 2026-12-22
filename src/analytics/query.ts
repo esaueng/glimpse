@@ -260,17 +260,26 @@ function series(summary: Summary, q: Range, hours: number, apps: Apps | null = n
 }
 const begunHours = (q: Range, now: Date) => (q.to === isoDay(now) ? now.getUTCHours() + 1 : 24);
 
-/** Apps in scope with the first day they have any data for. No row means an unknown app. */
+/**
+ * Apps in scope with the first day still kept and the day of their first visit ever, which
+ * retention does not move. No row means an unknown app.
+ */
 function appsStatement(db: D1Database, app: string, now: Date): D1PreparedStatement {
   const p = new Params();
   return db
     .prepare(
-      `SELECT a.id, (SELECT MIN(v.day) FROM visits v WHERE v.app = a.id AND v.day >= ${p.add(keptFrom(BASIC_RETENTION_DAYS, now))}) AS firstDay
+      `SELECT a.id, (SELECT MIN(v.day) FROM visits v WHERE v.app = a.id AND v.day >= ${p.add(keptFrom(BASIC_RETENTION_DAYS, now))}) AS firstDay,
+        a.first_day AS since
         FROM apps a ${app === "all" ? "" : `WHERE a.id = ${p.add(app)}`} ORDER BY a.name COLLATE NOCASE, a.id`,
     )
     .bind(...p.values);
 }
-type AppRow = { id: string; firstDay: string | null };
+type AppRow = { id: string; firstDay: string | null; since: string | null };
+/**
+ * Whether an app was already known when a period began. Days without visits since then count as zero,
+ * also those when collection was paused or no hostname was registered: no history of that is kept.
+ */
+const knownBy = ({ since }: AppRow, day: string) => since !== null && since <= day;
 const isLive = (p: Params, app: string, now: Date) =>
   `last >= ${p.add(seconds(now) - LIVE_SECONDS)} AND ${inApp(p, app, "app")}`;
 function liveStatement(db: D1Database, app: string, now: Date): D1PreparedStatement {
@@ -283,11 +292,11 @@ type LiveRow = { app: string; visitors: number };
 
 /**
  * The apps an earlier period can be compared for: it must be complete, so not start before the
- * app's first data. null when an app with visits now has no complete earlier period, because its
+ * app's first visit. null when an app with visits now has no complete earlier period, because its
  * visits would then count as growth. The Overview applies the same rule to its total.
  */
 function comparable(apps: AppRow[], current: Summary, before: Range): Apps | null {
-  const complete = new Set(apps.filter((a) => a.firstDay !== null && a.firstDay <= before.from).map((a) => a.id));
+  const complete = new Set(apps.filter((a) => knownBy(a, before.from)).map((a) => a.id));
   return complete.size && current.days.every(([id]) => complete.has(id)) ? complete : null;
 }
 // A filter on opted-in details finds nothing in days whose details are erased, which would look
@@ -350,12 +359,13 @@ export async function readOverview(db: D1Database, range: Range, now = new Date(
     to,
     granularity: granularity(range),
     comparison,
-    apps: (apps!.results as AppRow[]).map(({ id, firstDay }) => {
-      const only = new Set([id]);
+    apps: (apps!.results as AppRow[]).map((app) => {
+      const { id } = app,
+        only = new Set([id]);
       return {
         id,
         totals: totals(sum(summary, only)),
-        previous: earlier && firstDay !== null && firstDay <= comparison.from ? totals(sum(earlier, only, comparison.to)) : null,
+        previous: earlier && knownBy(app, comparison.from) ? totals(sum(earlier, only, comparison.to)) : null,
         series: series(summary, range, begunHours(range, now), only),
         live: active.get(id) ?? 0,
       };

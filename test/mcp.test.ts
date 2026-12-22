@@ -5,6 +5,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { applyMigrations, MIGRATION_FILES } from "./d1-migrations";
 
 const origin = "https://glimpse.test";
+const WEB_MIGRATIONS = ["0008_web_analytics.sql", "0009_first_visit.sql"];
 const issuer = "https://test.cloudflareaccess.com";
 let mf: Miniflare, token: string, serviceToken: string;
 type Init = { method?: string; body?: string; headers?: Record<string, string> };
@@ -86,7 +87,7 @@ beforeAll(async () => {
   );
   await applyMigrations(
     await mf.getD1Database("DB", "no-web"),
-    MIGRATION_FILES.filter((f) => f !== "0008_web_analytics.sql"),
+    MIGRATION_FILES.filter((f) => !WEB_MIGRATIONS.includes(f)),
   );
   const today = new Date().toISOString().slice(0, 10);
   for (const [app, event, bucket, count] of [
@@ -276,6 +277,7 @@ describe("MCP web analytics tools", () => {
     await visit("w1", today, "a", "DE", ["/", "/pricing"], "Signup");
     await visit("w2", today, "b", "FR", ["/"], undefined, person);
     await visit("w3", yesterday, "c", "DE", ["/"]);
+    await db.prepare("UPDATE apps SET first_day=? WHERE id='shop'").bind(yesterday).run();
   });
   it("lists registered apps without their site keys", async () => {
     const res = await tool("list_apps");
@@ -303,6 +305,10 @@ describe("MCP web analytics tools", () => {
       firstDay: yesterday,
     });
     expect(t.series.rows[0]).toEqual([`${today}T00`, 2, 2, 3]);
+    // Nobody from France the day before: a real zero, without rates.
+    expect((await tool("get_traffic", { app: "shop", days: 1, filters: { country: "FR" } })).json().previous).toEqual({
+      from: yesterday, to: yesterday, until: null, visitors: 0, visits: 0, pageviews: 0, events: 0, bounceRate: null, duration: null,
+    });
     expect(t.top).not.toHaveProperty("app");
     // Opted-in data stays in the dashboard.
     expect(res.text).not.toMatch(/11111111|Visitor |language|detailed/);
@@ -359,7 +365,7 @@ describe("MCP web analytics tools", () => {
     for (const [name, args] of [["list_apps"], ["get_traffic", {}], ["get_breakdown", { dimension: "page" }]] as const)
       expect(await tool(name, args, worker)).toMatchObject({
         isError: true,
-        text: "Database migration pending: 0008_web_analytics.sql",
+        text: `Database migration pending: ${WEB_MIGRATIONS.join(", ")}`,
       });
     expect((await tool("get_health", {}, worker)).json().apps).toHaveLength(3);
     expect((await tool("list_issues", {}, worker)).isError).toBe(false);
@@ -374,6 +380,6 @@ describe("MCP web analytics tools", () => {
     const pending = (await mf.getWorker("no-web")) as unknown as Fetcher;
     const blocked = await pending.fetch(path, { headers: { "Cf-Access-Jwt-Assertion": token } });
     expect(blocked.status).toBe(503);
-    expect(await blocked.json()).toMatchObject({ missingMigrations: ["0008_web_analytics.sql"] });
+    expect(await blocked.json()).toMatchObject({ missingMigrations: WEB_MIGRATIONS });
   });
 });
