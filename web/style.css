@@ -35,6 +35,15 @@
   --lattice: #6f95cf;
   --tone-2: #7aa6c2;
   --tone-3: #5577aa;
+  /* App identity (src/analytics/contract.ts COLORS), validated in this order on --surface. */
+  --app-blue: #5b9bf5;
+  --app-green: #199e70;
+  --app-violet: #8f7cf0;
+  --app-amber: #c98500;
+  --app-indigo: #7a86d8;
+  --app-coral: #d9623f;
+  --app-teal: #1a9fb0;
+  --app-pink: #e0699a;
   --warn: #f6c177;
   --error: #ff8a9c;
   --error-text: #ffa3b1;
