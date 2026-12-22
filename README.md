@@ -23,9 +23,9 @@ they use. Every visitor is counted with basic data. Visitors who opt in also sha
 data. App health, reported issues and Cloudflare costs are in the same dashboard. It runs
 on one Cloudflare Worker and one D1 database.
 
-> **Status, 22 December 2026:** web analytics is new in this code and not yet switched on.
-> [ADR 0002](docs/decisions/0002-general-purpose-analytics.md) and its
-> [privacy section](docs/PRIVACY.md#web-analytics-adr-0002) await the owner's review. The
+> **Status, 22 December 2026:** web analytics is deployed, but no app is connected yet, so it
+> collects nothing. [ADR 0002](docs/decisions/0002-general-purpose-analytics.md) and its
+> [privacy section](docs/PRIVACY.md#web-analytics-adr-0002) are approved. The
 > [rollout checklist](docs/ROADMAP.md#web-analytics-rollout) lists what remains, and the
 > [validation ledger](docs/VALIDATION.md) what has been checked. The public demo is deployed
 > separately and may show an older version.

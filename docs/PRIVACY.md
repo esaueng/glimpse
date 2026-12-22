@@ -7,7 +7,7 @@ This page covers four things with different rules:
 | Service-binding metrics of OpenZCAD, OpenFEA and OpenLattice3D | [Two distinct purposes](#two-distinct-purposes) to [ADR 0001 review](#review-openlattice3d-targeted-subset-adr-0001) | Reviewed; dates below |
 | Issue inbox and agent access | [Workers Issues review](#review-issue-inbox-workers-issues-webhook) | Recorded 15 November 2026 |
 | Cloudflare infrastructure monitor | Rest of this introduction, and [CLOUDFLARE.md](CLOUDFLARE.md) | Review pending |
-| Web analytics for any app | [Web analytics (ADR 0002)](#web-analytics-adr-0002) | Written 22 December 2026, awaiting the owner's review |
+| Web analytics for any app | [Web analytics (ADR 0002)](#web-analytics-adr-0002) | Approved with ADR 0002, 22 December 2026. Each app still needs its own review |
 
 **Scope of the absolute statements.** Sentences such as "no identifier is generated", "there is no raw
 event store" or "no unique count" describe the **service-binding metrics** and remain binding for them. They do not
@@ -329,11 +329,11 @@ leaves Glimpse that way.
 
 ## Web analytics (ADR 0002)
 
-**Status: written 22 December 2026, awaiting the owner's review.** It describes the design in
-[ADR 0002](decisions/0002-general-purpose-analytics.md), which is Proposed, and the code beside
-it. Nothing is collected until migrations `0008_web_analytics.sql` and `0009_first_visit.sql` are applied, `/t` is opened and
-an app has a hostname; see the [rollout checklist](ROADMAP.md#web-analytics-rollout). This is a
-technical review, not legal advice.
+**Approved by the owner, 22 December 2026,** by accepting
+[ADR 0002](decisions/0002-general-purpose-analytics.md) as written. The code is deployed, but nothing is collected until an
+app has a hostname; see the [rollout checklist](ROADMAP.md#web-analytics-rollout). The approval covers the
+design, not any app: each needs [its own review and notice](#before-collection-starts-2). This is a technical
+review, not legal advice.
 
 Unlike the service-binding metrics above, web analytics stores one row per visit and per event,
 recognises a visitor within a UTC day, and with an opt-in recognises a browser over time.
@@ -475,7 +475,7 @@ withdrawal is always honoured.
 
 ### Before collection starts
 
-1. The owner reviews this section and ADR 0002 and records the decision here with a date.
+1. Done 22 December 2026: the owner accepted ADR 0002 as written.
 2. For each app: intended countries and audience (including children), lawful basis, notice and, for
    detailed data, the opt-in control.
 3. OpenZCAD, OpenFEA and OpenLattice3D promise their users stricter limits today, such as no visitor

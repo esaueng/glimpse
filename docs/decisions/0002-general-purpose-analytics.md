@@ -1,8 +1,8 @@
 # ADR 0002: General-purpose analytics
 
-- **Status:** Proposed. Requested by the owner on 22 December 2026; the privacy
-  decisions below need the owner's review before any app is switched on. The code exists
-  on this branch; nothing is deployed or collected.
+- **Status:** Accepted as written (owner, 22 December 2026). Deployed the same day; nothing is
+  collected until an app has a hostname, and each app needs its own review and notice first.
+- **Date:** proposed and accepted 22 December 2026
 - **Changes:** the non-goals in [ROADMAP.md](../ROADMAP.md#non-goals) and the
   no-new-dimensions rule in [PRIVACY.md](../PRIVACY.md), for web analytics only.
 - **Privacy details:** [Web analytics](../PRIVACY.md#web-analytics-adr-0002).

@@ -32,7 +32,8 @@ marked **Superseded**.
 
 ## Web analytics, rollout — 22 December 2026
 
-**Production and Preview**, authorized by the owner. Times are UTC.
+**Production and Preview**, authorized by the owner, who also accepted
+[ADR 0002](decisions/0002-general-purpose-analytics.md) as written that day. Times are UTC.
 
 | Step | Result |
 | --- | --- |
