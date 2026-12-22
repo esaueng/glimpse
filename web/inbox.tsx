@@ -152,10 +152,13 @@ function Detail({ client, id, onChanged }: { client: IssuesClient; id: string; o
 export function Inbox({
   client,
   app,
+  revision = 0,
   onConnect,
 }: {
   client: IssuesClient;
   app: string;
+  /** Changes when the page's Refresh is pressed. */
+  revision?: number;
   onConnect: () => void;
 }) {
   const [status, setStatus] = useState<"active" | IssueStatus>("active"),
@@ -167,7 +170,7 @@ export function Inbox({
         ...l,
         sourceCount: s.sources.length,
       })),
-    [client, status, app, category],
+    [client, status, app, category, revision],
     { errorMessage: (e) => (e instanceof Error ? e.message : "Issues unavailable") },
   );
   const counts = list.data?.counts;
@@ -212,7 +215,7 @@ export function Inbox({
           </p>
         ) : (
           <div className="inbox-empty">
-            <p className="muted">No sources connected.</p>
+            <p className="muted">No issue source is connected yet.</p>
             <button type="button" className="primary" onClick={onConnect}>
               Connect Workers Issues
             </button>

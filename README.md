@@ -7,142 +7,120 @@
 
 <h1 align="center">Glimpse</h1>
 
-<p align="center">Private analytics for OpenZCAD, OpenFEA, and OpenLattice3D.</p>
+<p align="center">One private analytics platform for all of your apps.</p>
 
 <p align="center">
-  <a href="https://glimpse.esau.app/demo">Try the public demo</a> ·
-  <a href="https://glimpse.esau.app">Private dashboard · Access required</a> ·
+  <a href="https://glimpse.esau.app/demo">Public demo</a> ·
+  <a href="https://glimpse.esau.app">Dashboard (access required)</a> ·
+  <a href="docs/INSTALL.md">Add an app</a> ·
   <a href="docs/SETUP.md">Setup</a> ·
   <a href="docs/PRIVACY.md">Privacy</a> ·
-  <a href="docs/VALIDATION.md">Validation & rollout</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a>
 </p>
 
-Glimpse brings application activity, performance, storage, and diagnostics into a
-protected dashboard. It uses one Cloudflare Worker, a dedicated D1 database, and
-fixed service bindings from each application. Measurements become daily
-aggregates; voluntarily shared diagnostic reports can be inspected locally.
+Glimpse shows how many people visit your websites and apps, where they come from and what
+they use. Every visitor is counted with basic data. Visitors who opt in also share detailed
+data. App health, reported issues and Cloudflare costs are in the same dashboard. It runs
+on one Cloudflare Worker and one D1 database.
 
-## Try it
+> **Status, 22 December 2026:** web analytics is new in this code and not yet switched on.
+> [ADR 0002](docs/decisions/0002-general-purpose-analytics.md) and its
+> [privacy section](docs/PRIVACY.md#web-analytics-adr-0002) await the owner's review. The
+> [rollout checklist](docs/ROADMAP.md#web-analytics-rollout) lists what remains, and the
+> [validation ledger](docs/VALIDATION.md) what has been checked. The public demo is deployed
+> separately and may show an older version.
 
-[Open the public demo](https://glimpse.esau.app/demo) to explore the dashboard
-with fictional data. Try the app and date filters; browse Issues, Storage, and
-Privacy; or load the sample diagnostic report. All demo numbers
-are generated in your browser, with no connection to live analytics.
+## Two levels of data
 
-The demo runs on a separate `glimpse-demo` Worker with static assets only: no
-D1 database, service bindings, ingestion, or credentials. Its files stay under
-`/demo/`. Only that path has a Cloudflare Access bypass; the live dashboard and
-`/api/stats` remain protected by Access and Worker JWT verification.
+| | Basic | Detailed |
+| --- | --- | --- |
+| Who | Every visitor | Visitors who opt in, if you turn it on for the app |
+| Shows | Pages, sources, campaigns, countries, browsers, systems, devices, event names | Also event properties, returning visits, journeys, language, screen class, app version, region |
+| Recognised by | A hash whose random salt changes every UTC day | A random ID in that browser, for that app |
+| Saved in the browser | Nothing | The choice and the ID |
+| Kept | 180 UTC days | 90 UTC days, then only as a basic visit |
 
-## Inside the dashboard
+The Worker decides the level, not the browser: without a current opt-in and the app's
+switch, detailed fields are dropped, and the database refuses them. Opting out deletes the
+visits and events stored for that ID. Global Privacy Control and Do Not Track stop both
+levels. IP addresses, user-agent strings, full URLs and form input are never stored.
 
-- **Home:** a health card per app (status, requests, server-error and slow-request
-  shares, diagnostics) and a ranked "Needs attention" list with the evidence for
-  each item.
-- **Performance:** daily requests and error rate, API response-time ranges per
-  app, and slow operations.
-- **Usage:** utilization — opted-in cloud accounts, projects, and revisions
-  with growth, an account-activity row (not collected yet), workspaces opened, per-app activity, top CAD operations, feature
-  categories, simulation workflow steps, and model complexity.
-- **Issues:** an inbox of grouped problems from connected sources, starting
-  with Cloudflare Workers Issues, with Active, Resolved and Ignored tabs, error
-  and security filters, stack frames, notes and triage actions. Below it are
-  app diagnostics: server errors, diagnostic codes, failed exports, solves and
-  generations, cloud request failures, and a local JSON report inspector.
-- **Storage:** OpenZCAD cloud storage, growth, project sizes, and snapshot
-  history; saved, upload, and download size observations.
-- **Privacy:** collection definitions, consent scopes, retention, and measurement
-  limits alongside the numbers.
-- **Sources:** webhooks (connect Workers Issues, rotate secrets, see last
-  delivery), each connected data source with its latest data, and the sources
-  planned next.
-- **Agents (MCP):** `/mcp` lets Claude and Codex read health, metrics and
-  issues and set issue status and notes, signing in through Cloudflare Access.
-  See [agent access](docs/MCP.md).
-- **Costs:** Esau metered costs, subscriptions, app/resource usage, allocated
-  cost estimates, budgets and collection coverage. See the
-  [connection and rollout guide](docs/CLOUDFLARE.md); activation is separate.
+Collecting without cookies does not by itself settle consent law. Read
+[limits and legal caveats](docs/PRIVACY.md#limits-and-legal-caveats) before you switch an app on.
 
-Navigation sits in a sidebar (a menu on narrow screens). The dark, responsive interface includes UTC date ranges of up to 90 days,
-URL-backed filters, accessible data tables, and manual refresh. Basic and opt-in
-figures load side by side and stay labelled by source. Empty, unsupported,
-unavailable, and stale results have distinct states. Candidate metrics that are
-not collected yet are listed in [proposed metrics](docs/PROPOSED-METRICS.md).
+## Add an app
 
-### Application coverage
+Glimpse needs a [one-time preparation](docs/INSTALL.md#prepare-glimpse-once) first. Then, for each app:
 
-| Application | Measurements supported by the service |
+1. On the **Apps** page, choose **Add app** and enter its website address. No deployment is needed.
+2. Paste the snippet it shows into the `<head>` of every page, and allow the Glimpse origin in the
+   site's Content Security Policy if it has one.
+3. Open the site and wait for **Receiving** on the Apps page.
+
+Custom events are one line: `glimpse('Signup')`. For detailed data, turn it on for the app
+and add an opt-in control. [The install guide](docs/INSTALL.md) covers both, single-page
+apps, desktop webviews and troubleshooting.
+
+## Pages
+
+| Group | Page | Shows |
+| --- | --- | --- |
+| | **Overview** | Every app at a glance, with what needs attention |
+| Analytics | **Traffic** | Visitors, visits, pageviews, bounce rate and duration; sources, pages, countries and devices. Click a row to filter |
+| | **Events** | Custom events and how many visitors triggered them |
+| | **Audience** | Opted-in visitors: returning visits, weekly retention, journeys and event properties |
+| Health | **Issues** | Grouped problems from Cloudflare Workers Issues, plus app diagnostics |
+| | **Performance** | Requests, error rate and response times (built-in apps) |
+| Product | **Usage**, **Storage** | Feature use, cloud growth and storage (built-in apps) |
+| Infrastructure | **Costs** | Cloudflare usage, costs and budgets ([guide](docs/CLOUDFLARE.md)) |
+| Settings | **Apps**, **Connections**, **Privacy** | App registry and snippets, webhooks and data sources, what is collected |
+
+An app switcher in the sidebar selects one app or all. Dates are UTC, up to 90 days at a time,
+and every view has its own link. AI agents can read basic aggregates and triage issues over
+[MCP](docs/MCP.md).
+
+Visitors are unique per app and day. A longer range adds up the days, so someone who visits on two days counts
+twice. Ad blockers, privacy signals and scripts that imitate a browser also affect the
+numbers. Do not use them for billing.
+
+## Built-in apps
+
+OpenZCAD, OpenFEA and OpenLattice3D were here first. Besides web analytics, they send
+fixed daily totals from their own Workers through private service bindings:
+
+| App | Totals |
 | --- | --- |
-| **OpenZCAD** | API counters; opt-in CAD operations, exports, diagnostics, size/part/transfer observations; cloud account and storage snapshots with separate account permission |
-| **OpenFEA** | API counters; opt-in mesh/solver/export outcomes, workflow steps, diagnostics, and size/part/transfer observations. No cloud account census |
-| **OpenLattice3D** | API counters; opt-in workspace opens, export and generation outcomes, and operation timing. Also accepted, not yet sent ([ADR 0001](docs/decisions/0001-openlattice3d-v2-parity.md) Option B, accepted 13 November 2026): a targeted v2 subset of diagnostics, export time, saved project size, feature categories and lattice cell-count ranges, plus local reports. No cloud, transfer, solver or CAD-operation metrics. OpenLattice3D sends them only after its adapter and new consent version ship |
+| **OpenZCAD** | API counters and basic adoption totals; opt-in CAD operations, exports, diagnostics, sizes and transfers; cloud account and storage snapshots with a separate account permission |
+| **OpenFEA** | API counters; opt-in mesh, solver and export outcomes, workflow steps, diagnostics, sizes and transfers |
+| **OpenLattice3D** | API counters; opt-in workspace opens, export and generation outcomes and timing. More is accepted but [not sent yet](docs/PROPOSED-METRICS.md#implemented-in-glimpse-app-adapters-pending) |
 
-The service also accepts four more diagnostic codes (from all three apps) and
-optional OpenZCAD account-activity counts (saved in the last 7 and 30 days, idle
-for 90 days or more; counts below 5 are withheld). Their privacy review was
-approved on 13 November 2026, but no app sends them yet, so the dashboard shows
-the activity counts as "Not collected"; see
-[proposed metrics](docs/PROPOSED-METRICS.md#implemented-in-glimpse-app-adapters-pending).
-
-Support in this repository does not establish that an integration is enabled or
-verified in production. The [validation ledger](docs/VALIDATION.md) records prior
-checks, the [roadmap](docs/ROADMAP.md) lists remaining rollout work, and the
-[setup guide](docs/SETUP.md) covers the required migrations and deployment order.
+These totals have their own, stricter [privacy rules](docs/PRIVACY.md#strict-data-boundary)
+and consent choices, and are never merged with visits. A choice made there does not opt anyone in to
+detailed web analytics. The three apps are registered without a hostname, so web analytics
+collects nothing from them until the owner adds one.
 
 ## How data reaches Glimpse
 
 ```mermaid
 flowchart LR
-  App[Application Worker] -->|Fixed app service binding| Worker[Glimpse Worker]
-  Worker --> DB[(D1 aggregates)]
-  Dashboard -->|Cloudflare Access + verified JWT| Worker
-  CF[Cloudflare Workers Issues] -->|Webhook + per-source secret| Worker
-  Worker --> Inbox[(D1 issue inbox)]
-  Report[User-shared JSON] --> Inspector[Local report inspector]
+  Browser["Visitor's browser"] -->|"/t/* (public)"| Collect["Glimpse Worker: decides the level"]
+  Collect --> Visits[(Visits and events)]
+  Builtin[Built-in app Workers] -->|Service bindings| Totals[(Daily totals)]
+  CF[Workers Issues] -->|Webhook and secret| Inbox[(Issue inbox)]
+  Usage[Cloudflare usage and billing] -->|Hourly job| Costs[(Costs)]
+  Visits & Totals & Inbox & Costs --> API[Dashboard API and MCP]
+  API -->|Cloudflare Access and verified JWT| Owner[You, your agents]
 ```
 
-`OpenZCADIngest` (beta), `OpenZCADStableIngest`, `OpenFEAIngest`, and `OpenLattice3DIngest` fix the caller's app and channel
-identity. `record({ level, event, bucket })` validates an allowlisted metric and
-increments its UTC receipt-day counter. OpenZCAD also has a `snapshot(...)`
-entrypoint for aggregate cloud statistics; it returns `{ accepted }` so the caller
-can see a rejected out-of-order generation. There is no public HTTP ingestion
-endpoint. Authenticated dashboard reads use `/api/stats`.
-
-Daily counters and the latest snapshot per app/day are stored separately.
-Snapshots represent stocks at a point in time and are never summed across days;
-generation checks discard duplicate or out-of-order deliveries. Aggregates are
-retained for 90 UTC calendar days, with expired rows excluded from reads and
-removed by a daily job.
-
-## Collection and interpretation
-
-**Basic** counters measure server-side API requests, HTTP 5xx failures, and coarse
-response times. They count operations, not people, visits, or browser-local work.
-
-**Optional** analytics require an enabled app deployment switch and explicit
-app-local consent. Expanded collection requires fresh consent for the broader scope (v2 in
-OpenZCAD/OpenFEA, a new consent version in OpenLattice3D);
-OpenZCAD account statistics have a separate, expiring permission. Optional totals
-describe the opted-in population only. Workflow steps are independent counts,
-not individual timelines.
-
-Glimpse's analytics schema excludes visitor identifiers, IPs, URLs, model content,
-project names, and raw error text or stacks. It stores no raw event history.
-Infrastructure and authentication logs have separate settings and retention; see
-the [privacy review](docs/PRIVACY.md) for that boundary.
-
-Reports stay in the current browser page and never enter the aggregate database.
-The inspector accepts only validated v2 JSON, up to 64 KiB and 128 unique aggregate
-rows. Clear or reload removes the inspected report.
-
-These are best-effort operational measurements. Lost or spoofed events, rate
-limits, repeated observations, and consent selection can affect totals. They are
-not billing records or unique-user estimates.
+`/t/*` and `/hooks/*` are the only data paths open to the public. The Worker checks the page's
+hostname against the app's list and limits requests per visitor, network and app. Everything
+else needs Cloudflare Access, and the Worker verifies its token. The
+[public demo](https://glimpse.esau.app/demo) is a separate Worker with made-up data and no
+database.
 
 ## Development
 
-Use **Node.js 22.12 or newer** and npm.
+Use **Node.js 22.12 or newer**.
 
 ```sh
 npm ci
@@ -150,76 +128,45 @@ npm run check
 npm run dev
 ```
 
-`npm run dev` serves the dashboard UI on loopback only. It needs a configured
-Worker API for real data; an unavailable API produces an error state. Follow
-[setup](docs/SETUP.md) for local D1 migrations, `wrangler dev`, and Access
-configuration. Keep development servers private.
-
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Start the Vite UI development server |
-| `npm run build:demo` | Build the isolated public demo into `dist-demo/` |
-| `npm run dev:demo` | Serve the demo Worker locally on port 8788 |
-| `npm run build` | Build dashboard assets into `dist/` |
-| `npm run typecheck` | Check TypeScript without emitting files |
-| `npm test` | Run Worker/RPC/D1/auth, dashboard-data, and preview-isolation regressions |
-| `npm run check:deploy` | Remove `dist/`, prove a clean Wrangler dry-run builds assets, and verify bundle references |
-| `npm run check` | Run typechecking, tests, and both deployment dry-runs |
-| `npm run types` | Regenerate Cloudflare binding types after configuration changes |
+| `npm run dev` | Dashboard UI on loopback. Real data needs a configured Worker; see [setup](docs/SETUP.md) |
+| `npm run build:demo`, `npm run dev:demo` | Build the demo; serve it on port 8788 |
+| `npm test` | All tests |
+| `npm run check` | Types, tests and both deployment dry-runs |
+| `npm run types` | Regenerate Cloudflare types after a configuration change |
 
-CI also runs the privacy-policy regressions:
+CI also runs `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
-```sh
-python3 -m unittest discover -s scripts -p 'test_*.py'
-```
-
-The stack is TypeScript, React 19, Vite, native CSS/SVG charts, Cloudflare Workers,
-D1, and Cloudflare Access. No external fonts or chart/UI libraries are loaded.
+The stack is TypeScript, React 19, Vite, SVG charts, Cloudflare Workers, D1 and Access. No
+external fonts, chart or UI libraries. The code is in [`src/analytics/`](src/analytics/)
+(collection, app registry, queries), [`public/t/script.js`](public/t/script.js) (tracker),
+[`src/`](src/) (service bindings, issues, costs, MCP), [`web/`](web/) (dashboard),
+[`migrations/`](migrations/) and [`test/`](test/).
 
 ## Deployment
 
-The configured dashboard hostname is [glimpse.esau.app](https://glimpse.esau.app).
-Dashboard assets and API reads require Cloudflare Access, with JWT verification
-inside the Worker. Branch previews use a separate D1 database and Access audience.
+Cloudflare Workers Builds deploys every push to `main`. Migrations, Access changes and
+switching an app on are separate, authorized steps; a passing dry-run does none of them. Follow
+[setup](docs/SETUP.md).
 
-GitHub Actions validates changes. The existing Cloudflare Workers Builds
-integration deploys pushes to `main`, using `npm run build`,
-`npx wrangler deploy`, and root directory `/`. Direct Wrangler deployments also
-build the UI through the custom build configuration.
+## Documentation
 
-Service deployment, database migrations, app integration rollout, and collection
-activation are separate steps. Follow the [setup guide](docs/SETUP.md) and
-[expanded analytics rollout](docs/EXPANDED-ANALYTICS.md); a passing dry-run does
-not migrate or deploy anything.
-
-## Project guide
-
-| Location | Contents |
+| Document | Contents |
 | --- | --- |
-| [`src/`](src/) | Worker, Access verification, metric/census contracts, report validation; [`src/cloudflare/`](src/cloudflare/) holds the Cloudflare usage and cost collector and API |
-| [`web/`](web/) | Dashboard views, charts, filters, and local report inspector |
-| [`migrations/`](migrations/) | Ordered D1 schema migrations |
-| [`test/`](test/) | Service, data-semantics, and preview-configuration regressions |
-| [`scripts/`](scripts/) | Clean-build verification and publication/privacy checks |
-| [`public/brand/`](public/brand/) | Reveal logo, wordmarks, and app icon |
+| [Add an app](docs/INSTALL.md) | Preparation, snippet, events, opt-in control, troubleshooting |
+| [Setup](docs/SETUP.md) | Bindings, migrations, Access, builds, previews, rollback |
+| [Privacy](docs/PRIVACY.md) | What each part collects, consent, retention, limits |
+| [Expanded analytics](docs/EXPANDED-ANALYTICS.md) | Definitions of the built-in apps' totals |
+| [Proposed metrics](docs/PROPOSED-METRICS.md) | Candidates for the built-in apps' totals |
+| [Validation ledger](docs/VALIDATION.md) | What was checked, where and when |
+| [Roadmap](docs/ROADMAP.md) | Rollout, open checks, next steps, non-goals |
+| [Agent access](docs/MCP.md), [Cloudflare monitor](docs/CLOUDFLARE.md) | MCP tools and sign-in; costs |
+| [Dashboard design](docs/DASHBOARD-DESIGN.md), [Brand](docs/BRAND.md) | Interface rules; logo and palette |
+| [Decisions](docs/decisions/) | Architecture decision records |
+| [Public-source review](docs/PUBLICATION.md), [Security](SECURITY.md) | History review; reporting a vulnerability |
 
-| Documentation | Details |
-| --- | --- |
-| [Setup & rollout](docs/SETUP.md) | Bindings, migrations, Access, builds, previews, and rollback |
-| [Privacy & consent](docs/PRIVACY.md) | Collection boundaries, consent, and infrastructure limits |
-| [Expanded analytics](docs/EXPANDED-ANALYTICS.md) | Measurement definitions, account permission, reports, and v2 rollout |
-| [Validation ledger](docs/VALIDATION.md) | Recorded local/hosted checks and unverified production work |
-| [Roadmap](docs/ROADMAP.md) | Current state, open rollout checks, hygiene backlog, feature candidates and non-goals |
-| [Cloudflare monitor](docs/CLOUDFLARE.md) | Esau usage and cost collection, interpretation, budgets and rollout |
-| [Dashboard design](docs/DASHBOARD-DESIGN.md) | Interface behavior and measurement presentation |
-| [Proposed metrics](docs/PROPOSED-METRICS.md) | Candidate opt-in and snapshot metrics awaiting privacy review, and those implemented in Glimpse with app adapters pending |
-| [Decisions](docs/decisions/) | Architecture decision records, such as [OpenLattice3D v2 parity](docs/decisions/0001-openlattice3d-v2-parity.md) |
-| [Brand](docs/BRAND.md) | Logo variants, palette, and icon exports |
-| [Public-source review](docs/PUBLICATION.md) | Bounded history review and ongoing commit/secret checks |
-
-Changes to the event vocabulary in [`src/contract.ts`](src/contract.ts) or the
-expanded schemas in [`src/expanded.ts`](src/expanded.ts) require coordinated app
-adapter changes and a privacy review. Keep changes focused, add regression
-coverage for behavior changes, and run the checks above before opening a pull
-request. Keep secrets, real reports, model files, and production data out of
-issues, tests, and commits.
+A change to what is collected needs a privacy review: [`src/analytics/contract.ts`](src/analytics/contract.ts)
+for web analytics; [`src/contract.ts`](src/contract.ts) and [`src/expanded.ts`](src/expanded.ts), with matching app
+changes, for the built-in apps. Add tests for changed behavior and run the checks above before
+opening a pull request. Keep secrets, real reports and production data out of issues, tests and commits.

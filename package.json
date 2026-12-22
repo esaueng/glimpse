@@ -1,7 +1,7 @@
 {
   "name": "glimpse",
   "version": "0.1.0",
-  "description": "Private analytics for OpenZCAD, OpenFEA, and OpenLattice3D, built on Cloudflare Workers and D1.",
+  "description": "One private analytics platform for all of your apps, built on Cloudflare Workers and D1.",
   "homepage": "https://glimpse.esau.app/demo",
   "repository": {
     "type": "git",

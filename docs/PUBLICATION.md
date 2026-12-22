@@ -32,3 +32,13 @@ Before every push, run the locally installed `git-privacy-guard verify --repo .`
 At review time (15 October 2026), hosted GitHub Actions were blocked before job startup by an account payment/spending-limit error, and branch protection was unavailable while the repository was private on its account plan. Successful local checks do not establish hosted CI success. Repository publication, merging this change and policy changes were left as separate actions.
 
 **Since the review.** The [validation ledger](VALIDATION.md#initial-deployment-snapshot--16-october-2026-utc) records required checks passing on the 16 October 2026 rollout PRs, so hosted Actions are no longer blocked. The repository is reported to be public, with the default branch requiring `commit-privacy`, `secret-scan`, `verify`, `history-privacy` and `dependency-review`. Visibility and branch protection are repository settings that this repository's files cannot show; recheck them in GitHub before relying on this. The workflows behind those checks are in `.github/workflows/`: `commit-privacy.yml` (job `commit-privacy-readonly`), `secret-scan.yml`, `ci.yml` (job `verify`), `history-privacy.yml` (job `history-privacy-audit`) and `dependency-review.yml`. This review itself has not been repeated since 15 October 2026.
+
+**Web analytics, 22 December 2026.** Two statements above describe October 2026 and no longer cover the
+whole repository. The code now contains a store of visits and events ([ADR 0002](decisions/0002-general-purpose-analytics.md)), so
+"no raw event store" holds only for the service-binding metrics. And `/t/*` is designed to be reachable
+without Access. What this means for the public source:
+
+- Site keys (`gl_` and 16 hexadecimal characters) are public by design: they appear in every page that uses the
+  script. They are not credentials. Migration `0008` generates the built-in apps' keys in the database, so none is in Git.
+- Keys, visits and people in tests and the demo are invented. Never commit real visits, visitor hashes, opted-in IDs or daily salts.
+- The new files have not been through a repeat of the October history review.

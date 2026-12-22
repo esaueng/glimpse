@@ -22,6 +22,11 @@ describe("preview isolation", () => {
     expect(preview.triggers).toBeUndefined();
     expect(preview.routes).toBeUndefined();
     expect(preview.services).toBeUndefined();
+    // Rate limits are not inherited; a shared namespace would mix the two environments' counters.
+    const [limit] = config.ratelimits, [previewLimit] = preview.ratelimits;
+    expect(limit).toMatchObject({ name: "INGEST_LIMIT", simple: { period: 60 } });
+    expect(previewLimit).toEqual({ ...limit, namespace_id: expect.any(String) });
+    expect(previewLimit.namespace_id).not.toBe(limit.namespace_id);
     expect(config.observability.enabled).toBe(false);
     expect(config.vars.CF_MONITOR_ENABLED).toBe("true");
     expect(preview.vars.CF_MONITOR_ENABLED).toBe("false");

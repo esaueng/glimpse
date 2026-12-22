@@ -3,7 +3,8 @@
 There is no issue tracker for Glimpse; this page collects the plan that was
 previously spread across the README and `docs/`. It separates what has recorded
 evidence from what is only merged or planned. Written 12 November 2026 against
-main `e5f529e`; nothing here was checked against production while writing it.
+main `e5f529e`; nothing here was checked against production while writing it. Web
+analytics (ADR 0002) was added on 22 December 2026, also without a production check.
 
 Rules for this page:
 
@@ -29,7 +30,52 @@ Rules for this page:
 | Cloudflare usage and cost page (#26) | Merged 24 Oct 2026. Production state not recorded | — | Not yet recorded |
 | Cloudflare monitor enabled in production configuration (#27) | `wrangler.jsonc` sets `CF_MONITOR_ENABLED` to `"true"` since 24 Oct 2026. Migration `0004`, secrets and scheduled runs are **not recorded**; see open item 1 | — | Not yet recorded |
 | Public demo at `/demo` | Merged in #11. The demo deploys manually and separately; no deployment or check is recorded in the ledger | — | Not yet recorded |
+| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Code and local tests exist on this branch. ADR Proposed. Not deployed; migration `0008` not applied; no app has a hostname | 22 Dec 2026 | [Local checks](VALIDATION.md#web-analytics-local-checks--22-december-2026) |
 | Hosted CI and branch protection | Workflows exist for `verify`, `commit-privacy`, `secret-scan`, `history-privacy` and `dependency-review`. Repository visibility and required checks are repository settings and are reported, not recorded here; see [publication review](PUBLICATION.md#ongoing-checks) | — | Reported |
+
+## Web analytics rollout
+
+Tick a step only when its result is in [VALIDATION.md](VALIDATION.md). Steps 1 to 5, 8 and 10
+and the demo deployment need the owner. Commands and rules are in [INSTALL.md](INSTALL.md) and [SETUP.md](SETUP.md#web-analytics-migration-0008).
+
+- [ ] 1. Review [ADR 0002](decisions/0002-general-purpose-analytics.md) and the
+  [privacy section](PRIVACY.md#web-analytics-adr-0002). Record the decision and its date in both.
+- [ ] 2. Apply migration `0008_web_analytics.sql` to Preview, then to Production, before
+  merging: `main` deploys by itself.
+- [ ] 3. Merge and check that the existing pages still work and that Apps lists the three built-in
+  apps with "No hostname yet".
+- [ ] 4. Open `/t` only: an Access bypass application for `glimpse.esau.app/t` and the
+  Managed Challenge exception ([steps](INSTALL.md#prepare-glimpse-once)). Run the three signed-out checks there.
+- [ ] 5. For the first app, review its notice, audience and lawful basis. OpenZCAD, OpenFEA
+  and OpenLattice3D must change their notices first ([why](PRIVACY.md#before-collection-starts-2)).
+- [ ] 6. In that app's repository, add the snippet and the Glimpse origin in `script-src` and
+  `connect-src`.
+- [ ] 7. For detailed data, add the opt-in control and notice to the app. The notice covers what is
+  collected, the 90 days and the basic remainder, and withdrawal.
+- [ ] 8. Add the app's hostnames on the Apps page. Collection starts here. Turn on detailed
+  collection only when step 7 is live.
+- [ ] 9. Verify on the live site: **Receiving** on the Apps page; no cookie or browser storage before
+  opt-in; no request with Global Privacy Control on; opt in, see the visit on Audience, opt out, see it gone.
+- [ ] 10. The day after, confirm that only one salt exists. After 90 and 180 days, confirm that detailed fields and then
+  basic rows are gone (production D1 read).
+- [ ] 11. Repeat 5 to 9 for each further app. Deploy the demo with `npm run deploy:demo`.
+
+**Undo:** pause the app on the Apps page, which stops storage at once. Then remove the
+snippet, and the bypass if no app uses it. See [SETUP.md](SETUP.md#web-analytics-migration-0008).
+
+## Next steps for web analytics
+
+Not started, in rough order. Items marked * change what is stored or sent and need a privacy review first.
+
+| Item | Note |
+| --- | --- |
+| Goals and funnels | Name an event or page as a goal; show its conversion rate. Funnels within one visit need no new data. Funnels across days use opted-in visitors only |
+| Email reports and alerts * | Weekly summary; alert on a traffic spike or when an app stops sending. Needs an email sender |
+| CSV export | Download what a page shows |
+| Longer history * | Daily roll-ups without visitor values, to keep totals after 180 days |
+| Native and server events API * | For desktop, mobile and backend events that have no page or `Origin`. Needs a secret key per app and its own abuse limits |
+| Light theme | The dashboard is dark only |
+| First-party proxying * | Serve the script from the app's own domain. Fewer blocked requests, but it must not bypass a visitor's choice; signals stay binding |
 
 ## Open rollout and verification items
 
@@ -47,7 +93,7 @@ automated sessions.
 | 2 | Account permission expiry and withdrawal | In OpenZCAD, let a test account's 30-day permission expire, and separately withdraw it; observe the next snapshots | The account leaves the next snapshot after expiry or withdrawal; nothing else about it reaches Glimpse | unassigned | Yes: production OpenZCAD account and snapshot reads |
 | 3 | Retention cron execution | After the first rows pass 90 days, read the oldest `day` in `daily_counts` and `daily_census` after the `31 3 * * *` run | No row older than 89 days before the current UTC day remains. Collection started 16 Oct 2026, so the first rows become eligible around mid-January 2027 | unassigned | Yes: production D1 read |
 | 4 | Anonymous Access behaviour beyond the bot challenge | From a client that passes the zone challenge without an Access session, request `/`, `/api/stats` and `/healthz` | Access login redirect or 401/403 from the Worker; no application data. Probes so far stop at the 403 challenge, which does not prove this ([ledger](VALIDATION.md#production-hostname-and-access-verification)) | unassigned | Possibly: may need a temporary, scoped test rule; never weaken the live challenge |
-| 5 | Infrastructure log and backup retention | Inspect retention and access for app Worker logs, edge and Access logs, and D1 Time Travel/backups | Each system's retention is written down and is consistent with [PRIVACY.md](PRIVACY.md#transport-and-operational-limits) | unassigned | Yes: account settings read |
+| 5 | Infrastructure log and backup retention (also needed for web analytics: a deleted salt or visit stays restorable for the Time Travel period) | Inspect retention and access for app Worker logs, edge and Access logs, and D1 Time Travel/backups | Each system's retention is written down and is consistent with [PRIVACY.md](PRIVACY.md#transport-and-operational-limits) | unassigned | Yes: account settings read |
 | 6 | Privacy review of the Cloudflare monitor | Review the infrastructure-monitor section of [PRIVACY.md](PRIVACY.md): 400-day `cf_*` retention and the dashboard write path for budgets and app mappings (`POST /api/cloudflare/settings`) | Review recorded with a date; PRIVACY.md updated if anything changes | unassigned | No |
 | 7 | Hourly census delivery | Read OpenZCAD's `daily_census` row for the current day twice, a few hours apart, on several days | The stored `generation` advances between reads within a day, and each UTC day has a row while any account permission exists | unassigned | Yes: production D1 read |
 | 8 | Dashboard and demo deployment after #21, #22 and #26 | Confirm the private Worker version built from current main; run `npm run deploy:demo` under authorization; repeat the demo checks in [SETUP.md](SETUP.md#public-synthetic-demo) | Private dashboard shows five pages including Cloudflare; `/demo` serves the current build with `connect-src 'none'`; live paths still require Access | unassigned | Yes: production deployment |
@@ -56,9 +102,9 @@ automated sessions.
 | 11 | Issue inbox and Workers Issues webhook | ~~Apply `0006_issues.sql` to Preview and Production; add the `/hooks` Access application; WAF exception; connect Workers Issues; Real-Time Issue policy~~ (done); confirm the first real issue arrives ([setup](SETUP.md#issue-inbox-and-workers-issues-migration-0006)) | `0006` in both migration ledgers; `/hooks/x` gives 401 without a login page while `/` and `/api/issues` still require Access; "test received", then a real issue in the inbox. Record the first real payload's key paths and adjust the adapter if needed | unassigned | Yes: migration, Access policy |
 | 12 | Agent access (MCP) | ~~Turn on Access **Managed OAuth** for the Glimpse application~~ (done); connect Claude Code with `claude mcp add --transport http glimpse https://glimpse.esau.app/mcp`; optionally create a service token and Service Auth policy for automations ([MCP](MCP.md)) | `initialize` and `get_health` succeed through Access from a client; a request without Access gets 401; a service-token call is accepted, or the JWT check is adjusted for service tokens and re-reviewed | unassigned | Yes: Access settings |
 
-### Merged on this branch, not yet deployed or recorded
+### Merged in November 2026, deployment not recorded
 
-These are merged code changes. Treat them as unverified until deployed and
+These are merged code changes, listed as written in November 2026 ("this branch" is the branch of that time). Treat them as unverified until deployed and
 recorded in the ledger:
 
 - A data-free "Analytics retention" heartbeat in the Cloudflare collection
@@ -113,6 +159,9 @@ ADR 0001 Option B the same day, with its
 [review](PRIVACY.md#review-openlattice3d-targeted-subset-adr-0001). Only the
 Glimpse side is prepared.
 
+These are candidates for the service-binding metrics. Web analytics answers some of the deferred ones
+for apps that use the script; see [PROPOSED-METRICS.md](PROPOSED-METRICS.md#what-web-analytics-changes).
+
 | Priority | Candidate | Status | Privacy review | Repositories | Migration |
 | --- | --- | --- | --- | --- | --- |
 | 1 | More diagnostic codes (`error_unresponsive`, `error_gpu_lost`, `error_out_of_memory`, `error_worker`) | Implemented in Glimpse on this branch (allowlist, labels, Issues page, reports, demo, tests); not deployed. App adapters not started | Approved 13 Nov 2026. Fixed enum values only; lowest risk | glimpse (`src/expanded.ts`), OpenZCAD, OpenFEA | No: values live in the code allowlist |
@@ -124,7 +173,10 @@ Glimpse side is prepared.
 
 ## Non-goals
 
-These follow from [PRIVACY.md](PRIVACY.md) and are not on the roadmap:
+### Service-binding metrics
+
+These follow from [PRIVACY.md](PRIVACY.md) and are not on the roadmap. They still hold in full for
+the metrics that OpenZCAD, OpenFEA and OpenLattice3D send through service bindings:
 
 - No unique-user, consent-rate, per-person funnel or returning-visitor metric,
   and no cross-app join.
@@ -137,6 +189,26 @@ These follow from [PRIVACY.md](PRIVACY.md) and are not on the roadmap:
 
 Changing any of these needs a fresh design and consent review, as PRIVACY.md
 states.
+
+### Web analytics
+
+[ADR 0002](decisions/0002-general-purpose-analytics.md) (Proposed) is that review for web analytics. It changes these points
+there, and only there:
+
+| Non-goal above | In web analytics |
+| --- | --- |
+| No unique-user metric | Unique visitors per app and UTC day |
+| No returning-visitor metric, persistent identifier or individual timeline | Opted-in visitors only: a random ID per app, returning visits and journeys |
+| No session IDs or raw event store | One row per visit and event, for 180 days |
+| No URL capture, GeoIP or custom dimensions | Page path with IDs replaced; country, and region after opt-in; event names, and properties after opt-in |
+
+These stay non-goals for web analytics too:
+
+- No join of visitors across apps, and no linking to accounts, names or email addresses.
+- No stored IP addresses, user-agent strings, full URLs, page titles, form input or session recording.
+- No fingerprinting beyond the daily hash, and no cookie for basic data.
+- No detailed data without an opt-in, and no way around Global Privacy Control or Do Not Track.
+- No advertising use, sale or sharing of visitor data.
 
 ## Dependency updates
 

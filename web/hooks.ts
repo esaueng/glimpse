@@ -5,6 +5,7 @@ import {
   useState,
   type DependencyList,
   type Dispatch,
+  type RefObject,
   type SetStateAction,
 } from "react";
 
@@ -72,7 +73,31 @@ export function useLoader<T>(
     // `deps` are the caller's inputs to `load`; the latest `load` is read from a ref.
   }, [enabled, revision, ...deps]);
   const refresh = useRef(() => setRevision((n) => n + 1)).current;
-  return { data, setData, loading, error, setError, refresh };
+  // Nothing is on its way while disabled, however the last request ended.
+  return { data, setData, loading: enabled && loading, error, setError, refresh };
+}
+
+/** While `active`, Escape, a press outside `inside` and focus moving out of it all call `close`. */
+export function usePopover(active: boolean, inside: RefObject<HTMLElement | null>, close: (escape: boolean) => void) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!active) return;
+    const outside = (e: Event) => {
+        if (!inside.current?.contains(e.target as Node)) latest.current(false);
+      },
+      escape = (e: KeyboardEvent) => {
+        if (e.key === "Escape") latest.current(true);
+      };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [active]);
 }
 
 export type HistoryMode = "push" | "replace";

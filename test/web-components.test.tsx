@@ -152,7 +152,8 @@ describe("LineChart", () => {
       />,
     );
     expect(out).toContain(`Peak · ${shortDay("2026-11-02")} · 18`);
-    expect(out).toContain('class="peak start"');
+    // Below the plot, where it cannot cover the line.
+    expect(out.indexOf('class="chart-peak"')).toBeGreaterThan(out.indexOf('class="x-labels"'));
     expect(out).toContain('class="x-labels"');
     expect(out).not.toContain("chart-single");
     expect(out).toContain('aria-label="Requests. Requests from 3 to 4; Errors from 50 to 0.');

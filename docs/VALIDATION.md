@@ -22,6 +22,8 @@ Last recorded production check: **16 October 2026 UTC**.
   the monitor's secrets or any scheduled monitor run exist in production is
   unverified. The public demo's current deployment is also not recorded. See
   [roadmap open items](ROADMAP.md#open-rollout-and-verification-items).
+- **Checked locally only:** web analytics ([22 December 2026](#web-analytics-local-checks--22-december-2026)).
+  It is not deployed, and no application of migration `0008_web_analytics.sql` is recorded.
 - **Still unverified:** account-permission expiry and withdrawal propagation,
   retention cron execution, hourly census delivery, anonymous Access behaviour
   past the zone bot challenge, and infrastructure log/backup retention.
@@ -29,6 +31,54 @@ Last recorded production check: **16 October 2026 UTC**.
 Test counts, flag values and "not deployed" statements in the history below
 describe their own date. Where a later entry changed them, the statement is
 marked **Superseded**.
+
+## Web analytics, local checks — 22 December 2026
+
+**Local only.** Nothing here was run against production, Preview or a hosted CI job. No
+migration was applied remotely and nothing was deployed. Checked on a clean copy of commit `bc46a64`.
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run check:types` | Pass |
+| `npm test` | 355 tests in 24 files pass |
+| `npm run check:deploy`, `npm run check:demo` (Wrangler dry-runs) | Pass |
+| `python3 -m unittest discover -s scripts -p 'test_*.py'`, workflow pin check | 4 tests pass; pass |
+| Migrations `0001`–`0008` on an empty local D1 database | Applied |
+
+**In a real browser.** Chromium opened a test page on another local port that loaded the tracker from
+`wrangler dev`, with a Content Security Policy naming only the Glimpse origin. The app
+was registered directly in the local database, with detailed collection on. Rows were read from D1 after each step.
+
+- A visit to `/pricing/12345678?utm_source=newsletter&secret=abc` was stored as `/pricing/:id`, source
+  "newsletter", channel Email. The parameter `secret` was not stored. There was no cookie and no `localStorage` entry.
+- A custom event with a property was stored without the property or its exact time before opt-in.
+- After `glimpse.optIn()`, a further event stored its property and exact time, and the visit gained language,
+  screen class, version and region. The two earlier events stayed basic. The browser held one entry.
+- `glimpse.optOut()` returned `true`; no visit, event or browser entry was left.
+- With `Sec-GPC: 1` on every request, nothing was stored.
+- Without an Access token `/`, `/api/apps` and `/api/analytics/report` returned 401; an unknown `/t/` path returned 404.
+- The page's console showed no error or policy violation.
+
+**Covered by automated tests only:** the consent-version and app-switch rules, visits after 30
+minutes, daily salts, origins and unknown keys, bots, rate limiting, retention, queries and
+filters, app registry writes, MCP tools, and the wording of the Privacy page.
+
+**After the review fixes, same day.** The checks above were repeated on the code as committed: 386 tests in
+24 files, type checks and both Wrangler dry-runs pass. Tests now cover erasing only the detailed fields
+after 90 days, late events after an opt-out, two people behind one address, and all three rate limits.
+Opting in now starts a new visit and no longer upgrades the open one, unlike in the browser run above.
+
+A second browser run used the production dashboard, the bundled Worker and local D1 in Miniflare:
+
+- Adding an app from a pasted address showed its snippet, then changed to receiving when the first visit arrived.
+- Visitors, visits and pageviews on Traffic equalled the database; a country filter and Back worked.
+- Opt-out left nothing of that person's opted-in data. No address, user agent, query value or long ID was stored.
+- All pages opened without console errors. With migration `0008` missing, Performance still worked and Traffic
+  named the migration. Without an Access token every dashboard and API path tried returned 401.
+
+**Not checked:** the Access bypass and Managed Challenge exception; a real site; Safari, Firefox, mobile
+browsers and desktop webviews; Cloudflare's real country, region and rate-limit behaviour; the
+scheduled job in production; D1 at the expected volume; D1 Time Travel retention; legal requirements.
 
 ## Latest live verification — 16 October 2026 UTC
 

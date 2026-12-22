@@ -1,303 +1,378 @@
+// The application shell: URL state, navigation, page header and which page shows.
+import "./style.css";
+import "./shell/shell.css";
 import {
-  Component,
-  Fragment,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useRef,
   useState,
-  type ErrorInfo,
+  type CSSProperties,
   type ReactNode,
 } from "react";
-import { OPENZCAD_CHANNELS } from "../src/contract";
-import { appName, type Loaded, type Range, type Stats } from "./data";
-import { useLoader, useUrlState, writeSearch } from "./hooks";
-import { RangePicker } from "./RangePicker";
-import {
-  formatRange,
-  readScope,
-  refreshedTimeframe,
-  scopeSearch,
-  validScope,
-  type Scope,
-} from "./ranges";
-import { Issues, Storage, Usage } from "./views";
-import { Home, Performance, Sources } from "./pages";
-import { Inbox } from "./inbox";
-import { PageActions, Skeleton } from "./ui";
-import type { IssuesClient } from "./issues-api";
+import type { AppConfig, Filter } from "../src/analytics/contract";
+import { APPS } from "../src/contract";
+import { AppsPage } from "./analytics/AppsPage";
+import { AudiencePage } from "./analytics/AudiencePage";
+import type { AnalyticsClient } from "./analytics/client";
+import { EventsPage } from "./analytics/EventsPage";
+import { OverviewPage } from "./analytics/OverviewPage";
+import type { AnalyticsPageProps } from "./analytics/props";
+import { TrafficPage } from "./analytics/TrafficPage";
 import type { MonitorLoader, SettingsWriter } from "./Cloudflare";
-import "./style.css";
+import type { Loaded, Range, Stats } from "./data";
+import { useLoader, useUrlState, writeSearch, type HistoryMode } from "./hooks";
+import { Inbox } from "./inbox";
+import type { IssuesClient } from "./issues-api";
+import { Home, Performance, Sources } from "./pages";
+import { RangePicker } from "./RangePicker";
+import { formatRange, presetRange, refreshedTimeframe, scopeSearch, unknownApp, validScope } from "./ranges";
+import { ErrorBoundary } from "./shell/ErrorBoundary";
+import {
+  applies,
+  builtinApps,
+  carriedFilters,
+  filtered,
+  isView,
+  pageOf,
+  readPlace,
+  selection,
+  viewForApp,
+  type Place,
+  type View,
+} from "./shell/nav";
+import { NotForApp, RegistryUnavailable } from "./shell/notices";
+import { ChannelToggle, Refresh } from "./shell/PageHead";
+import { PrivacyPage } from "./shell/PrivacyPage";
+import { Sidebar } from "./shell/Sidebar";
+import { OpenPrivacy, PageActions, Skeleton } from "./ui";
+import { Issues, Storage, Usage } from "./views";
+export { ErrorBoundary };
+
 // The Cloudflare monitor is a separate page; load its code only when opened.
 const CloudflarePage = lazy(() =>
   import("./Cloudflare").then((m) => ({ default: m.CloudflarePage })),
 );
-type Page = { id: string; title: string; group: string; icon: string; data: boolean };
-// Grouped navigation. `data` pages load the analytics aggregates for the selected scope.
-const pages = [
-  { id: "home", title: "Home", group: "Monitor", icon: "M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10", data: true },
-  { id: "issues", title: "Issues", group: "Monitor", icon: "M12 3 2 20h20L12 3Zm0 6v5m0 3v.01", data: true },
-  { id: "performance", title: "Performance", group: "Monitor", icon: "M3 13a9 9 0 0 1 18 0M12 13l4-4M7 20h10", data: true },
-  { id: "usage", title: "Usage", group: "Product", icon: "M4 20V10m6 10V4m6 16v-7m4 7H2", data: true },
-  { id: "storage", title: "Storage", group: "Product", icon: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3", data: true },
-  { id: "costs", title: "Costs", group: "Infrastructure", icon: "M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6", data: false },
-  { id: "sources", title: "Sources", group: "Settings", icon: "M9 2v6m6-6v6M6 8h12v4a6 6 0 0 1-12 0V8Zm6 10v4", data: true },
-  { id: "privacy", title: "Privacy", group: "Settings", icon: "M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z", data: false },
-] as const satisfies readonly Page[];
-type View = (typeof pages)[number]["id"];
-const groups = [...new Set(pages.map((p) => p.group))];
-// Earlier links named the pages Overview, Diagnostics and Cloudflare.
-const legacyViews: Record<string, View> = {
-  overview: "usage",
-  diagnostics: "issues",
-  cloudflare: "costs",
-};
-function readLocation(): { range: Scope; view: View; notice: string } {
-  const view = new URLSearchParams(location.search).get("view") ?? "";
-  const { scope, notice } = readScope(location.search);
-  return {
-    range: scope,
-    notice,
-    view: pages.find((p) => p.id === view)?.id ?? legacyViews[view] ?? "home",
-  };
-}
-const pageOf = (view: View) => pages.find((p) => p.id === view)!;
-function Icon({ d }: { d: string }) {
-  return (
-    <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
-const appChoices = [
-  ["all", "All apps"],
-  ["openzcad", "OpenZCAD"],
-  ["openfea", "OpenFEA"],
-  ["openlattice3d", "OpenLattice3D"],
-] as const;
-/** Keeps a render error in one part of the page from blanking the dashboard. */
-export class ErrorBoundary extends Component<
-  { children: ReactNode; resetKey?: string; compact?: boolean },
-  { failed: boolean }
-> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.error(error, info.componentStack);
-  }
-  componentDidUpdate(prior: { resetKey?: string }) {
-    if (this.state.failed && prior.resetKey !== this.props.resetKey)
-      this.setState({ failed: false });
-  }
-  render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <section
-        className={this.props.compact ? "panel crash" : "panel crash crash-page"}
-        role="alert"
-      >
-        <h2>Something went wrong showing this {this.props.compact ? "page" : "dashboard"}.</h2>
-        <p>
-          No data was changed. Try again, choose another page or timeframe, or
-          reload.
-        </p>
-        <div className="crash-actions">
-          <button type="button" onClick={() => this.setState({ failed: false })}>
-            Try again
-          </button>
-          <button type="button" onClick={() => location.reload()}>
-            Reload
-          </button>
-        </div>
-      </section>
-    );
-  }
-}
-const utcTime = (iso: string) => new Date(iso).toISOString().slice(11, 19);
-function Privacy() {
-  return (
-    <section className="panel privacy-content">
-      <h2>Detailed aggregates. No individual timelines.</h2>
-      <p>
-        Basic collection measures API counts, errors and coarse latency.
-        OpenZCAD also reports total cloud accounts, active web logins and
-        visible app starts. Beta and stable report separately.
-      </p>
-      <h3>What is collected after opt-in</h3>
-      <p>
-        Allowlisted feature categories, CAD operation kinds, workflow steps,
-        diagnostic codes, size and part-count ranges, coarse timing
-        distributions and OpenFEA solver outcomes. Cloud totals have a separate
-        OpenZCAD account permission that expires after 30 days.
-      </p>
-      <h3>What never enters application analytics</h3>
-      <p>
-        Model contents, geometry, filenames, project names, emails, account or
-        project IDs, URLs, raw messages or stacks, cookies, fingerprints,
-        visitor IDs, session IDs or individual histories. Data stays separate per
-        app and OpenZCAD channel.
-      </p>
-      <h3>Withdrawal and reports</h3>
-      <p>
-        Withdraw browser collection in OpenZCAD Settings → Privacy or OpenFEA
-        Storage. Revoke account statistics separately in OpenZCAD Settings →
-        Privacy. Withdrawal stops future collection in its scope; already
-        aggregated totals cannot be attributed to remove an individual
-        contribution. Browser DNT/GPC suppresses browser sending, while the
-        separate account permission remains until withdrawn or expired.
-      </p>
-      <p>
-        Optional reports contain only counts from the current opted-in page.
-        Users download and review them before choosing to share. Reports opened
-        here stay in this page and are never uploaded or added to service
-        statistics.
-      </p>
-      <h3>Interpretation and retention</h3>
-      <p>
-        90 UTC days of service aggregates. Account snapshots show the latest
-        totals in range. Workspace sessions include reloads and repeat visits,
-        and delivery can fail. Unknown, not received and unsupported do not mean zero. No
-        anonymous unique-user count exists. Combined views do not track people
-        across apps.
-      </p>
-      <h3>Consent requirements</h3>
-      <p>
-        Cookieless collection is not automatically exempt from consent rules.
-        The deployment needs an audience and jurisdiction review, notices and
-        infrastructure retention review before activation. This dashboard does
-        not certify legal compliance.
-      </p>
-      <h3>Cloudflare infrastructure monitoring</h3>
-      <p>
-        The separate owner-authorized Costs page stores infrastructure
-        resource names and IDs, app mappings, aggregate usage and costs for up
-        to 400 days. It does not collect customer identities or model data.
-        Public demo data is fictional.
-      </p>
-    </section>
-  );
-}
+const isBuiltin = (app: string) => (APPS as readonly string[]).includes(app);
+const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+type WebStatus = Parameters<AnalyticsPageProps["onStatus"]>[0];
+
 export function Dashboard({
   loadStats,
   loadCloudflare,
   writeCloudflare,
   issues,
+  analytics,
   demo = false,
 }: {
   loadStats: (range: Range, signal: AbortSignal) => Promise<Stats>;
   issues?: IssuesClient;
+  analytics: AnalyticsClient;
   loadCloudflare?: MonitorLoader;
   writeCloudflare?: SettingsWriter;
   demo?: boolean;
 }) {
-  const [{ view, range: filter, notice }, setLocation] = useUrlState(
-    readLocation,
+  const [place, setPlace] = useUrlState<Place>(
+    () => readPlace(location.search),
     // Normalise an invalid or legacy link in place, without adding a history entry.
     (next) => {
-      const raw = new URLSearchParams(location.search).get("view");
-      if (next.notice || (raw !== null && raw !== next.view))
-        writeSearch(scopeSearch(next.range, next.view, location.search), "replace");
+      const query = new URLSearchParams(location.search),
+        raw = query.get("view"),
+        app = query.get("app");
+      if (
+        next.notice ||
+        (raw !== null && raw !== next.view) ||
+        (app !== null && app !== next.range.app) ||
+        query.get("event") !== next.event ||
+        query.getAll("f").length !== next.filters.length
+      )
+        writeSearch(scopeSearch(next.range, next.view, location.search, next.filters, next.event), "replace");
     },
   );
-  const [menuOpen, setMenuOpen] = useState(false);
-  // Pages without the analytics controls (Costs) place their own actions here.
-  const [actions, setActions] = useState<HTMLDivElement | null>(null);
-  const setNotice = (notice: string) =>
-    setLocation((current) => ({ ...current, notice }));
-  const { from, to } = filter;
-  const page = pageOf(view),
-    analyticsView = page.data,
-    // Sources reports every source, so it always reads all apps.
-    app = view === "sources" ? "all" : filter.app,
-    showChannels = app === "all" || app === "openzcad",
-    channel = showChannels ? filter.channel : undefined;
+  const { view, range, filters, event, notice } = place,
+    page = pageOf(view),
+    // Connections asks what arrived lately, so it has no timeframe of its own to choose.
+    { from, to } = view === "sources" ? presetRange("30d") : range;
+
+  // The registry. When it cannot be read, the built-in apps' own pages keep working.
+  const registry = useLoader<AppConfig[]>((signal) => analytics.apps(signal), [analytics], {
+      errorMessage: (e) => message(e, "Apps unavailable. Try again."),
+    }),
+    apps = registry.data ?? builtinApps,
+    current = apps.find((a) => a.id === range.app),
+    known = range.app === "all" || !!current;
+  useEffect(() => {
+    if (known || !registry.data) return;
+    const next: Place = {
+      ...place,
+      range: { ...range, app: "all" },
+      filters: [],
+      event: null,
+      notice: unknownApp(range.app),
+    };
+    setPlace(next);
+    writeSearch(scopeSearch(next.range, view, location.search), "replace");
+  }, [known, registry.data]);
+
+  const app = page.allApps ? "all" : range.app,
+    hasStats = !!page.stats && (app === "all" || isBuiltin(app)),
+    showChannels = hasStats && (app === "all" || app === "openzcad"),
+    channel = showChannels ? range.channel : undefined;
   // Basic and opt-in aggregates stay separate queries; each panel names its source.
-  const { data: loaded, loading, error, refresh } = useLoader<Loaded>(
-    (signal) =>
-      Promise.all([
-        loadStats({ app, from, to, ...(channel && { channel }), level: "basic" }, signal),
-        loadStats({ app, from, to, ...(channel && { channel }), level: "optional" }, signal),
-      ]).then(([basic, optional]) => ({ basic, optional })),
-    [app, channel, from, to, loadStats],
-    {
-      enabled: analyticsView,
-      errorMessage: (e) =>
-        e instanceof Error ? e.message : "Analytics unavailable.",
-    },
-  );
-  // A pending or failed channel switch must not show the previous channel's totals.
-  const data =
-    (loaded?.basic.range.channel ?? "beta") === (channel ?? "beta") ? loaded : null;
+  const stats = useLoader<Loaded>(
+      (signal) =>
+        Promise.all([
+          loadStats({ app, from, to, ...(channel && { channel }), level: "basic" }, signal),
+          loadStats({ app, from, to, ...(channel && { channel }), level: "optional" }, signal),
+        ]).then(([basic, optional]) => ({ basic, optional })),
+      [app, channel, from, to, loadStats],
+      { enabled: hasStats, errorMessage: (e) => message(e, "Analytics unavailable.") },
+    ),
+    // A pending or failed switch must not show another app's or channel's totals.
+    data =
+      hasStats &&
+      stats.data?.basic.range.app === app &&
+      (stats.data.basic.range.channel ?? "beta") === (channel ?? "beta")
+        ? stats.data
+        : null;
+
+  // Web analytics pages load their own data and report how it went.
+  const [revision, setRevision] = useState(0),
+    [web, setWeb] = useState<(WebStatus & { view: View }) | null>(null),
+    onStatus = useCallback((status: WebStatus) => setWeb({ ...status, view }), [view]),
+    webStatus = web?.view === view ? web : null;
+
+  const [adding, setAdding] = useState(false),
+    [actions, setActions] = useState<HTMLDivElement | null>(null),
+    // Costs has its own list of apps: which of them exist there, and which one is shown.
+    [costs, setCosts] = useState<{ apps: string[]; app: string } | null>(null),
+    [costsPick, setCostsPick] = useState(0);
+  // What the switcher names: the app the page really covers.
+  const covered = view === "costs" ? (costs?.app ?? range.app) : app,
+    shown = apps.some((a) => a.id === covered) ? covered : "all";
+
+  /**
+   * Go to a scope and page. Pages, apps, filters and a day picked in a chart add a history entry,
+   * so Back undoes each of them; the timeframe menu and the channel replace the current one. An
+   * invalid range is never applied or written to the URL.
+   */
+  function go(next: Partial<Place>, mode?: HistoryMode) {
+    const target = { ...place, notice: "", ...next };
+    if (!validScope(target.range)) {
+      setPlace({
+        ...place,
+        notice: `${formatRange(target.range.from, target.range.to)} is not a valid range of at most 90 UTC days ending by today, so the timeframe was not changed.`,
+      });
+      return;
+    }
+    if (target.view === "home") target.range = { ...target.range, app: "all" };
+    if (target.view !== "apps") setAdding(false);
+    setPlace(target);
+    const search = new URLSearchParams(location.search);
+    // The app filter of Costs follows the app; one left from another app would contradict it.
+    if (target.range.app !== range.app) search.delete("cf_app");
+    writeSearch(
+      scopeSearch(target.range, target.view, `?${search}`, target.filters, target.event),
+      mode ?? (target.view === view && target.range.app === range.app ? "replace" : "push"),
+    );
+  }
+  const navigate = (to: string, nextApp = range.app, nextFilters?: Filter[]) => {
+    if (!isView(to)) return;
+    go({
+      view: to,
+      range: { ...range, app: nextApp },
+      ...selection(
+        to,
+        nextFilters ?? carriedFilters(filters, place, to, nextApp),
+        to === view && nextApp === range.app ? event : null,
+      ),
+    });
+  };
+  // The overview always covers all apps; the menu then goes back to the app chosen before it.
+  const lastApp = useRef(range.app);
+  useEffect(() => {
+    if (view !== "home") lastApp.current = range.app;
+  }, [view, range.app]);
+  const openPage = (to: View) => {
+    const last = view === "home" ? lastApp.current : range.app,
+      fits = shown !== "all" || applies(pageOf(to), apps.find((a) => a.id === last));
+    navigate(to, fits ? last : "all");
+  };
+  const chooseApp = (id: string) => {
+    lastApp.current = id;
+    if (view === "costs" && (id === "all" || costs?.apps.includes(id))) {
+      go({ range: { ...range, app: id } });
+      setCostsPick((n) => n + 1);
+    } else navigate(viewForApp(view, id === "all" ? undefined : apps.find((a) => a.id === id)), id);
+  };
+
   const heading = useRef<HTMLHeadingElement>(null),
     shownView = useRef(view),
     baseTitle = useRef(document.title);
-  /**
-   * Apply a scope and view. Page changes add a history entry so back and
-   * forward move between pages; filter changes replace the current entry.
-   * An invalid range is never applied or written to the URL.
-   */
-  function apply(range: Scope, nextView: View = view) {
-    if (!validScope(range)) {
-      setNotice(
-        `${formatRange(range.from, range.to)} is not a valid range of at most 90 UTC days ending by today, so the timeframe was not changed.`,
-      );
-      return;
-    }
-    setMenuOpen(false);
-    setLocation({ range: { ...range }, view: nextView, notice: "" });
-    writeSearch(
-      scopeSearch(range, nextView, location.search),
-      nextView === view ? "replace" : "push",
-    );
-  }
-  const navigate = (next: string, nextApp?: string) => {
-    const target = pages.find((p) => p.id === next)?.id;
-    if (target) apply({ ...filter, app: nextApp ?? filter.app }, target);
-  };
   useEffect(() => {
-    document.title = `${page.title} · ${baseTitle.current}`;
+    document.title = [page.title, !page.allApps && current?.name, baseTitle.current]
+      .filter(Boolean)
+      .join(" · ");
     // Move focus to the new page heading on navigation, not on first load.
-    if (shownView.current !== view) heading.current?.focus();
+    if (shownView.current !== view) {
+      heading.current?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
     shownView.current = view;
-  }, [view]);
+  }, [view, current?.name]);
+
+  // The height of whatever sticks to the top, so that nothing focused ends up behind it.
+  const shell = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!menuOpen) return;
-    const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [menuOpen]);
-  const applied = data?.basic.range ?? { ...filter, level: "basic" };
-  // Beta and Stable report separately; `standalone` adds the app name where no tab carries it.
-  const channelToggle = (standalone: boolean) => (
-    <div
-      className={standalone ? "channel-toggle standalone" : "channel-toggle"}
-      role="group"
-      aria-label="OpenZCAD channel"
-      title="OpenZCAD release channel"
-    >
-      {standalone && (
-        <span className="filter-prefix" aria-hidden="true">
-          OpenZCAD
-        </span>
-      )}
-      {OPENZCAD_CHANNELS.map((site) => (
-        <button
-          key={site}
-          type="button"
-          aria-pressed={(channel ?? "beta") === site}
-          onClick={() => apply({ ...filter, channel: site })}
-        >
-          {site === "beta" ? "Beta" : "Stable"}
-        </button>
-      ))}
-    </div>
+    const bar = shell.current!.querySelector<HTMLElement>(".sidebar-top")!,
+      head = shell.current!.querySelector<HTMLElement>(".page-head")!,
+      measure = () => {
+        const height = getComputedStyle(head).position === "sticky" ? head.offsetHeight : bar.offsetHeight + 1;
+        document.documentElement.style.setProperty("--head", `${height}px`);
+      },
+      observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    observer.observe(head);
+    return () => observer.disconnect();
+  }, []);
+
+  const refresh = () => {
+    setPlace((p) => ({ ...p, range: { ...p.range, ...refreshedTimeframe(p.range) } }));
+    setRevision((n) => n + 1);
+    if (page.web) registry.refresh();
+    if (hasStats) stats.refresh();
+  };
+  const usable = applies(page, current),
+    // Pages built on the registry need it; the overview falls back to the built-in apps.
+    blocked = !!page.web && !registry.data && !!registry.error,
+    timed = usable && (hasStats || filtered(view) || view === "home") && view !== "sources",
+    status = blocked
+      ? { loading: stats.loading && hasStats, error: stats.error, receivedAt: data?.basic.receivedAt }
+      : page.web
+        ? {
+            loading: !webStatus || webStatus.loading,
+            error: webStatus?.error,
+            receivedAt: webStatus?.receivedAt,
+          }
+        : {
+            loading: hasStats && stats.loading,
+            error: hasStats ? stats.error : "",
+            receivedAt: data?.basic.receivedAt,
+          };
+  const pageProps: AnalyticsPageProps = {
+    client: analytics,
+    apps,
+    app,
+    from,
+    to,
+    filters,
+    setFilters: (next) => go({ filters: next }, "push"),
+    event,
+    setEvent: (name) => go({ event: name }, "push"),
+    openDay: (day) =>
+      go({ range: { app: range.app, from: day, to: day, ...(range.channel && { channel: range.channel }) } }, "push"),
+    refreshApps: registry.refresh,
+    navigate,
+    revision,
+    onStatus,
+    demo,
+  };
+  const channels = showChannels && usable && (
+    <ChannelToggle channel={channel ?? "beta"} onChange={(channel) => go({ range: { ...range, channel } })} />
   );
+
+  let content: ReactNode;
+  if (!known && !registry.data && !registry.error) content = <Skeleton label="Loading apps…" />;
+  else if (!known && registry.error && !page.allApps)
+    content = <RegistryUnavailable error={registry.error} retry={registry.refresh} />;
+  else if (!usable)
+    content = (
+      <NotForApp
+        page={page.title}
+        app={current!}
+        onAll={() => chooseApp("all")}
+        onTraffic={() => navigate("traffic")}
+      />
+    );
+  else if (blocked)
+    content = (
+      <>
+        <RegistryUnavailable error={registry.error} retry={registry.refresh} />
+        {view === "home" && data && <Home data={data} app="all" navigate={navigate} issues={issues} />}
+      </>
+    );
+  else if (page.web && !registry.data) content = <Skeleton label="Loading apps…" />;
+  else if (view === "home") content = <OverviewPage {...pageProps} health={data} issues={issues} channels={channels} />;
+  else if (view === "traffic") content = <TrafficPage {...pageProps} />;
+  else if (view === "events") content = <EventsPage {...pageProps} />;
+  else if (view === "audience") content = <AudiencePage {...pageProps} />;
+  else if (view === "apps")
+    content = (
+      <AppsPage
+        {...pageProps}
+        selected={range.app}
+        adding={adding}
+        setAdding={setAdding}
+        onApps={registry.setData}
+      />
+    );
+  else if (view === "privacy") content = <PrivacyPage />;
+  else if (view === "costs")
+    content = (
+      <Suspense fallback={<Skeleton label="Loading Cloudflare monitor…" />}>
+        <CloudflarePage
+          load={loadCloudflare}
+          write={writeCloudflare}
+          demo={demo}
+          scope={{
+            app: range.app,
+            known: apps.map((a) => a.id),
+            pick: costsPick,
+            onApp: (id) => go({ range: { ...range, app: id } }),
+            onShown: setCosts,
+          }}
+        />
+      </Suspense>
+    );
+  else if (view === "issues")
+    content = (
+      <>
+        {issues && (
+          <Inbox
+            client={issues}
+            app={app}
+            revision={revision}
+            onConnect={() => navigate("sources")}
+          />
+        )}
+        {data ? (
+          <>
+            <h2 className="section-title">App diagnostics</h2>
+            <Issues data={data} app={app} demo={demo} />
+          </>
+        ) : (
+          hasStats && stats.loading && <Skeleton label="Loading diagnostics…" />
+        )}
+      </>
+    );
+  else if (!data)
+    content = stats.loading ? (
+      <Skeleton label="Loading analytics…" />
+    ) : (
+      <p className="notice">No data loaded.</p>
+    );
+  else if (view === "performance") content = <Performance data={data} app={app} />;
+  else if (view === "usage") content = <Usage data={data} app={app} />;
+  else if (view === "storage") content = <Storage data={data} app={app} />;
+  else content = <Sources data={data} navigate={navigate} issues={issues} demo={demo} />;
+
+  // Built-in apps' charts and swatches follow the colour chosen on the Apps page.
+  const colors = Object.fromEntries(
+    apps.filter((a) => a.builtin).map((a) => [`--app-${a.id}`, `var(--app-${a.color})`]),
+  ) as CSSProperties;
   return (
-    <div className="shell">
+    <div className="shell" style={colors} ref={shell}>
       <a
         className="skip-link"
         href="#content"
@@ -308,88 +383,30 @@ export function Dashboard({
       >
         Skip to content
       </a>
-      <aside className="sidebar">
-        <div className="sidebar-top">
-          <a
-            href="?"
-            className="brand"
-            onClick={(e) => {
-              e.preventDefault();
-              apply(filter, "home");
-            }}
-          >
-            <img
-              className="brand-mark"
-              src={`${import.meta.env.BASE_URL}brand/mark.svg`}
-              alt=""
-              width="26"
-              height="26"
-            />
-            Glimpse
-          </a>
-          <button
-            type="button"
-            className="menu-toggle"
-            aria-expanded={menuOpen}
-            aria-controls="main-nav"
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d={menuOpen ? "M6 6l12 12M18 6 6 18" : "M4 7h16M4 12h16M4 17h16"} />
-            </svg>
-            <span className="sr-only">Menu</span>
-            <span aria-hidden="true">{page.title}</span>
-          </button>
-        </div>
-        <nav
-          id="main-nav"
-          aria-label="Main navigation"
-          className={menuOpen ? "is-open" : undefined}
-        >
-          {groups.map((group) => (
-            <div className="nav-group" key={group}>
-              <span className="nav-group-title" aria-hidden="true">
-                {group}
-              </span>
-              <ul aria-label={group}>
-                {pages
-                  .filter((p) => p.group === group)
-                  .map((p) => (
-                    <li key={p.id}>
-                      <button
-                        type="button"
-                        aria-current={view === p.id ? "page" : undefined}
-                        onClick={() => apply(filter, p.id)}
-                      >
-                        <Icon d={p.icon} />
-                        {p.title}
-                      </button>
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          ))}
-        </nav>
-        <div className="access-label">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6Z" />
-          </svg>
-          <span>
-            {demo ? "Public demo · sample data" : "Only you · Cloudflare Access"}
-          </span>
-        </div>
-      </aside>
+      <Sidebar
+        view={view}
+        app={shown}
+        apps={apps}
+        demo={demo}
+        // From a page about every app, a page the last app has no data for opens for all apps.
+        onView={openPage}
+        onApp={chooseApp}
+        onAdd={
+          registry.data
+            ? () => {
+                navigate("apps");
+                setAdding(true);
+              }
+            : undefined
+        }
+        onOpenApps={registry.refresh}
+      />
       <main id="content" tabIndex={-1}>
         {demo && (
           <aside className="demo-banner" aria-label="Demo information">
             <strong>Demo</strong>
-            <span>All numbers are made up. No live connection.</span>
-            <a
-              className="banner-link"
-              href="https://github.com/esaueng/glimpse"
-              target="_blank"
-              rel="noreferrer"
-            >
+            <span>All numbers are made up.</span>
+            <a href="https://github.com/esaueng/glimpse" target="_blank" rel="noreferrer">
               GitHub <span aria-hidden="true">↗</span>
               <span className="sr-only"> (opens in a new tab)</span>
             </a>
@@ -399,139 +416,51 @@ export function Dashboard({
           <h1 ref={heading} tabIndex={-1}>
             {page.title}
           </h1>
-          {analyticsView && view !== "sources" && (
-            // Apps are peers, so they read as tabs; the OpenZCAD channel sits
-            // beside the OpenZCAD tab whenever OpenZCAD data is in scope.
-            <div className="app-tabs" role="group" aria-label="App">
-              {appChoices.map(([id, name]) => (
-                <Fragment key={id}>
-                  <button
-                    type="button"
-                    className="app-tab"
-                    aria-pressed={filter.app === id}
-                    onClick={() => apply({ ...filter, app: id })}
-                  >
-                    {id === "all" ? (
-                      <span className="swatch all" aria-hidden="true" />
-                    ) : (
-                      <span className={`swatch ${id}`} aria-hidden="true" />
-                    )}
-                    {name}
-                  </button>
-                  {id === "openzcad" && showChannels && channelToggle(false)}
-                </Fragment>
-              ))}
-            </div>
-          )}
-          {!analyticsView && <div className="controls" ref={setActions} />}
-          {analyticsView && (
-            <div className="controls">
-              {view === "sources" && showChannels && channelToggle(true)}
+          <div className="controls">
+            {/* Pages with actions of their own (Apps, Costs) put them here. */}
+            <div className="page-actions" ref={setActions} />
+            {/* On Overview it sits with what it changes: the built-in apps' health. */}
+            {(view !== "home" || blocked) && channels}
+            {timed && (
               <RangePicker
-                value={filter}
-                onChange={(t) => apply({ ...t, app: filter.app, channel: filter.channel })}
+                value={range}
+                onChange={(t) =>
+                  go({ range: { ...t, app: range.app, ...(range.channel && { channel: range.channel }) } })
+                }
               />
-              <div className="refresh">
-                <span className="status" role="status" aria-live="polite">
-                  {loading
-                    ? "Loading…"
-                    : error
-                      ? "Refresh failed"
-                      : data
-                        ? `Updated ${utcTime(data.basic.receivedAt).slice(0, 5)} UTC`
-                        : ""}
-                </span>
-                <button
-                  type="button"
-                  aria-label={data ? `Refresh, updated ${utcTime(data.basic.receivedAt)} UTC` : "Refresh"}
-                  title="Refresh"
-                  // aria-disabled keeps focus on the button while loading.
-                  aria-disabled={loading}
-                  className={loading ? "is-spinning" : undefined}
-                  onClick={() => {
-                    if (loading) return;
-                    setLocation((current) => ({
-                      ...current,
-                      range: {
-                        ...current.range,
-                        ...refreshedTimeframe(current.range),
-                      },
-                    }));
-                    refresh();
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
-                    <path d="M21 3v5h-5" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          )}
+            )}
+            {usable && (page.stats || page.web) && view !== "apps" && (
+              <Refresh {...status} onRefresh={refresh} />
+            )}
+          </div>
         </div>
         {notice && (
           <div className="range-notice" role="status" data-range-notice>
             <p>{notice}</p>
-            <button type="button" onClick={() => setNotice("")}>
+            <button type="button" className="quiet" onClick={() => setPlace({ ...place, notice: "" })}>
               Dismiss
             </button>
           </div>
         )}
-        {analyticsView && error && (
+        {hasStats && usable && stats.error && (
           <p className="scope error-message" role="alert">
-            {error}
+            {view === "home" ? "Health data: " : ""}
+            {stats.error}
             {data ? " Showing the last successful results." : ""}
           </p>
         )}
         <ErrorBoundary compact resetKey={`${view}:${app}:${channel}:${from}:${to}`}>
-          {view === "costs" ? (
-            <Suspense
-              fallback={<Skeleton label="Loading Cloudflare monitor…" />}
-            >
-              <PageActions.Provider value={actions}>
-                <CloudflarePage
-                  load={loadCloudflare}
-                  write={writeCloudflare}
-                  demo={demo}
-                />
-              </PageActions.Provider>
-            </Suspense>
-          ) : view === "privacy" ? (
-            <div className="content" key={view}>
-              <Privacy />
-            </div>
-          ) : data ? (
-            <div
-              key={view}
-              className={loading ? "content is-loading" : "content"}
-              aria-busy={loading}
-            >
-              {view === "home" && (
-                <Home data={data} app={applied.app} navigate={navigate} issues={issues} />
-              )}
-              {view === "issues" && (
-                <>
-                  {issues && (
-                    <Inbox client={issues} app={applied.app} onConnect={() => navigate("sources")} />
-                  )}
-                  <h2 className="section-title">App diagnostics</h2>
-                  <Issues data={data} app={applied.app} demo={demo} />
-                </>
-              )}
-              {view === "performance" && (
-                <Performance data={data} app={applied.app} />
-              )}
-              {view === "usage" && <Usage data={data} app={applied.app} />}
-              {view === "storage" && (
-                <Storage data={data} app={applied.app} />
-              )}
-              {view === "sources" && (
-                <Sources data={data} navigate={navigate} issues={issues} demo={demo} />
-              )}
-            </div>
-          ) : (
-            loading ? <Skeleton label="Loading analytics…" /> : <p className="notice">No data loaded.</p>
-          )}
+          <PageActions.Provider value={actions}>
+            <OpenPrivacy.Provider value={view === "privacy" ? null : () => navigate("privacy")}>
+              <div
+                key={view}
+                className={hasStats && !page.web && data && stats.loading ? "content is-loading" : "content"}
+                aria-busy={status.loading}
+              >
+                {content}
+              </div>
+            </OpenPrivacy.Provider>
+          </PageActions.Provider>
         </ErrorBoundary>
       </main>
     </div>

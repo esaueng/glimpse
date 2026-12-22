@@ -11,6 +11,7 @@ export const FORGET_PATH = "/t/forget";
 
 /** Basic rows outlive a 90-day range so it can be compared with the period before it. */
 export const BASIC_RETENTION_DAYS = 180;
+/** After this an opted-in visit is reduced to a basic one: its detailed fields are erased. */
 export const DETAILED_RETENTION_DAYS = 90;
 export const MAX_RANGE_DAYS = 90;
 export const VISIT_TIMEOUT_SECONDS = 1800;
@@ -100,6 +101,8 @@ export type AppAction =
   | { action: "delete"; confirm: string };
 
 // ---- Query API (/api/analytics/*) -----------------------------------------------------
+// Units: days and hours are UTC. The database keeps `started`, `last` and `at` in Unix seconds;
+// responses carry ISO 8601 times, durations in seconds and shares from 0 to 1.
 
 /** Dimensions available for every visitor. */
 export const BASIC_DIMENSIONS = [
@@ -118,7 +121,10 @@ export const BASIC_DIMENSIONS = [
   "device",
   "event",
 ] as const;
-/** Dimensions that exist only on opted-in visits. */
+/**
+ * Dimensions that exist only on opted-in visits of the last DETAILED_RETENTION_DAYS. `region` is
+ * ISO 3166-2, country and subdivision, such as "CH-ZH"; `language` is a tag such as "de-CH".
+ */
 export const DETAILED_DIMENSIONS = ["language", "screen", "version", "region"] as const;
 export const DIMENSIONS = [...BASIC_DIMENSIONS, ...DETAILED_DIMENSIONS] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
@@ -170,13 +176,40 @@ export function parseQuery(params: URLSearchParams, extra: readonly string[] = [
     return null;
   return { app, from, to, filters: filters as Filter[] };
 }
-/** The equally long period immediately before `q`. */
+/**
+ * The equally long earlier period that `q` is compared with:
+ * - one day: the day before;
+ * - 2 to 7 days: the same weekdays one week earlier;
+ * - more than 7 days from the first of a month, within that month: the same day numbers of the
+ *   month before, when it has them all (31 December has no counterpart in November);
+ * - anything else: moved back by whole weeks, so both periods hold the same weekdays. A 90-day
+ *   range moves back exactly 90 days, because the 91st would be past retention.
+ * It depends on the dates alone, so the same range always has the same counterpart.
+ */
 export function previousPeriod(q: { from: string; to: string }): { from: string; to: string } {
-  const span = Date.parse(q.to) - Date.parse(q.from) + DAY;
-  return {
-    from: isoDay(new Date(Date.parse(q.from) - span)),
-    to: isoDay(new Date(Date.parse(q.from) - DAY)),
-  };
+  const from = new Date(q.from),
+    to = new Date(q.to),
+    days = (to.getTime() - from.getTime()) / DAY + 1;
+  if (days > 7 && q.from.endsWith("-01") && q.from.slice(0, 7) === q.to.slice(0, 7)) {
+    const last = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 1, to.getUTCDate()));
+    if (last.getUTCDate() === to.getUTCDate()) return { from: `${isoDay(last).slice(0, 7)}-01`, to: isoDay(last) };
+  }
+  const shift = days === 1 ? 1 : Math.min(Math.ceil(days / 7) * 7, BASIC_RETENTION_DAYS - days);
+  return { from: isoDay(new Date(from.getTime() - shift * DAY)), to: isoDay(new Date(to.getTime() - shift * DAY)) };
+}
+/** What `previous` totals cover. Name these dates wherever a change is shown. */
+export interface Comparison {
+  from: string;
+  to: string;
+  /**
+   * "07:14" (UTC) when the range has several days and today is one of them: the last earlier day
+   * then counts only visits that had started by this time, like today does. Otherwise null and
+   * whole days are counted, also for today alone, which is not comparable until it ends.
+   */
+  until: string | null;
+}
+export function comparisonOf(q: { from: string; to: string }, now: Date): Comparison {
+  return { ...previousPeriod(q), until: q.to === isoDay(now) && q.from !== q.to ? now.toISOString().slice(11, 16) : null };
 }
 
 export interface Totals {
@@ -188,7 +221,7 @@ export interface Totals {
   events: number;
   /** Share 0..1 of visits with at most one pageview and no custom event; null without visits. */
   bounceRate: number | null;
-  /** Mean visit length in seconds; null without visits. */
+  /** Mean visit length in seconds, from first to last activity; null without visits. */
   duration: number | null;
 }
 export interface Point {
@@ -212,10 +245,17 @@ export interface Report {
   query: Query;
   granularity: Granularity;
   totals: Totals;
-  /** Same measures for previousPeriod(query), or null when it predates retention or any data. */
+  /**
+   * Same measures for `comparison`, or null when that period is incomplete: past retention, or
+   * before the first data of any app that has visits in the range. An app whose first data falls
+   * inside the earlier period and that has no visits in the range is left out of `previous`.
+   */
   previous: Totals | null;
+  /** The earlier dates, also when `previous` is null. The server always sends it. */
+  comparison?: Comparison;
   /** Every hour or day in range, including zeros; hours that have not begun are omitted. */
   series: Point[];
+  /** Whole days, and all 24 hours for a single day, so it can sum to more than `previous`. */
   previousSeries: Point[] | null;
   /** Top BREAKDOWN_LIMIT rows by visitors for each basic dimension; null values are left out. */
   breakdowns: Record<(typeof BASIC_DIMENSIONS)[number], BreakdownRow[]>;
@@ -248,6 +288,8 @@ export interface Overview {
   from: string;
   to: string;
   granularity: Granularity;
+  /** The earlier dates behind every app's `previous`. The server always sends it. */
+  comparison?: Comparison;
   apps: OverviewApp[];
   receivedAt: string;
 }
@@ -260,22 +302,41 @@ export interface Live {
   receivedAt: string;
 }
 // GET /api/analytics/audience?…f -> Audience. Opted-in visits only.
+// Limits: details are erased after DETAILED_RETENTION_DAYS, so days before that hold no opted-in
+// visits, and someone whose last visit is older than that counts as new. A person is one browser
+// in one app. Opting in starts a new visit: what came before stays basic and is not shown here.
 export interface Audience {
   query: Query;
   /** Opted-in visits and all visits in range, so the share is always visible. */
   visits: number;
   allVisits: number;
   people: number;
-  /** People whose first stored visit falls before `from`. */
+  /** People whose first stored visit falls before `from`. Meaningless unless `returningKnown`. */
   returning: number;
+  /**
+   * False when the range starts on or before the first day details are kept: nothing earlier
+   * exists to tell new from returning people, so show neither. The server always sends it.
+   */
+  returningKnown?: boolean;
   /** People by number of visits in range. */
   frequency: { label: "1" | "2–3" | "4–9" | "10+"; people: number }[];
-  /** Weekly cohorts, oldest first: size and people seen again n weeks after their first week. */
+  /**
+   * Weekly cohorts by first stored visit, oldest first, at most 12: size, then people seen again n
+   * weeks later (`weeks[0]` is the size). Weeks start on Monday (UTC). The week in which stored
+   * details begin is left out when `returningKnown` is false.
+   */
   retention: { week: string; size: number; weeks: number[] }[];
   breakdowns: Record<(typeof DETAILED_DIMENSIONS)[number], BreakdownRow[]>;
-  /** Event properties: top values per event and key. */
-  properties: { event: string; key: string; values: { value: string; count: number }[] }[];
-  /** Most recent opted-in visits, newest first (at most 20), with at most 30 steps each. */
+  /**
+   * Event properties: at most 12 pairs of event and key with their 5 most frequent values.
+   * `total` counts every value of the pair, shown or not: use it for shares. The server always
+   * sends it.
+   */
+  properties: { event: string; key: string; total?: number; values: { value: string; count: number }[] }[];
+  /**
+   * Most recent opted-in visits, newest first (at most 20), with at most 30 steps each. `started`
+   * and `at` are ISO times, `duration` is in seconds.
+   */
   journeys: Journey[];
   receivedAt: string;
 }

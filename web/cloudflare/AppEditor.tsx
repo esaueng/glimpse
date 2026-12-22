@@ -78,9 +78,15 @@ export function AppEditor({
           }
         }}
       >
-        <h2 id={titleId}>{app.id ? `Edit ${app.name}` : "Add app"}</h2>
+        <h2 id={titleId}>{app.id ? `Edit ${app.name}` : "Add cost group"}</h2>
+        {!app.id && (
+          <p className="panel-note">
+            A name to assign Cloudflare resources to, with its own budget. It does not measure
+            visits: for that, use Add app on the Apps page.
+          </p>
+        )}
         <label>
-          App name
+          {app.id ? "App name" : "Name"}
           <input
             ref={nameInput}
             value={name}
@@ -119,7 +125,7 @@ export function AppEditor({
         )}
         <div className="cf-actions">
           <button className="primary" aria-disabled={saving || undefined}>
-            {saving ? "Saving…" : "Save app"}
+            {saving ? "Saving…" : app.id ? "Save app" : "Save cost group"}
           </button>
           <button type="button" onClick={close}>
             Cancel

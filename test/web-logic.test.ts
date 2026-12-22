@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeSearch } from "../web/hooks";
 import { readReport } from "../web/ReportInspector";
 import {
+  appInScope,
   defaultFilters,
   readFilters,
   sameFilters,
@@ -89,6 +90,14 @@ describe("Cloudflare URL filters", () => {
     const shown = sanitizeFilters(requested, data, current);
     expect(shown).toEqual(defaultFilters);
     expect(sameFilters(shown, requested)).toBe(false);
+  });
+
+  it("starts at the app chosen in the sidebar when it has costs", () => {
+    const { id } = data.apps[0]!;
+    expect(appInScope("all", id, data)).toBe(id);
+    expect(appInScope("all", "field-guide", data)).toBe("all");
+    expect(appInScope("sample-status", id, data)).toBe("sample-status");
+    expect(appInScope("all", id, null)).toBe("all");
   });
 
   it("rejects well-formed currencies with no data, and lowercase codes", () => {

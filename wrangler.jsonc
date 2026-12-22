@@ -21,6 +21,14 @@
       "migrations_dir": "migrations",
     },
   ],
+  // Requests to /t/ per minute and Cloudflare location; they protect D1. INGEST_LIMIT: per visitor
+  // (a daily hash with the user agent), for a runaway page. NETWORK_LIMIT: per IPv4 address or IPv6
+  // /64 (a daily hash), which a script cannot vary. APP_LIMIT: per app, for many senders at once.
+  "ratelimits": [
+    { "name": "INGEST_LIMIT", "namespace_id": "8101", "simple": { "limit": 300, "period": 60 } },
+    { "name": "NETWORK_LIMIT", "namespace_id": "8103", "simple": { "limit": 600, "period": 60 } },
+    { "name": "APP_LIMIT", "namespace_id": "8105", "simple": { "limit": 3000, "period": 60 } },
+  ],
   "vars": {
     "CF_MONITOR_ENABLED": "true",
     "ACCESS_ISSUER": "https://esau.cloudflareaccess.com",
@@ -39,6 +47,12 @@
         "database_name": "glimpse-preview",
         "database_id": "63f504b5-96f7-4986-b0b7-d4b6f55aca1e"
       }
+    ],
+    // Not inherited; its own namespace keeps Preview traffic out of production's counters.
+    "ratelimits": [
+      { "name": "INGEST_LIMIT", "namespace_id": "8102", "simple": { "limit": 300, "period": 60 } },
+      { "name": "NETWORK_LIMIT", "namespace_id": "8104", "simple": { "limit": 600, "period": 60 } },
+      { "name": "APP_LIMIT", "namespace_id": "8106", "simple": { "limit": 3000, "period": 60 } }
     ]
   },
   "triggers": { "crons": ["31 3 * * *", "17 * * * *"] },

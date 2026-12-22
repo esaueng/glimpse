@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadErrorMessage } from "../api";
 import { useLoader, useUrlState } from "../hooks";
+import { Refresh } from "../shell/PageHead";
 import { HeaderActions, Skeleton, Tile } from "../ui";
 import {
   allocate,
@@ -18,6 +19,7 @@ import { AppsTable, ResourceTable } from "./apps";
 import { DailySpend } from "./chart";
 import { FilterBar, type Apply } from "./FilterBar";
 import {
+  appInScope,
   readFilters,
   sameFilters,
   sanitizeFilters,
@@ -31,23 +33,29 @@ import "./cloudflare.css";
 
 export type { MonitorLoader, SettingsWriter } from "./types";
 
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
-      <path d="M21 3v5h-5" />
-    </svg>
-  );
-}
+export type CostScope = {
+  /** Selected app id, or "all". */
+  app: string;
+  /** Apps the shell can select; costs also have groups of their own. */
+  known: string[];
+  /** Increments when an app is chosen in the switcher. */
+  pick: number;
+  onApp: (app: string) => void;
+  /** Which apps have costs and which one is shown; null when the page closes. */
+  onShown: (shown: { apps: string[]; app: string } | null) => void;
+};
 
 export function CloudflarePage({
   load,
   write,
   demo = false,
+  scope,
 }: {
   load?: MonitorLoader;
   write?: SettingsWriter;
   demo?: boolean;
+  /** The shell's selected app, kept equal to this page's App filter. */
+  scope?: CostScope;
 }) {
   const [requested, setFilters] = useUrlState(readFilters),
     [editing, setEditing] = useState<{
@@ -78,22 +86,49 @@ export function CloudflarePage({
     );
   // URL values are untrusted: only values present in the data are used, and the
   // URL is rewritten in place to match what is shown.
-  const filters = useMemo(
+  const valid = useMemo(
     () =>
       data ? sanitizeFilters(requested, data, currentPeriod?.start) : requested,
     [requested, data, currentPeriod?.start],
   );
   useEffect(() => {
-    if (data && !sameFilters(filters, requested)) {
-      setFilters(filters);
-      writeFilters(filters, "replace");
+    if (data && !sameFilters(valid, requested)) {
+      setFilters(valid);
+      writeFilters(valid, "replace");
     }
-  }, [data, filters, requested]);
+  }, [data, valid, requested]);
+  // The shell's app is the App filter. Only a cost group it does not know has its own parameter.
+  const filters = useMemo(
+    () => ({ ...valid, app: appInScope(valid.app, scope?.app, data) }),
+    [valid, scope?.app, data],
+  );
   const apply: Apply = (next, mode = "push") => {
-    const updated = { ...filters, ...next };
+    const updated = { ...valid, ...next };
+    let moved = false;
+    if (scope && next.app !== undefined) {
+      const known = scope.known.includes(next.app),
+        app = known ? next.app : "all";
+      if (known) updated.app = "all";
+      moved = app !== scope.app;
+      if (moved) scope.onApp(app);
+    }
     setFilters(updated);
-    writeFilters(updated, mode);
+    // The shell has already added the history entry for a change of app.
+    writeFilters(updated, moved ? "replace" : mode);
   };
+  const picked = useRef(scope?.pick);
+  useEffect(() => {
+    if (!scope || picked.current === scope.pick) return;
+    picked.current = scope.pick;
+    const updated = { ...valid, app: "all" };
+    setFilters(updated);
+    writeFilters(updated, "replace");
+  }, [scope?.pick]);
+  useEffect(() => {
+    if (data?.configured)
+      scope?.onShown({ apps: data.apps.map((a) => a.id), app: filters.app });
+  }, [data, filters.app]);
+  useEffect(() => () => scope?.onShown(null), []);
   const save: SettingsWriter = async (value) => {
     if (demo) {
       setData((current) => current && applyDemoSetting(current, value));
@@ -218,41 +253,16 @@ export function CloudflarePage({
     data?.charges.filter(
       (c) => c.periodStart === previousPeriod.start && c.currency === currency,
     );
-  const status = loading
-    ? "Loading…"
-    : error || !data
-      ? ""
-      : demo
-        ? "Sample data"
-        : `Updated ${new Date(data.receivedAt).toISOString().slice(11, 16)} UTC`;
   return (
     <div className="content cf-page" aria-busy={loading}>
-      <div className="cf-heading">
-        <p className="scope">
-          Esau infrastructure ·{" "}
-          {demo
-            ? "Fictional sample data"
-            : "Cloudflare-reported costs and resource usage"}
-        </p>
-        <HeaderActions>
-        <div className="refresh">
-          <span className="status" role="status" aria-live="polite">
-            {status}
-          </span>
-          <button
-            type="button"
-            aria-label="Refresh"
-            title="Refresh"
-            aria-disabled={loading || undefined}
-            onClick={() => {
-              if (!loading) refresh();
-            }}
-          >
-            <RefreshIcon />
-          </button>
-        </div>
-        </HeaderActions>
-      </div>
+      <HeaderActions>
+        <Refresh
+          loading={loading}
+          error={error}
+          receivedAt={data?.receivedAt}
+          onRefresh={refresh}
+        />
+      </HeaderActions>
       {error && (
         <p role="alert" className="error-message">
           {error}
@@ -418,7 +428,7 @@ export function CloudflarePage({
                         })
                       }
                     >
-                      Add app
+                      Add cost group
                     </button>
                     <label className="app-select cf-inline-label">
                       Sort apps

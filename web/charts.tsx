@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { number, percent } from "./data";
 import { sizeLabels, timingLabels } from "./labels";
 export { sizeLabels, timingLabels };
@@ -9,7 +9,9 @@ export type Tone =
   | "tone-2"
   | "tone-3"
   | "warn"
-  | "error";
+  | "error"
+  /** An app's identity colour: a contract colour name, or a built-in app's id. */
+  | `app-${string}`;
 export const color = (tone: Tone) => `var(--${tone})`;
 const dayFormat = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -35,6 +37,24 @@ export function useEscape(active: boolean, dismiss: () => void) {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [active]);
+}
+/**
+ * A readout opened by touch stays when the finger lifts, so it can be read. It closes with a
+ * press outside `inside` or when the page scrolls.
+ */
+export function useHeldReadout(held: boolean, inside: RefObject<HTMLElement | null>, dismiss: () => void) {
+  useEffect(() => {
+    if (!held) return;
+    const outside = (e: Event) => {
+      if (!inside.current?.contains(e.target as Node)) dismiss();
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("scroll", dismiss, { passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("scroll", dismiss);
+    };
+  }, [held]);
 }
 export type Series = {
   name: string;
@@ -174,14 +194,18 @@ export function LineChart({
   const empty = !all.some((v) => v > 0),
     // One UTC day has no line to draw: show points and say so in text.
     single = days.length === 1;
-  const [hover, setHover] = useState<number | null>(null);
+  const [hover, setHover] = useState<number | null>(null),
+    [touch, setTouch] = useState(false),
+    plot = useRef<HTMLDivElement>(null);
   const track = (e: PointerEvent<HTMLDivElement>) => {
     if (single || empty || days.length < 2) return;
+    setTouch(e.pointerType === "touch");
     const box = e.currentTarget.getBoundingClientRect(),
       at = Math.round(((e.clientX - box.left) / Math.max(1, box.width)) * (days.length - 1));
     setHover(Math.min(days.length - 1, Math.max(0, at)));
   };
   useEscape(hover !== null, () => setHover(null));
+  useHeldReadout(touch && hover !== null, plot, () => setHover(null));
   const peakText =
     first && days[peakIndex]
       ? `Peak · ${shortDay(days[peakIndex])} · ${format(first.values[peakIndex] ?? 0)}`
@@ -189,10 +213,14 @@ export function LineChart({
   return (
     <figure className="line-chart">
       <div
+        ref={plot}
         className={hover === null ? "chart-plot" : "chart-plot is-hovering"}
         style={{ height }}
+        onPointerDown={track}
         onPointerMove={track}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={(e) => {
+          if (e.pointerType !== "touch") setHover(null);
+        }}
       >
         <svg
           viewBox="0 0 1000 200"
@@ -249,22 +277,15 @@ export function LineChart({
             />
           ))}
         {peak && first && !empty && !single && (
-          <div
-            className={`peak ${x(peakIndex) < 500 ? "start" : "end"}`}
+          <i
+            className="point peak"
             aria-hidden="true"
-            style={
-              {
-                left: `${x(peakIndex) / 10}%`,
-                top: `${(y(first.values[peakIndex]!) / 200) * 100}%`,
-                "--x": x(peakIndex) / 10,
-                "--w": `calc(${peakText.length}ch + 16px)`,
-                "--gutter": `calc(${Math.max(0, ...tickText.map((t) => t.length))}ch + 8px)`,
-              } as CSSProperties
-            }
-          >
-            <i style={{ borderColor: color(first.tone) }} />
-            <span>{peakText}</span>
-          </div>
+            style={{
+              left: `${x(peakIndex) / 10}%`,
+              top: `${(y(first.values[peakIndex]!) / 200) * 100}%`,
+              borderColor: color(first.tone),
+            }}
+          />
         )}
         {hover !== null && days[hover] && (
           // Pointer readout only; the data table below carries the same values.
@@ -309,6 +330,8 @@ export function LineChart({
         </div>
       )}
       {series.length > 1 && <Legend items={series} />}
+      {/* Below the plot, where it cannot cover the line it describes. */}
+      {peak && !empty && !single && peakText && <p className="chart-peak">{peakText}</p>}
       <DataTable label={label}>
         <table>
           <thead>

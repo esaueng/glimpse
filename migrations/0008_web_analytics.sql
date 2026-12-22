@@ -18,7 +18,16 @@ CREATE TABLE visitor_salts (
   salt TEXT NOT NULL
 ) WITHOUT ROWID;
 
--- person, language, screen, version and region are NULL unless the visitor opted in (detailed = 1).
+-- IDs erased in the last day, as SHA-256 of app and ID: an event still on its way cannot store one again.
+CREATE TABLE erased (
+  mark TEXT PRIMARY KEY,
+  at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- started and last are Unix seconds. visitor is a daily HMAC: of IP address and user agent on basic
+-- visits, of the random ID on opted-in ones, so the two kinds never share a value.
+-- person, language, screen, version and region are NULL unless the visitor opted in (detailed = 1),
+-- and again once detailed retention ends. region is ISO 3166-2, such as CH-ZH.
 CREATE TABLE visits (
   id TEXT PRIMARY KEY,
   app TEXT NOT NULL,
@@ -51,8 +60,9 @@ CREATE INDEX visits_app_day ON visits(app, day);
 CREATE INDEX visits_current ON visits(app, visitor, last);
 CREATE INDEX visits_live ON visits(last);
 CREATE INDEX visits_person ON visits(app, person) WHERE person IS NOT NULL;
+CREATE INDEX visits_detailed ON visits(day) WHERE detailed = 1;
 
--- Basic events keep the UTC hour only. The exact time, properties and person need opt-in.
+-- Basic events keep the UTC hour only. The exact time (Unix seconds), properties and person need opt-in.
 CREATE TABLE events (
   id INTEGER PRIMARY KEY,
   app TEXT NOT NULL,
@@ -71,6 +81,7 @@ CREATE TABLE events (
 CREATE INDEX events_app_day ON events(app, day, name);
 CREATE INDEX events_visit ON events(visit);
 CREATE INDEX events_person ON events(app, person) WHERE person IS NOT NULL;
+CREATE INDEX events_detailed ON events(day) WHERE detailed = 1;
 
 -- The three existing apps, without hostnames: their service-binding analytics are unchanged
 -- and web collection stays off until a hostname is added on the Apps page.
