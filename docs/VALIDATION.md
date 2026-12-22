@@ -6,9 +6,10 @@ are tracked in the [roadmap](ROADMAP.md).
 
 ## Current state
 
-Last recorded production check: **16 October 2026 UTC**.
+Last recorded production check: **22 December 2026 UTC**, of web analytics and the migration ledger only. The last
+broader check was on 16 October 2026.
 
-- **Verified at that date:** the Access-protected dashboard at
+- **Verified on 16 October 2026:** the Access-protected dashboard at
   `glimpse.esau.app` and its isolated Preview environment; Glimpse migrations
   `0001`–`0003` on Production and Preview; OpenZCAD `0028_glimpse_consent.sql`;
   the OpenZCAD, OpenFEA and OpenLattice3D integrations deployed; collection
@@ -17,13 +18,10 @@ Last recorded production check: **16 October 2026 UTC**.
   require each person's opt-in.
 - **Not yet recorded:** anything merged after 16 October 2026, including the
   dashboard redesign and timeframe picker (#21, #22), the refresh and query
-  fixes (#24, #25), the Cloudflare usage and cost page (#26) and the production
-  `CF_MONITOR_ENABLED` setting (#27). Whether migration `0004_cloudflare.sql`,
-  the monitor's secrets or any scheduled monitor run exist in production is
-  unverified. The public demo's current deployment is also not recorded. See
+  fixes (#24, #25) and the Cloudflare usage and cost page (#26). See
   [roadmap open items](ROADMAP.md#open-rollout-and-verification-items).
-- **Checked locally only:** web analytics ([22 December 2026](#web-analytics-local-checks--22-december-2026)).
-  It is not deployed, and no application of migration `0008_web_analytics.sql` or `0009_first_visit.sql` is recorded.
+- **Deployed, not collecting:** web analytics ([22 December 2026](#web-analytics-rollout--22-december-2026)). No app has a
+  hostname. A test visit was stored and erased. Its pages behind the sign-in and other browsers than Chromium are unchecked.
 - **Still unverified:** account-permission expiry and withdrawal propagation,
   retention cron execution, hourly census delivery, anonymous Access behaviour
   past the zone bot challenge, and infrastructure log/backup retention.
@@ -31,6 +29,31 @@ Last recorded production check: **16 October 2026 UTC**.
 Test counts, flag values and "not deployed" statements in the history below
 describe their own date. Where a later entry changed them, the statement is
 marked **Superseded**.
+
+## Web analytics, rollout — 22 December 2026
+
+**Production and Preview**, authorized by the owner. Times are UTC.
+
+| Step | Result |
+| --- | --- |
+| State before | Production had migrations `0001`–`0007`; Preview had `0001`–`0006`. No deployed Worker used rate-limit namespaces 8101–8106 |
+| Restore points (D1 Time Travel) | Production, 09:23: `00001110-00000000-00005149-c2003e32734fb9b2d731bfdd06ff243e`. Preview, 09:19: `0000000c-00000000-00005149-17ea157fcde701b46fa89a1005a689fc` |
+| Migrations `0008` and `0009` | Applied through the Cloudflare API, Preview first, with the files' SHA-256 checked and entries in `d1_migrations` as Wrangler writes them. The definitions of `apps`, `visits`, `events` and `visitor_salts` equal a local run. Row counts of ten existing Production tables did not change. `0007` followed on Preview at 11:52; its tables equal Production's |
+| Deployment | #53, merged as `6d005bf`; live at 09:24. All checks of that commit passed |
+| Access | New application **Glimpse tracker** for `glimpse.esau.app/t` only, Bypass for Everyone. The **Glimpse** application is unchanged |
+| Managed Challenge | One exception added for `/t/`; the rest of the rule is unchanged |
+| Signed out, tracker | `/t/script.js` 200, same bytes as the repository, no cookie. `/t/event` with `{}` 400, with an unknown site key 403. `/t/forget` with `{}` 400 |
+| Signed out, private | `/`, `/api/apps`, `/api/stats`, `/t`, `/tx` and `/t/../api/apps`: 403 from the challenge. `/mcp`: 401. `/t/..%2fapi/apps`: 404 |
+| Real visit | Chromium with the live script on a stand-in page for `rollout-check.example.com`, a temporary app. Stored as designed: path without the query string, campaign, country and browser; no time, properties or ID before opt-in, and no browser storage. After opt-in: region, language, properties, and four actions in one 42-second visit. `optOut()` returned `true`; no opted-in row and no storage entry were left |
+| Clean-up | The temporary app and its two basic visits were deleted. No visits and no events remain; one daily salt and one erasure mark |
+| Public demo | Worker `glimpse-demo`, version `1818452f`, from `6d005bf`. Its files 200, `/demo/api/stats` and `/demo/t/script.js` 404, `/demo-other` 403. Looked at in Chromium at desktop and phone size. One stylesheet request failed seconds after publishing; 20 requests and 16 page loads after that were clean |
+| Cloudflare monitor | `0004` applied, secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN` present, all 24 sources `ok` in the 16:17 run of the new version |
+
+The two basic actions of the test were stored as two visits, because the test machine changes its IP address on every request
+([known limit](PRIVACY.md#limits-and-legal-caveats)).
+
+**Not checked:** the dashboard after sign-in, basic visits from one steady address, rate limits in use, the nightly retention job,
+Safari, Firefox and real phones.
 
 ## Web analytics, local checks — 22 December 2026
 

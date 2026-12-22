@@ -28,9 +28,9 @@ Rules for this page:
 | Collection in all three apps | Verified: both flags enabled by the owner; opted-in workspace opens received from all three apps; a nonempty OpenZCAD account snapshot visible | 16 Oct 2026 | [Latest live verification](VALIDATION.md#latest-live-verification--16-october-2026-utc) |
 | Dashboard redesign, timeframe picker, refresh fix, query reuse (#21, #22, #24, #25) | Merged 19–21 Oct 2026. Main deploys through Workers Builds, but no production check is recorded | — | Not yet recorded |
 | Cloudflare usage and cost page (#26) | Merged 24 Oct 2026. Production state not recorded | — | Not yet recorded |
-| Cloudflare monitor enabled in production configuration (#27) | `wrangler.jsonc` sets `CF_MONITOR_ENABLED` to `"true"` since 24 Oct 2026. Migration `0004`, secrets and scheduled runs are **not recorded**; see open item 1 | — | Not yet recorded |
-| Public demo at `/demo` | Merged in #11. The demo deploys manually and separately; no deployment or check is recorded in the ledger | — | Not yet recorded |
-| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Code and local tests exist on this branch. ADR Proposed. Not deployed; migrations `0008` and `0009` not applied; no app has a hostname | 22 Dec 2026 | [Local checks](VALIDATION.md#web-analytics-local-checks--22-december-2026) |
+| Cloudflare monitor enabled in production configuration (#27) | Verified: `0004` applied, both secrets present, hourly runs succeed for all 24 sources. Billing totals and app classification are not checked; see open item 1 | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
+| Public demo at `/demo` | Verified: serves the build of `6d005bf` with `connect-src 'none'`. It deploys manually and separately from main | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
+| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Deployed with migrations `0008` and `0009`; `/t` is public. ADR Proposed. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
 | Hosted CI and branch protection | Workflows exist for `verify`, `commit-privacy`, `secret-scan`, `history-privacy` and `dependency-review`. Repository visibility and required checks are repository settings and are reported, not recorded here; see [publication review](PUBLICATION.md#ongoing-checks) | — | Reported |
 
 ## Web analytics rollout
@@ -40,11 +40,11 @@ and the demo deployment need the owner. Commands and rules are in [INSTALL.md](I
 
 - [ ] 1. Review [ADR 0002](decisions/0002-general-purpose-analytics.md) and the
   [privacy section](PRIVACY.md#web-analytics-adr-0002). Record the decision and its date in both.
-- [ ] 2. Apply migrations `0008_web_analytics.sql` and `0009_first_visit.sql` to Preview, then to Production, before
+- [x] 2. Apply migrations `0008_web_analytics.sql` and `0009_first_visit.sql` to Preview, then to Production, before
   merging: `main` deploys by itself.
 - [ ] 3. Merge and check that the existing pages still work and that Apps lists the three built-in
   apps with "No hostname yet".
-- [ ] 4. Open `/t` only: an Access bypass application for `glimpse.esau.app/t` and the
+- [x] 4. Open `/t` only: an Access bypass application for `glimpse.esau.app/t` and the
   Managed Challenge exception ([steps](INSTALL.md#prepare-glimpse-once)). Run the three signed-out checks there.
 - [ ] 5. For the first app, review its notice, audience and lawful basis. OpenZCAD, OpenFEA
   and OpenLattice3D must change their notices first ([why](PRIVACY.md#before-collection-starts-2)).
@@ -58,7 +58,7 @@ and the demo deployment need the owner. Commands and rules are in [INSTALL.md](I
   opt-in; no request with Global Privacy Control on; opt in, see the visit on Audience, opt out, see it gone.
 - [ ] 10. The day after, confirm that only one salt exists. After 90 and 180 days, confirm that detailed fields and then
   basic rows are gone (production D1 read).
-- [ ] 11. Repeat 5 to 9 for each further app. Deploy the demo with `npm run deploy:demo`.
+- [ ] 11. Repeat 5 to 9 for each further app. The demo is a separate deployment (`npm run deploy:demo`), done on 22 December 2026.
 
 **Undo:** pause the app on the Apps page, which stops storage at once. Then remove the
 snippet, and the bypass if no app uses it. See [SETUP.md](SETUP.md#web-analytics-migration-0008).
@@ -93,7 +93,7 @@ automated sessions.
 | 2 | Account permission expiry and withdrawal | In OpenZCAD, let a test account's 30-day permission expire, and separately withdraw it; observe the next snapshots | The account leaves the next snapshot after expiry or withdrawal; nothing else about it reaches Glimpse | unassigned | Yes: production OpenZCAD account and snapshot reads |
 | 3 | Retention cron execution | After the first rows pass 90 days, read the oldest `day` in `daily_counts` and `daily_census` after the `31 3 * * *` run | No row older than 89 days before the current UTC day remains. Collection started 16 Oct 2026, so the first rows become eligible around mid-January 2027 | unassigned | Yes: production D1 read |
 | 4 | Anonymous Access behaviour beyond the bot challenge | From a client that passes the zone challenge without an Access session, request `/`, `/api/stats` and `/healthz` | Access login redirect or 401/403 from the Worker; no application data. Probes so far stop at the 403 challenge, which does not prove this ([ledger](VALIDATION.md#production-hostname-and-access-verification)) | unassigned | Possibly: may need a temporary, scoped test rule; never weaken the live challenge |
-| 5 | Infrastructure log and backup retention (also needed for web analytics: a deleted salt or visit stays restorable for the Time Travel period) | Inspect retention and access for app Worker logs, edge and Access logs, and D1 Time Travel/backups | Each system's retention is written down and is consistent with [PRIVACY.md](PRIVACY.md#transport-and-operational-limits) | unassigned | Yes: account settings read |
+| 5 | Infrastructure log and backup retention. Written down for Glimpse on 22 December 2026 ([PRIVACY.md](PRIVACY.md#limits-and-legal-caveats)); the app Workers' own logs remain | Inspect retention and access for app Worker logs, edge and Access logs, and D1 Time Travel/backups | Each system's retention is written down and is consistent with [PRIVACY.md](PRIVACY.md#transport-and-operational-limits) | unassigned | Yes: account settings read |
 | 6 | Privacy review of the Cloudflare monitor | Review the infrastructure-monitor section of [PRIVACY.md](PRIVACY.md): 400-day `cf_*` retention and the dashboard write path for budgets and app mappings (`POST /api/cloudflare/settings`) | Review recorded with a date; PRIVACY.md updated if anything changes | unassigned | No |
 | 7 | Hourly census delivery | Read OpenZCAD's `daily_census` row for the current day twice, a few hours apart, on several days | The stored `generation` advances between reads within a day, and each UTC day has a row while any account permission exists | unassigned | Yes: production D1 read |
 | 8 | Dashboard and demo deployment after #21, #22 and #26 | Confirm the private Worker version built from current main; run `npm run deploy:demo` under authorization; repeat the demo checks in [SETUP.md](SETUP.md#public-synthetic-demo) | Private dashboard shows five pages including Cloudflare; `/demo` serves the current build with `connect-src 'none'`; live paths still require Access | unassigned | Yes: production deployment |
