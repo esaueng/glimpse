@@ -30,7 +30,7 @@ Rules for this page:
 | Cloudflare usage and cost page (#26) | Merged 24 Oct 2026. Production state not recorded | — | Not yet recorded |
 | Cloudflare monitor enabled in production configuration (#27) | `wrangler.jsonc` sets `CF_MONITOR_ENABLED` to `"true"` since 24 Oct 2026. Migration `0004`, secrets and scheduled runs are **not recorded**; see open item 1 | — | Not yet recorded |
 | Public demo at `/demo` | Merged in #11. The demo deploys manually and separately; no deployment or check is recorded in the ledger | — | Not yet recorded |
-| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Code and local tests exist on this branch. ADR Proposed. Not deployed; migrations `0008` and `0009` not applied; no app has a hostname | 22 Dec 2026 | [Local checks](VALIDATION.md#web-analytics-local-checks--22-december-2026) |
+| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Deployed with migrations `0008` and `0009`; `/t` is public. ADR Proposed. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
 | Hosted CI and branch protection | Workflows exist for `verify`, `commit-privacy`, `secret-scan`, `history-privacy` and `dependency-review`. Repository visibility and required checks are repository settings and are reported, not recorded here; see [publication review](PUBLICATION.md#ongoing-checks) | — | Reported |
 
 ## Web analytics rollout
@@ -40,11 +40,11 @@ and the demo deployment need the owner. Commands and rules are in [INSTALL.md](I
 
 - [ ] 1. Review [ADR 0002](decisions/0002-general-purpose-analytics.md) and the
   [privacy section](PRIVACY.md#web-analytics-adr-0002). Record the decision and its date in both.
-- [ ] 2. Apply migrations `0008_web_analytics.sql` and `0009_first_visit.sql` to Preview, then to Production, before
+- [x] 2. Apply migrations `0008_web_analytics.sql` and `0009_first_visit.sql` to Preview, then to Production, before
   merging: `main` deploys by itself.
 - [ ] 3. Merge and check that the existing pages still work and that Apps lists the three built-in
   apps with "No hostname yet".
-- [ ] 4. Open `/t` only: an Access bypass application for `glimpse.esau.app/t` and the
+- [x] 4. Open `/t` only: an Access bypass application for `glimpse.esau.app/t` and the
   Managed Challenge exception ([steps](INSTALL.md#prepare-glimpse-once)). Run the three signed-out checks there.
 - [ ] 5. For the first app, review its notice, audience and lawful basis. OpenZCAD, OpenFEA
   and OpenLattice3D must change their notices first ([why](PRIVACY.md#before-collection-starts-2)).

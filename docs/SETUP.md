@@ -54,7 +54,7 @@ grants require a fresh choice; cloud account statistics require a separate grant
 Privacy review approved 13 November 2026. `0005_census_activity.sql` adds nullable
 `daily_census` columns for OpenZCAD's optional account-activity counts (see the
 [privacy review](PRIVACY.md#review-additional-diagnostic-codes-and-account-activity)).
-No application of it is recorded. Unlike `0001`–`0004`, it is optional for the
+It was applied to Preview and Production on 13 November 2026. Unlike `0001`–`0004`, it is optional for the
 pending-migration guard, so the Worker may be deployed first:
 
 - Before `0005`: `/api/stats` serves all existing analytics and returns
@@ -134,7 +134,8 @@ Record the first real delivery in the [validation ledger](VALIDATION.md).
 `0008_web_analytics.sql` adds `apps`, `visitor_salts`, `visits` and `events`. It changes no
 earlier table and registers OpenZCAD, OpenFEA and OpenLattice3D without hostnames, so it
 starts no collection. `0009_first_visit.sql` adds the day of each app's first visit to `apps`, for
-comparisons. Both are needed, and no application of either is recorded. Every step needs authorization:
+comparisons. Both are needed; both were applied to Preview and Production on 22 December 2026, and steps 3 and 4 were done
+the same day ([record](VALIDATION.md#web-analytics-rollout--22-december-2026)). Every step needs authorization:
 
 1. **Review** [ADR 0002](decisions/0002-general-purpose-analytics.md) and the
    [privacy section](PRIVACY.md#web-analytics-adr-0002).
@@ -189,7 +190,7 @@ Rollback by disabling the app flags first. The expanded schema accepts old app v
 
 `Glimpse previews` is a separate Access application scoped to **glimpse → A Worker's preview URLs**, including new branches. It reuses the existing `Internal admin tools - Cloudflare` policy, without editing that shared policy: exact owner identity AND Cloudflare login. Cloudflare is the sole available identity provider; all-provider acceptance and Cloudflare One Client authentication remain off. It has its own AUD, configured only under `previews.vars`. Production tokens are rejected by the Preview Worker and Preview tokens by production. Production `workers_dev` stays disabled; `preview_urls` is enabled after the Preview Access policy exists. Do not reuse the production AUD or database for branch previews.
 
-Glimpse migrations `0001`–`0003` are recorded as applied to both Production and the dedicated Preview database, under separate rollout authorization. Whether `0004_cloudflare.sql` has been applied to either is not recorded, and no application of `0005_census_activity.sql`, `0008_web_analytics.sql` or `0009_first_visit.sql` is recorded; see the [roadmap](ROADMAP.md#open-rollout-and-verification-items). A separate migration configuration prevents the Preview command from accidentally targeting production, following [Cloudflare's D1 Preview guidance](https://developers.cloudflare.com/workers/previews/resources/#d1-migrations):
+On 22 December 2026 the migration ledger showed `0001`–`0009` applied to Production, and all of them except `0007_openzcad_channels.sql` to the dedicated Preview database ([record](VALIDATION.md#web-analytics-rollout--22-december-2026)). Preview still needs `0007`. A separate migration configuration prevents the Preview command from accidentally targeting production, following [Cloudflare's D1 Preview guidance](https://developers.cloudflare.com/workers/previews/resources/#d1-migrations):
 
 ```sh
 npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
