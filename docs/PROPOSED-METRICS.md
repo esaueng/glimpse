@@ -18,7 +18,7 @@ have a privacy review; the owner approved them on 13 November 2026.
 
 ## What web analytics changes
 
-[ADR 0002](decisions/0002-general-purpose-analytics.md) (Proposed, 22 December 2026) answers several of these questions
+[ADR 0002](decisions/0002-general-purpose-analytics.md) (accepted 22 December 2026) answers several of these questions
 separately, for any app that adds the script. It does not unblock them here: the promises for
 service-binding metrics stay as they are.
 

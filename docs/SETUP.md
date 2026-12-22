@@ -134,7 +134,7 @@ Record the first real delivery in the [validation ledger](VALIDATION.md).
 `0008_web_analytics.sql` adds `apps`, `visitor_salts`, `visits` and `events`. It changes no
 earlier table and registers OpenZCAD, OpenFEA and OpenLattice3D without hostnames, so it
 starts no collection. `0009_first_visit.sql` adds the day of each app's first visit to `apps`, for
-comparisons. Both are needed; both were applied to Preview and Production on 22 December 2026, and steps 3 and 4 were done
+comparisons. Both are needed; both were applied to Preview and Production on 22 December 2026, and steps 1, 3 and 4 were done
 the same day ([record](VALIDATION.md#web-analytics-rollout--22-december-2026)). Every step needs authorization:
 
 1. **Review** [ADR 0002](decisions/0002-general-purpose-analytics.md) and the

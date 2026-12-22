@@ -4,7 +4,7 @@ There is no issue tracker for Glimpse; this page collects the plan that was
 previously spread across the README and `docs/`. It separates what has recorded
 evidence from what is only merged or planned. Written 12 November 2026 against
 main `e5f529e`; nothing here was checked against production while writing it. Web
-analytics (ADR 0002) was added on 22 December 2026, also without a production check.
+analytics (ADR 0002) was added on 22 December 2026 and checked in production that day.
 
 Rules for this page:
 
@@ -30,7 +30,7 @@ Rules for this page:
 | Cloudflare usage and cost page (#26) | Merged 24 Oct 2026. Production state not recorded | — | Not yet recorded |
 | Cloudflare monitor enabled in production configuration (#27) | Verified: `0004` applied, both secrets present, hourly runs succeed for all 24 sources. Billing totals and app classification are not checked; see open item 1 | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
 | Public demo at `/demo` | Verified: serves the build of `6d005bf` with `connect-src 'none'`. It deploys manually and separately from main | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
-| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Deployed with migrations `0008` and `0009`; `/t` is public. ADR Proposed. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
+| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Deployed with migrations `0008` and `0009`; `/t` is public. ADR accepted. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
 | Hosted CI and branch protection | Workflows exist for `verify`, `commit-privacy`, `secret-scan`, `history-privacy` and `dependency-review`. Repository visibility and required checks are repository settings and are reported, not recorded here; see [publication review](PUBLICATION.md#ongoing-checks) | — | Reported |
 
 ## Web analytics rollout
@@ -38,8 +38,8 @@ Rules for this page:
 Tick a step only when its result is in [VALIDATION.md](VALIDATION.md). Steps 1 to 5, 8 and 10
 and the demo deployment need the owner. Commands and rules are in [INSTALL.md](INSTALL.md) and [SETUP.md](SETUP.md#web-analytics-migration-0008).
 
-- [ ] 1. Review [ADR 0002](decisions/0002-general-purpose-analytics.md) and the
-  [privacy section](PRIVACY.md#web-analytics-adr-0002). Record the decision and its date in both.
+- [x] 1. Review [ADR 0002](decisions/0002-general-purpose-analytics.md) and the
+  [privacy section](PRIVACY.md#web-analytics-adr-0002). Record the decision and its date in both. Accepted as written on 22 December 2026.
 - [x] 2. Apply migrations `0008_web_analytics.sql` and `0009_first_visit.sql` to Preview, then to Production, before
   merging: `main` deploys by itself.
 - [ ] 3. Merge and check that the existing pages still work and that Apps lists the three built-in
@@ -192,7 +192,7 @@ states.
 
 ### Web analytics
 
-[ADR 0002](decisions/0002-general-purpose-analytics.md) (Proposed) is that review for web analytics. It changes these points
+[ADR 0002](decisions/0002-general-purpose-analytics.md) (accepted 22 December 2026) is that review for web analytics. It changes these points
 there, and only there:
 
 | Non-goal above | In web analytics |
