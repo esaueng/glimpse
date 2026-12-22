@@ -1,5 +1,18 @@
 # Glimpse privacy and consent review
 
+This page covers four things with different rules:
+
+| Part | Where | Status |
+| --- | --- | --- |
+| Service-binding metrics of OpenZCAD, OpenFEA and OpenLattice3D | [Two distinct purposes](#two-distinct-purposes) to [ADR 0001 review](#review-openlattice3d-targeted-subset-adr-0001) | Reviewed; dates below |
+| Issue inbox and agent access | [Workers Issues review](#review-issue-inbox-workers-issues-webhook) | Recorded 15 November 2026 |
+| Cloudflare infrastructure monitor | Rest of this introduction, and [CLOUDFLARE.md](CLOUDFLARE.md) | Review pending |
+| Web analytics for any app | [Web analytics (ADR 0002)](#web-analytics-adr-0002) | Written 22 December 2026, awaiting the owner's review |
+
+**Scope of the absolute statements.** Sentences such as "no identifier is generated", "there is no raw
+event store" or "no unique count" describe the **service-binding metrics** and remain binding for them. They do not
+describe web analytics, which stores visits and events under its own rules.
+
 The application-analytics statements below apply to the existing app counters,
 consent-gated aggregates and local reports. The separate, owner-authorized
 [Cloudflare infrastructure monitor](CLOUDFLARE.md) stores resource names/IDs,
@@ -19,6 +32,8 @@ Reviewed 15 October 2026. This records a technical approach and its limits; it i
 
 ## Two distinct purposes
 
+*Service-binding metrics only. Web analytics uses the words basic and detailed differently; see [its section](#web-analytics-adr-0002).*
+
 **Basic statistics** count API requests, server failures (HTTP 5xx), and response time buckets inside each app Worker. They observe work the server already performs. Static asset requests and health probes are excluded. Hosted OpenZCAD also reports [basic adoption aggregates](#openzcad-adoption-aggregates). Browser-local exports and solves cannot be counted this way: the dashboard marks these as opt-in only in Basic mode.
 
 **Optional analytics** count fixed feature/workflow actions and local outcomes only after an affirmative checkbox choice. They start off for every browser, including browsers with an old default-on analytics preference. OpenZCAD and OpenFEA save only `granted-v2` under their own consent keys; the earlier `granted-v1` choice does not authorize expanded collection. OpenLattice3D retains its separate legacy scope and consent version; before it sends the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) it must ask again under a new consent version and notice. No identifier is generated. The choice is separate across apps, not synchronized to an account. Refusal has no effect on the application. The same control withdraws consent immediately; pending requests are aborted, future sends recheck storage, and other open tabs follow storage events. DNT/GPC suppress sends. If saving withdrawal fails, collection stops in that page and the UI explains that site storage must be cleared to remove an older saved grant. Requests already received cannot be recalled; anonymous aggregate counts cannot be attributed to a person for deletion. The client has no event queue, retries, replay, or session recording.
@@ -26,6 +41,8 @@ Reviewed 15 October 2026. This records a technical approach and its limits; it i
 Optional totals represent **opted-in users only**. They are not representative of all users. No consent rate, funnel per person, unique count, returning-visitor metric, or cross-app join is possible. “Workflow” means independent counts of steps; it does not reconstruct a sequence.
 
 ## Strict data boundary
+
+*Service-binding metrics only.*
 
 The browser sends exactly `event` and `bucket`. The app relay rejects extra fields, unknown values, cross-origin requests, oversized streamed bodies, and unsupported methods/content types. The app adds `level: optional`; fixed service-binding entrypoints select the app. The Basic workspace request is bodyless, and the app Worker constructs its fixed metric. Glimpse revalidates the entire vocabulary and immediately upserts `(UTC day, app, level, event, bucket, count)` in D1. There is no raw event store, exact timestamp, unique key, cookie, IP, user agent, referrer, URL, filename, project/model name, email, geometry, model content, account key, or persistent visitor identifier in the analytics schema.
 
@@ -50,6 +67,9 @@ The [CNIL guidance on cookies and trackers](https://cnil.fr/fr/cookies-et-autres
 Backend counting reduces terminal-access and personal-data exposure, but routing a browser event through a server does not itself remove consent obligations. The controller still needs to confirm intended countries/audience, applicable law, lawful basis where personal data is processed, controller/processor roles, notices, transfer safeguards, retention, and any applicable right to object. Reassess if the vocabulary, infrastructure, or purposes change.
 
 ## Transport and operational limits
+
+*Written for the service-binding metrics. Its last rule, no new kinds of data without a fresh design and consent
+review, is why web analytics has [its own section](#web-analytics-adr-0002).*
 
 A network service necessarily receives source IP and transport headers at the app/edge. The optional client omits credentials and referrer; the relay constructs a fresh RPC containing only the allowed metric. Glimpse disables request logs/traces and stores none of that metadata. Existing app/Cloudflare/Access security logs and database backups are separate systems and may retain metadata; inspect their settings, access and retention before enabling collection. Do not promise “no IP processing anywhere.” Do not add raw telemetry body logging, session joins, URL capture, GeoIP, custom dimensions, error messages/stacks, or consent receipt identifiers without a fresh design and consent review.
 
@@ -306,3 +326,154 @@ It can change an issue's status or note. The activity log records the role "agen
 never a client or person. It adds no storage. Text that agents read may be sent to the
 model provider that runs the agent, so the scrubbing rules above also limit what
 leaves Glimpse that way.
+
+## Web analytics (ADR 0002)
+
+**Status: written 22 December 2026, awaiting the owner's review.** It describes the design in
+[ADR 0002](decisions/0002-general-purpose-analytics.md), which is Proposed, and the code beside
+it. Nothing is collected until migrations `0008_web_analytics.sql` and `0009_first_visit.sql` are applied, `/t` is opened and
+an app has a hostname; see the [rollout checklist](ROADMAP.md#web-analytics-rollout). This is a
+technical review, not legal advice.
+
+Unlike the service-binding metrics above, web analytics stores one row per visit and per event,
+recognises a visitor within a UTC day, and with an opt-in recognises a browser over time.
+
+### What each level stores
+
+| | Basic: every visitor | Detailed: only after opt-in |
+| --- | --- | --- |
+| Condition | The app is collecting and the page's hostname is registered | Also: the app's detailed switch is on, and the event carries an opt-in at the current consent version |
+| Visit | App, UTC day, start and last activity (to the second), number of pageviews and events, first and last page | Also the random ID, language, screen class (five widths), app version, region (ISO 3166-2, such as `CH-ZH`) |
+| Source | Channel, source name, referring hostname, `utm_medium`, `utm_campaign` | Same |
+| Visitor | Country, browser, system and device class, without versions; a daily hash of IP address and user agent | Same, but the daily hash is made from the random ID instead |
+| Event | Name, page path, UTC day and hour | Also the exact time, up to 10 properties and the random ID |
+| In the browser | Nothing | One `localStorage` entry: the random ID, the consent version and the time of the choice. After an opt-out, the ID and the time of the opt-out until the deletion is confirmed |
+
+The detailed switch is off for a new app unless the owner turns it on. The Worker drops detailed
+fields when either condition fails, and a database `CHECK` refuses a basic row that holds one.
+Opting in starts a new visit with the next page or event. The basic visit before it stays basic and
+is not linked to the ID.
+
+**Never stored:** IP addresses, user-agent strings, full URLs, query strings other than the campaign
+fields (`utm_source`, `utm_medium`, `utm_campaign`, `ref`, `source`), fragments, page titles or form
+input. With `data-hash`, the route in the fragment counts as part of the path.
+
+**Replaced before storage:** path segments that look like an ID, long token, long number, IP address
+or email address become `:id`. Event names, campaign fields and property text are scrubbed of
+the same kinds of values, and properties named like a credential are dropped. Percent-encoded values
+are recognised too. A value assigned with `=` or `:` to a word such as `password`, `token` or `key` is always replaced; after a
+space, the next word is replaced only when it looks like a secret, so that "Password reset" stays readable.
+Any other secret after a space is therefore stored as sent, for every visitor: plain words and passphrases ("password
+letmein"), many codes made only of letters, short or grouped numbers ("password 14-02-1987"), and a word joined to a number by
+punctuation ("password Summer-2024"). [INSTALL.md](INSTALL.md#custom-events) lists the patterns. The issue inbox is
+stricter and replaces any word there.
+
+### Data flow
+
+1. The page loads `/t/script.js` from Glimpse. It is the same file for everyone and sets no cookie.
+2. For each pageview or event the browser sends the site key, event name, page address (path
+   and campaign fields only), the referring origin and, after opt-in, the details to `/t/event`.
+   Every four minutes while a page is visible and in use, and when it is left, the browser sends the same with the name
+   `engagement` and without the referring origin. This says that the page was in use, not what the person did, and moves
+   only the visit's last activity.
+   No cookies or credentials are sent. As with every request, Cloudflare and the Worker also
+   receive the IP address, user agent and `Origin`.
+3. The Worker drops the event when a privacy signal is set, the hostname is not registered, the app
+   is paused or the sender is a bot. Otherwise it takes the country (and after opt-in the
+   region) from Cloudflare's lookup of the IP address, reduces the user agent to three
+   coarse names, computes the daily hashes and writes to D1. One hash covers only the network (IPv4
+   address or IPv6 /64); it serves the rate limit and is not stored. The IP address and user agent
+   exist only in memory. Worker logs and traces are off; error messages name only the
+   failed step and the kind of error.
+4. Dashboard reads need Cloudflare Access. [Agents over MCP](MCP.md) get basic, aggregated data
+   only: no journeys, properties or opted-in dimensions. What an agent reads may be sent to its model provider.
+
+Data stays separate per app. The hash and the random ID differ between apps, so visits
+cannot be joined across apps by them.
+
+### Hash and salt
+
+The daily visitor value is an HMAC-SHA-256 of app, IP address and user agent, cut to 128 bits.
+Its key is a random 256-bit salt created for each UTC day. The first event of the next UTC day
+deletes it, or else the daily job at 03:31 UTC.
+
+- While the salt exists, the value is a pseudonym, not anonymous: someone with the
+  database could test IP addresses and user agents against it.
+- Afterwards it can no longer be recomputed or linked to another day. Rows still group one visitor's activity
+  within that day.
+- People with the same IP address and user agent count as one visitor and share a basic visit. If one of
+  them opts in, a separate visit starts, so nobody else's pages are tied to the ID or deleted with it.
+- Opted-in rows carry an HMAC of app and random ID under the same salt, never the basic hash. No stored value
+  leads from an ID to basic rows. Close times and the same country and browser can still
+  suggest that two visits belong together, most of all in a small app.
+
+### Retention
+
+| Data | Kept |
+| --- | --- |
+| Basic visits and events | 180 UTC days, today included |
+| Detailed fields (random ID, language, screen, version, region, exact event times, properties) | 90 UTC days, today included. Then they are erased and the visit stays as a basic visit until day 180 |
+| Salt | Its own UTC day, until the deletion described above |
+| Mark of an erased ID (SHA-256 of app and ID) | One day, until the next daily job |
+| Apps and their settings, with the UTC day of each app's first visit | Until the app is deleted. That day stays when the visit itself expires or is erased; it says nothing about who visited |
+
+The daily job does this, and reads leave out expired visits and expired details even when the job is late. The job
+does not run on Preview.
+
+### Withdrawal and erasure
+
+- `glimpse.optOut()` ends detailed collection in that browser at once, then deletes from the live
+  database every visit and event stored for that ID. Later events are basic. A short-lived hash of
+  the erased ID stops events still on their way from being stored.
+- The browser keeps the ID until the deletion is confirmed, and uses it only to ask again, on every
+  page with the script and every `optOut()` call. After 90 days, when the database no longer holds the ID, the next
+  visit removes the entry whatever the answer. That page still asks, in case the device's clock was wrong.
+- It works with a privacy signal on, while the app is paused and after its hostname was removed. Knowing the
+  random ID and the current site key is the only authorization. The answer is a failure when the key is unknown.
+- **Not reachable by an opt-out:** visits before the opt-in; what remains as basic after 90 days, because the ID has gone; and rows whose ID the
+  browser has lost, through cleared browser data, a replaced site key, or a failed request that storage could not keep.
+- Basic data cannot be erased for one person, because Glimpse has no way to find it.
+- Deleting an app deletes its visits and events. The three built-in apps can be paused but not deleted.
+
+### Global Privacy Control and Do Not Track
+
+Both stop both levels. The script sends nothing, apart from a deletion request that is still unconfirmed, and refuses an opt-in; the Worker also drops
+events with `Sec-GPC: 1` or `DNT: 1` before reading them. The browser still loads the script. A
+withdrawal is always honoured.
+
+### Limits and legal caveats
+
+- **Backups.** D1 Time Travel can restore a database to an earlier point, including deleted visits
+  and salts, for a period set by the Cloudflare plan. Until it passes, "deleted" means
+  deleted from the live database. The period for this account is not recorded
+  ([open item 5](ROADMAP.md#open-rollout-and-verification-items)).
+- **Personal data.** Computing the hash processes an IP address and user agent. Under the GDPR that is
+  processing of personal data even though neither is stored. The random ID and everything tied to it are
+  pseudonymous personal data. A lawful basis, a notice and an answer to access and objection requests
+  are needed.
+- **Consent for basic data.** Basic analytics stores nothing in the browser, but it does run a script and
+  read browser details, and it is not consent-based. Whether that needs consent differs by
+  country; see [above](#consent-law-is-broader-than-cookies). No exemption is claimed here.
+- **Consent for detailed data.** Glimpse cannot check how an app asked. Each app needs
+  its own notice and a free, unticked choice that is as easy to withdraw as to give. The notice
+  must cover what is collected, for how long, and that a basic visit remains after 90 days.
+- **Small numbers.** Exact start times, a rare country and an unusual page can single out a visit
+  in a small app. The database also keeps the order of events within a basic visit. There is no
+  minimum count. Dashboard access is limited to the owner and agents the owner connects.
+- **What sites send.** Glimpse cannot recognise a name in a path, event name, campaign or property,
+  nor every secret: after a space, one that matches none of the listed patterns is stored as sent, such as a plain word, a
+  letter-only code, a short or grouped number, or a word joined to a number by punctuation. Sites must not put personal
+  data or secrets there.
+- **Accuracy.** Anyone can imitate a browser and send events with the public site key. Ad blockers and privacy
+  signals reduce the counts. Opted-in visitors are not a sample of everyone.
+
+### Before collection starts
+
+1. The owner reviews this section and ADR 0002 and records the decision here with a date.
+2. For each app: intended countries and audience (including children), lawful basis, notice and, for
+   detailed data, the opt-in control.
+3. OpenZCAD, OpenFEA and OpenLattice3D promise their users stricter limits today, such as no visitor
+   identifier. Their notices must change **before** the script is added. An existing choice in those apps
+   (`granted-v1`, `granted-v2` or OpenLattice3D's own) covers only the service-binding metrics and must never
+   call `glimpse.optIn()`.
+4. The D1 Time Travel period and Cloudflare's log retention are written down.

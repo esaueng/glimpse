@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { customRangeError, readScope, scopeSearch, validScope } from "../web/ranges";
+import { MAX_FILTERS } from "../src/analytics/contract";
+import {
+  customRangeError,
+  portableFilters,
+  readFilters,
+  readScope,
+  scopeSearch,
+  timeframeLabel,
+  validScope,
+} from "../web/ranges";
 import { bucketLabel, eventLabel } from "../web/labels";
 import { bytes, signed } from "../web/data";
 import { readReport, sampleReport } from "../web/ReportInspector";
@@ -26,9 +35,17 @@ describe("scope from the URL", () => {
     expect(readScope("?from=2026-13-40&to=bad", now).notice).toMatch(/not a valid range/);
     expect(readScope("?from=2026-10-01&to=2026-10-25", now).notice).not.toBe("");
     expect(readScope("?range=999d", now).notice).toMatch(/unknown/);
-    const app = readScope("?app=nope&range=14d", now);
+    const app = readScope("?app=Not_an_id!&range=14d", now);
     expect(app.scope).toMatchObject({ app: "all", preset: "14d" });
     expect(app.notice).toMatch(/app/);
+  });
+  it("accepts any well-formed app id, since the registry decides which exist", () => {
+    expect(readScope("?app=field-guide&range=14d", now)).toMatchObject({
+      scope: { app: "field-guide", preset: "14d" },
+      notice: "",
+    });
+    expect(validScope({ app: "field-guide", from: "2026-10-01", to: "2026-10-10" }, now)).toBe(true);
+    expect(validScope({ app: "../x", from: "2026-10-01", to: "2026-10-10" }, now)).toBe(false);
   });
   it("writes a canonical query and preserves foreign keys", () => {
     expect(
@@ -38,12 +55,60 @@ describe("scope from the URL", () => {
       "?app=all&from=2026-10-01&to=2026-10-02&view=overview",
     );
   });
+  it("writes the event being looked at and drops an old one", () => {
+    const scope = { app: "docs", from: "a", to: "b", preset: "7d" } as const;
+    expect(scopeSearch(scope, "events", "?event=Old&utm_source=x", [], "Sign up")).toBe("?app=docs&range=7d&view=events&event=Sign+up&utm_source=x");
+    expect(scopeSearch(scope, "traffic", "?event=Old")).toBe("?app=docs&range=7d&view=traffic");
+  });
   it("round-trips every scope it writes", () => {
     for (const search of ["?app=openfea&range=7d", "?app=openzcad&from=2026-08-01&to=2026-10-19"]) {
       const { scope } = readScope(search, now);
       expect(validScope(scope, now)).toBe(true);
       expect(readScope(scopeSearch(scope, "overview"), now)).toEqual({ scope, notice: "" });
     }
+  });
+});
+describe("filters in the URL", () => {
+  it("reads valid filters, splitting at the first colon", () => {
+    expect(readFilters("?f=country:DE&f=page:/a:b&app=x")).toEqual({
+      filters: [
+        { dim: "country", value: "DE" },
+        { dim: "page", value: "/a:b" },
+      ],
+      notice: "",
+    });
+  });
+  it("drops unknown, empty, repeated and surplus filters and says so", () => {
+    const read = readFilters("?f=country:DE&f=country:FR&f=shoe:44&f=page:");
+    expect(read.filters).toEqual([{ dim: "country", value: "DE" }]);
+    expect(read.notice).toMatch(/^3 filters .* were ignored/);
+    const many = ["channel", "source", "referrer", "medium", "campaign", "page", "entry", "exit", "country"]
+      .map((dim) => `f=${dim}:x`)
+      .join("&");
+    expect(readFilters(`?${many}`).filters).toHaveLength(MAX_FILTERS);
+    expect(readFilters(`?${many}`).notice).toMatch(/^One filter .* was ignored/);
+  });
+  it("writes only the filters it is given and never keeps old ones", () => {
+    const scope = { app: "docs", from: "a", to: "b", preset: "7d" } as const;
+    expect(scopeSearch(scope, "traffic", "?f=country:DE&utm_source=x", [{ dim: "page", value: "/a b" }])).toBe(
+      "?app=docs&range=7d&view=traffic&f=page%3A%2Fa+b&utm_source=x",
+    );
+    expect(scopeSearch(scope, "costs", "?f=country:DE")).toBe("?app=docs&range=7d&view=costs");
+  });
+  it("keeps only filters that make sense in another app", () => {
+    expect(
+      portableFilters([
+        { dim: "page", value: "/" },
+        { dim: "country", value: "DE" },
+        { dim: "event", value: "signup" },
+      ]),
+    ).toEqual([{ dim: "country", value: "DE" }]);
+  });
+});
+describe("timeframe names", () => {
+  it("names a preset, and a custom range by its dates", () => {
+    expect(timeframeLabel({ from: "2026-10-13", to: "2026-10-19", preset: "7d" })).toBe("Past 7 days");
+    expect(timeframeLabel({ from: "2026-10-01", to: "2026-10-10" })).toMatch(/2026/);
   });
 });
 describe("custom range validation", () => {

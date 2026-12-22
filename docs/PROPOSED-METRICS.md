@@ -1,5 +1,8 @@
 # Proposed metrics
 
+This page is about the service-binding metrics of OpenZCAD, OpenFEA and OpenLattice3D. Ideas for web analytics
+are in the [roadmap](ROADMAP.md#next-steps-for-web-analytics).
+
 Candidates for a future schema change. None are collected. Each needs
 coordinated app adapter PRs, a `src/contract.ts` or `src/expanded.ts` change,
 and a privacy review as described in [PRIVACY.md](PRIVACY.md). Several
@@ -12,6 +15,21 @@ app adapters pending), **Next** (proposed for the next schema change),
 (does not fit the current contract), **Overlaps** (largely covered by existing
 metrics), **Later** (no blocker, not prioritised). Only the implemented items
 have a privacy review; the owner approved them on 13 November 2026.
+
+## What web analytics changes
+
+[ADR 0002](decisions/0002-general-purpose-analytics.md) (Proposed, 22 December 2026) answers several of these questions
+separately, for any app that adds the script. It does not unblock them here: the promises for
+service-binding metrics stay as they are.
+
+| Candidate | In web analytics |
+| --- | --- |
+| Active and new installs | Unique visitors per day for everyone; people and returning people for opted-in visitors. No count of installs |
+| Time since last open | Weekly retention of opted-in visitors. The time itself is not shown |
+| Session length | Visit duration for every visitor |
+| Platform | Browser, system and device class for every visitor. Not WebGPU |
+| App version | `data-version`, opted-in visitors only |
+| File formats, model size | Possible as a custom event with a property, opted-in visitors only. Use ranges, and review each one first |
 
 ## Implemented in Glimpse, app adapters pending
 

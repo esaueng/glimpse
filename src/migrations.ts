@@ -4,14 +4,16 @@
 // Ingestion RPC is deliberately not guarded: its behaviour is unchanged.
 //
 // Two kinds of surface:
-// - Blocking ("stats", "cloudflare", "issues"): the API returns the 503 until every migration listed
+// - Blocking ("stats", "cloudflare", "issues", "analytics"): the API returns the 503 until every migration listed
 //   for it is applied.
 // - Optional ("census_activity"): an additive schema that a blocking surface uses only when
 //   present. A missing optional migration never blocks; /api/stats keeps serving existing
 //   analytics and reports it in `pendingMigrations`, and the dashboard shows the affected
 //   fields as not collected. Ingestion falls back to the older columns (src/index.ts).
+// "web_retention" is no page: the daily job needs only the tables, so expired data goes even while a
+// later analytics migration is pending.
 
-export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels";
+export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels" | "analytics" | "web_retention";
 export const OPTIONAL_SURFACES = [
   "census_activity",
   "openzcad_channels",
@@ -28,6 +30,8 @@ export const REQUIRED_MIGRATIONS = {
   "0005_census_activity.sql": ["census_activity"],
   "0006_issues.sql": ["issues"],
   "0007_openzcad_channels.sql": ["openzcad_channels"],
+  "0008_web_analytics.sql": ["analytics", "web_retention"],
+  "0009_first_visit.sql": ["analytics"],
 } as const satisfies Record<string, readonly Surface[]>;
 
 // Wrangler's default ledger table (wrangler.jsonc sets no `migrations_table`).

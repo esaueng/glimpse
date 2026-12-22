@@ -16,6 +16,10 @@ import { writeAdoptionSnapshot } from "./openzcadAdoption";
 import { readStats } from "./stats";
 import { MCP_PATH, mcp } from "./mcp";
 import { HOOK_PREFIX, hook, issuesApi } from "./sources/api";
+import { analyticsApi } from "./analytics/api";
+import { track } from "./analytics/collect";
+import { TRACK_PREFIX } from "./analytics/contract";
+import { appsApi } from "./analytics/registry";
 export async function record(
   env: Pick<Env, "DB">,
   app: App,
@@ -151,6 +155,9 @@ export default {
         return protect(new Response("Unavailable", { status: 503 }));
       }
     }
+    // The tracker script and its events come from visitors' browsers, so they also sit outside
+    // Access. track() sets its own headers: the script must load cross-origin and be cacheable.
+    if (url.pathname.startsWith(TRACK_PREFIX)) return track(request, env);
     const result = await access(request, env);
     if (result === "unavailable")
       return protect(
@@ -180,6 +187,17 @@ export default {
             { status: 503 },
           ),
         );
+      }
+    }
+    const inApi = (p: string) => url.pathname === p || url.pathname.startsWith(`${p}/`);
+    if (inApi("/api/apps") || inApi("/api/analytics")) {
+      try {
+        const missing = await missingMigrations(env.DB, "analytics");
+        if (missing.length) return protect(migrationPending(missing));
+        return protect(await (inApi("/api/apps") ? appsApi : analyticsApi)(request, env.DB));
+      } catch (error) {
+        logFailure("Analytics request failed", error);
+        return protect(Response.json({ error: "Analytics unavailable" }, { status: 503 }));
       }
     }
     // Agents: behind Access like the dashboard (managed OAuth or a service token).

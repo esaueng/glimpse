@@ -1,4 +1,12 @@
-import { APPS, dateRange, OPENZCAD_CHANNELS, type OpenZCADChannel } from "../src/contract";
+import {
+  APP_ID,
+  filterParam,
+  MAX_FILTERS,
+  parseFilter,
+  type Dimension,
+  type Filter,
+} from "../src/analytics/contract";
+import { dateRange, OPENZCAD_CHANNELS, type OpenZCADChannel } from "../src/contract";
 // Timeframe presets over UTC days. Glimpse stores daily aggregates, so the
 // smallest window is one UTC day and the largest is 90 days.
 export type Preset =
@@ -99,6 +107,11 @@ export function formatRange(from: string, to: string) {
   return `${day(a, a.getUTCFullYear() !== b.getUTCFullYear())} – ${day(b, true)}`;
 }
 
+/** Short name for a timeframe: the preset's label, or the dates of a custom range. */
+export const timeframeLabel = (value: Timeframe) =>
+  [...rollingPresets, ...calendarPresets.flat()].find((p) => p.id === value.preset)?.label ??
+  formatRange(value.from, value.to);
+
 /** The longest range the stats API accepts, in inclusive UTC days. */
 export const MAX_DAYS = 90;
 export const shiftDay = (day: string, days: number) =>
@@ -119,16 +132,19 @@ export function customRangeError(from: string, to: string, now = new Date()) {
 }
 
 export type Scope = { app: string; from: string; to: string; preset?: Preset; channel?: OpenZCADChannel };
-export const scopeApps: readonly string[] = ["all", ...APPS];
 /** Query keys the dashboard owns; everything else (utm_*, cf_*) is preserved. */
-const OWN_KEYS = ["app", "range", "from", "to", "level", "view", "channel"];
+const OWN_KEYS = ["app", "range", "from", "to", "level", "view", "channel", "event", "f"];
 const quote = (value: string) =>
   `“${value.length > 24 ? `${value.slice(0, 24)}…` : value}”`;
+
+export const unknownApp = (app: string) =>
+  `The app ${quote(app)} in the link is unknown, so all apps are shown.`;
 
 /**
  * Read the analytics scope from a query string. Only app, range, from and to
  * are considered, so unrelated keys never reset the scope. Anything invalid
- * falls back to a safe default and is described in `notice`.
+ * falls back to a safe default and is described in `notice`. Any well-formed app
+ * id is accepted here; whether it is registered is only known once apps load.
  */
 export function readScope(
   search: string,
@@ -137,9 +153,8 @@ export function readScope(
   const query = new URLSearchParams(search),
     notices: string[] = [];
   const rawApp = query.get("app") ?? "all";
-  const app = scopeApps.includes(rawApp) ? rawApp : "all";
-  if (app !== rawApp)
-    notices.push(`The app ${quote(rawApp)} in the link is unknown, so all apps are shown.`);
+  const app = APP_ID.test(rawApp) ? rawApp : "all";
+  if (app !== rawApp) notices.push(unknownApp(rawApp));
   const fallback = (): Scope => ({ app, ...presetRange("30d", now), preset: "30d" });
   const range = query.get("range"),
     from = query.get("from"),
@@ -175,11 +190,40 @@ export function readScope(
 
 /** Whether the stats API would accept this scope. */
 export const validScope = (scope: Scope, now = new Date()) =>
-  scopeApps.includes(scope.app) &&
+  APP_ID.test(scope.app) &&
   dateRange(new URLSearchParams({ from: scope.from, to: scope.to }), now) !== null;
 
+/** Filters from `f=` parameters. Invalid, repeated and surplus ones are dropped and described. */
+export function readFilters(search: string): { filters: Filter[]; notice: string } {
+  const raw = new URLSearchParams(search).getAll("f"),
+    filters: Filter[] = [];
+  for (const value of raw) {
+    const filter = parseFilter(value);
+    if (filter && filters.length < MAX_FILTERS && !filters.some((f) => f.dim === filter.dim))
+      filters.push(filter);
+  }
+  const dropped = raw.length - filters.length;
+  return {
+    filters,
+    notice: dropped
+      ? `${dropped === 1 ? "One filter" : `${dropped} filters`} in the link could not be used and ${dropped === 1 ? "was" : "were"} ignored.`
+      : "",
+  };
+}
+const APP_SPECIFIC: Dimension[] = ["app", "page", "entry", "exit", "event", "version"];
+/** Filters that still mean something after switching app: a page or event belongs to one app. */
+export const portableFilters = (filters: Filter[]) =>
+  filters.filter((f) => !APP_SPECIFIC.includes(f.dim));
+
 /** Canonical query for a scope and view, keeping keys the dashboard does not own. */
-export function scopeSearch(scope: Scope, view: string, current = ""): string {
+export function scopeSearch(
+  scope: Scope,
+  view: string,
+  current = "",
+  filters: Filter[] = [],
+  /** The event being looked at on the Events page. */
+  event: string | null = null,
+): string {
   const query = new URLSearchParams({ app: scope.app });
   if (scope.channel) query.set("channel", scope.channel);
   if (scope.preset) query.set("range", scope.preset);
@@ -188,6 +232,8 @@ export function scopeSearch(scope: Scope, view: string, current = ""): string {
     query.set("to", scope.to);
   }
   query.set("view", view);
+  if (event !== null) query.set("event", event);
+  for (const f of filters) query.append("f", filterParam(f));
   for (const [key, value] of new URLSearchParams(current))
     if (!OWN_KEYS.includes(key)) query.append(key, value);
   return `?${query}`;

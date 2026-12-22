@@ -39,7 +39,7 @@ export function readFilters(search = location.search): Filters {
 /** Writes filters to the URL. Discrete choices push; typing replaces. */
 export function writeFilters(filters: Filters, mode: HistoryMode) {
   const q = new URLSearchParams(location.search);
-  q.set("view", "cloudflare");
+  q.set("view", "costs");
   for (const key of keys) {
     const value = filters[key];
     if (value && value !== defaultFilters[key]) q.set(`cf_${key}`, value);
@@ -47,6 +47,16 @@ export function writeFilters(filters: Filters, mode: HistoryMode) {
   }
   writeSearch(`?${q}`, mode);
 }
+
+/** The app to show: a filter from the URL, else the shell's app when it has costs of its own. */
+export const appInScope = (
+  filter: string,
+  selected: string | undefined,
+  data: Pick<CloudflareData, "apps"> | null,
+) =>
+  filter === "all" && selected && data?.apps.some((a) => a.id === selected)
+    ? selected
+    : filter;
 
 export const productOptions = (data: CloudflareData) =>
   [...new Set(data.charges.map((c) => c.family))].sort();

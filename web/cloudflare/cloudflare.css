@@ -4,17 +4,6 @@
  * specificity to win over the global element rules they refine.
  */
 
-/* Heading row: scope line and the toolbar-style Refresh */
-.cf-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.cf-page .scope {
-  margin: 0;
-}
 .cf-page button[aria-disabled="true"],
 .cf-page select[aria-disabled="true"] {
   opacity: 0.55;
@@ -29,13 +18,9 @@
 }
 /* Filters sit in one toolbar row, styled like the analytics controls. */
 .cf-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: var(--s2) var(--s3);
 }
 .cf-filters label,
 .cf-editor label,
@@ -47,7 +32,6 @@
   font-size: calc(12 * var(--text-px));
 }
 .cf-filters label {
-  flex: 1 1 150px;
   min-width: 0;
   gap: 4px;
   font-size: calc(11 * var(--text-px));
@@ -58,14 +42,21 @@
 .cf-filters input {
   width: 100%;
   min-height: 34px;
-  border-color: var(--control);
-  background-color: var(--sunken);
+  border-color: transparent;
+  background-color: var(--button);
   color: var(--text);
   font-size: calc(13 * var(--text-px));
 }
 .cf-filters select[data-active] {
   border-color: var(--accent);
-  background-color: color-mix(in srgb, var(--accent) 8%, var(--sunken));
+  background-color: color-mix(in srgb, var(--accent) 10%, var(--button));
+}
+.cf-page .panel select {
+  border-color: transparent;
+  background-color: var(--button);
+}
+.cf-page .panel select:hover {
+  background-color: var(--button-hover);
 }
 .cf-active {
   display: flex;
@@ -85,8 +76,8 @@
 }
 .cf-active li {
   padding: 1px 9px;
-  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
   border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 .cf-active button {
@@ -261,7 +252,7 @@
   width: min(480px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   padding: 20px;
-  border: 1px solid var(--control);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);

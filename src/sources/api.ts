@@ -83,7 +83,7 @@ export async function hook(request: Request, db: D1Database): Promise<Response> 
 }
 
 /** Same-origin JSON body of at most 4 KiB, or an error response. */
-async function writeBody(request: Request): Promise<Record<string, unknown> | Response> {
+export async function writeBody(request: Request): Promise<Record<string, unknown> | Response> {
   const url = new URL(request.url);
   if (
     request.headers.get("Origin") !== url.origin ||

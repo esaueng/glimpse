@@ -14,6 +14,7 @@ import {
   rollingPresets,
   shiftDay,
   spanDays,
+  timeframeLabel,
   type Preset,
 } from "./ranges";
 export type Timeframe = { from: string; to: string; preset?: Preset };
@@ -71,8 +72,7 @@ export function RangePicker({
     close();
   };
   const option = (p: { id: Preset; label: string }) => {
-    const range = presetRange(p.id),
-      selected = value.preset === p.id;
+    const selected = value.preset === p.id;
     return (
       <button
         key={p.id}
@@ -81,7 +81,6 @@ export function RangePicker({
         aria-pressed={selected}
         onClick={() => pick(p.id)}
       >
-        <span className="range-badge">{spanDays(range.from, range.to)}d</span>
         <span className="range-label">{p.label}</span>
         {selected && <Check />}
       </button>
@@ -108,8 +107,7 @@ export function RangePicker({
     e.preventDefault();
     options[next]?.focus();
   };
-  const span = spanDays(value.from, value.to),
-    now = today(),
+  const now = today(),
     problem = customRangeError(draft.from, draft.to);
   return (
     <div
@@ -131,11 +129,11 @@ export function RangePicker({
         disabled={disabled}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <span className="range-badge">{span}d</span>
-        <span className="range-text">
+        <span>
           <span className="sr-only">Timeframe: </span>
-          {formatRange(value.from, value.to)}
+          {timeframeLabel(value)}
         </span>
+        {value.preset && <span className="range-dates">{formatRange(value.from, value.to)}</span>}
         <svg className="chevron" viewBox="0 0 24 24" aria-hidden="true">
           <path d="m6 9 6 6 6-6" />
         </svg>
@@ -149,6 +147,11 @@ export function RangePicker({
           aria-label="Choose a timeframe"
           onKeyDown={navigate}
         >
+          {value.preset && (
+            <p className="range-now">
+              {formatRange(value.from, value.to)} UTC
+            </p>
+          )}
           <div className="range-list">{rollingPresets.map(option)}</div>
           <div className="range-grid">
             {calendarPresets.flat().map(option)}
@@ -209,10 +212,6 @@ export function RangePicker({
               aria-pressed={!value.preset}
               onClick={() => setCustom(true)}
             >
-              <svg className="range-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="3" y="5" width="18" height="16" rx="2" />
-                <path d="M3 10h18M8 3v4M16 3v4" />
-              </svg>
               <span className="range-label">Custom range…</span>
               {!value.preset && <Check />}
             </button>

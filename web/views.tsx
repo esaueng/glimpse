@@ -51,13 +51,9 @@ import {
   operationLabels,
 } from "./labels";
 import { ReportInspector } from "./ReportInspector";
-import { Panel, Tile } from "./ui";
+import { appTone } from "./shell/tones";
+import { LevelBadge, Panel, Tile } from "./ui";
 
-const appTone: Record<App, Tone> = {
-  openzcad: "accent",
-  openfea: "fea",
-  openlattice3d: "lattice",
-};
 const timingTones: Tone[] = ["accent", "tone-2", "tone-3", "warn", "error"];
 const sizeTones: Tone[] = ["accent", "tone-2", "tone-3", "warn"];
 const includes = (scope: string, app: App) => scope === "all" || scope === app;
@@ -86,7 +82,6 @@ function NaRow({ title, na }: { title: string; na: string }) {
   );
 }
 
-const OptIn = () => <span className="badge">Opted-in users</span>;
 
 const activityRows: [ActivityField, string][] = [
   ["active7d", "Saved in the last 7 days"],
@@ -189,7 +184,6 @@ export function Usage({ data, app }: { data: Loaded; app: string }) {
   const steps = ["model", "mesh", "setup", "run", "results"].map((step) => ({
     label: capitalize(step),
     value: total(rows, `workflow_${step}`, "openfea"),
-    tone: "fea" as Tone,
   }));
   const backends = bucketCounts(
     rows,
@@ -213,7 +207,7 @@ export function Usage({ data, app }: { data: Loaded; app: string }) {
       unit: "lattices",
       labels: CELLS.map((bucket) => cellLabels[bucket]),
       values: bucketCounts(rows, "lattice_cells", CELLS),
-      tone: "lattice" as Tone,
+      tone: "accent" as Tone,
       // Accepted by Glimpse; OpenLattice3D sends cell counts only after its adapter ships.
       empty:
         "No lattice sizes in this range. OpenLattice3D sends them only after its analytics update.",
@@ -329,7 +323,7 @@ export function Usage({ data, app }: { data: Loaded; app: string }) {
             </>
           )}
         </Panel>
-        <Panel title="Activity by app" note={<OptIn />} className="narrow">
+        <Panel title="Activity by app" note={<LevelBadge level="detailed" />} className="narrow">
           <ul className="app-activity">
             {apps.map((a) => (
               <li key={a}>
@@ -381,7 +375,7 @@ export function Usage({ data, app }: { data: Loaded; app: string }) {
           <h2 id="usage-heading" className="section-title">
             How the apps are used
           </h2>
-          <OptIn />
+          <LevelBadge level="detailed" />
         </div>
         <div className="grid-2">
           <Panel
@@ -431,7 +425,7 @@ export function Usage({ data, app }: { data: Loaded; app: string }) {
             note="OpenFEA"
             na={notApplicable(app, ["openfea"])}
           >
-            <Columns items={steps} tone="fea" />
+            <Columns items={steps} />
             <div className="panel-foot">
               <span className="muted small">
                 Solver backend ·{" "}
@@ -644,7 +638,7 @@ export function Issues({
       <div className="split">
         <Panel
           title="Diagnostic codes"
-          note={<OptIn />}
+          note={<LevelBadge level="detailed" />}
           className="wide"
         >
           <TableScroll label="Diagnostic codes">
@@ -868,12 +862,6 @@ export function Storage({ data, app }: { data: Loaded; app: string }) {
           <div className="hero-chart">
             <div className="chart-title">
               <h2>Storage over time</h2>
-              <Legend
-                items={[
-                  { name: "Stored", tone: "accent" },
-                  { name: "Project data", tone: "fea", dashed: true },
-                ]}
-              />
             </div>
             <LineChart
               label="Stored and project data over time"
@@ -918,7 +906,7 @@ export function Storage({ data, app }: { data: Loaded; app: string }) {
             Document bytes per project, excluding external assets.
           </p>
         </Panel>
-        <Panel title="Size observations" note={<OptIn />}>
+        <Panel title="Size observations" note={<LevelBadge level="detailed" />}>
           <Legend
             label="Size ranges"
             items={sizeLabels.map((name, i) => ({ name, tone: sizeTones[i]! }))}

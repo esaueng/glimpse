@@ -74,12 +74,26 @@ function credentials(text: string): string {
   }
 }
 
+/** Decides whether the word after a label and a plain space ("token abc") is a secret. */
+type IsSecret = (word: string) => boolean;
+
+// Legacy whitespace/Bearer forms: an unmatched quote in prose (Unexpected token ")
+// must not consume the rest of the diagnostic. Quoted assignments are handled above.
+function labelled(text: string, isSecret: IsSecret): string {
+  const labels = /\b(bearer|token|key|secret|password|pwd|auth)([=: ]+)(\S+)/gi;
+  let result = "", copied = 0;
+  for (let match; (match = labels.exec(text));) {
+    const [, label, separator, word] = match as unknown as [string, string, string, string];
+    if (/bearer/i.test(label) || /[=:]/.test(separator) || isSecret(word)) {
+      result += `${text.slice(copied, match.index)}[secret]`;
+      copied = labels.lastIndex;
+    } // The word itself may be the next label: "password token abc".
+    else labels.lastIndex -= word.length;
+  }
+  return result + text.slice(copied);
+}
+
 const RULES: [RegExp, string | ((match: string) => string)][] = [
-  // JWTs and bearer-style tokens before anything that might split them.
-  [/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, "[token]"],
-  // Legacy whitespace/Bearer forms: an unmatched quote in prose (Unexpected token ")
-  // must not consume the rest of the diagnostic. Explicit assignments are handled above.
-  [/\b(?:bearer|token|key|secret|password|pwd|auth)[=: ]+\S+/gi, "[secret]"],
   [/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]"],
   // Query strings and fragments on URLs and paths.
   [/([/\w.-])[?#][^\s"'`)<>]*/g, "$1"],
@@ -97,10 +111,15 @@ const RULES: [RegExp, string | ((match: string) => string)][] = [
   [/\b\d{6,}\b/g, "[n]"],
 ];
 
-/** Scrubbed single-line text, at most `max` characters; null when nothing usable is left. */
-export function scrub(value: unknown, max = 200): string | null {
+/**
+ * Scrubbed single-line text, at most `max` characters; null when nothing usable is left.
+ * By default any word after "token " or "password " is a secret, as error text requires.
+ */
+export function scrub(value: unknown, max = 200, isSecret: IsSecret = () => true): string | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   let text = credentials(String(value).replace(/[\u0000-\u001f\u007f]+/g, " "));
+  // JWTs and bearer-style tokens before anything that might split them.
+  text = labelled(text.replace(/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, "[token]"), isSecret);
   for (const [pattern, replacement] of RULES)
     text = typeof replacement === "string" ? text.replace(pattern, replacement) : text.replace(pattern, replacement);
   text = text.replace(/\s+/g, " ").trim();

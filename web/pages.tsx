@@ -1,4 +1,4 @@
-// Home, Performance and Sources: the monitoring pages built on the daily aggregates.
+// Home (shown when web analytics is unavailable), Performance and Connections: the monitoring pages built on the daily aggregates.
 import { APPS, BUCKETS, type App } from "../src/contract";
 import { DataTable, Legend, LineChart, Sparkline, StackBar, shortDay, timingLabels, type Tone } from "./charts";
 import {
@@ -24,14 +24,14 @@ import {
 } from "./health";
 import { SlowOperations } from "./views";
 import { useState } from "react";
+import { appTone } from "./shell/tones";
 import { useLoader } from "./hooks";
 import { ago } from "./inbox";
 import type { IssuesClient, NewSecret } from "./issues-api";
-import { Panel, Tile } from "./ui";
+import { Copy, LevelBadge, Panel, Tile } from "./ui";
 
 export type Navigate = (view: string, app?: string) => void;
 
-const appTone: Record<App, Tone> = { openzcad: "accent", openfea: "fea", openlattice3d: "lattice" };
 const timingTones: Tone[] = ["accent", "tone-2", "tone-3", "warn", "error"];
 const inScope = (scope: string) => APPS.filter((a) => scope === "all" || scope === a);
 const share = (value: number | null, digits = 1) => (value === null ? "—" : percent(value, 1, digits));
@@ -114,7 +114,7 @@ function AttentionList({ items, navigate, app }: { items: Attention[]; navigate:
           <button
             type="button"
             className="icon-link"
-            title={item.view === "sources" ? "Sources" : item.view === "performance" ? "Performance" : "Issues"}
+            title={item.view === "sources" ? "Connections" : item.view === "performance" ? "Performance" : "Issues"}
             onClick={() => navigate(item.view, item.app ?? app)}
           >
             <span aria-hidden="true">→</span>
@@ -224,7 +224,7 @@ export function Home({
         >
           <AttentionList items={items} navigate={navigate} app={app} />
         </Panel>
-        <Panel title="At a glance" className="narrow" note={<span className="badge">Opted-in users</span>}>
+        <Panel title="At a glance" className="narrow" note={<LevelBadge level="detailed" />}>
           <dl className="glance">
             <div>
               <dt>Workspaces opened</dt>
@@ -418,12 +418,12 @@ type Source = {
   detail: string;
   state: "live" | "quiet" | "elsewhere" | "planned";
   status: string;
-  action?: { label: string; view: string };
+  action?: { label: string; view: string; app?: string };
 };
 
 const stateLabel: Record<Source["state"], string> = {
   live: "Receiving",
-  quiet: "No data in range",
+  quiet: "No data in 30 days",
   elsewhere: "Connected",
   planned: "Planned",
 };
@@ -444,7 +444,7 @@ function SourceList({ sources, navigate }: { sources: Source[]; navigate: Naviga
             {s.status && <span className="muted small">{s.status}</span>}
           </span>
           {s.action ? (
-            <button type="button" className="icon-link" title={s.action.label} onClick={() => navigate(s.action!.view)}>
+            <button type="button" className="icon-link" title={s.action.label} onClick={() => navigate(s.action!.view, s.action!.app)}>
               <span aria-hidden="true">→</span>
               <span className="sr-only">Open {s.action.label}</span>
             </button>
@@ -454,31 +454,6 @@ function SourceList({ sources, navigate }: { sources: Source[]; navigate: Naviga
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Expects data for all apps: the dashboard ignores the app filter on this page. */
-function Copy({ value, label }: { value: string; label: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <span className="copy-field">
-      <code>{value}</code>
-      <button
-        type="button"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            setDone(true);
-            setTimeout(() => setDone(false), 1500);
-          } catch {
-            setDone(false);
-          }
-        }}
-      >
-        {done ? "Copied" : "Copy"}
-        <span className="sr-only"> {label}</span>
-      </button>
-    </span>
   );
 }
 
@@ -524,7 +499,7 @@ function Setup({ secret, onDone }: { secret: NewSecret; onDone: () => void }) {
 
 function Webhooks({ client, demo }: { client: IssuesClient; demo: boolean }) {
   const { data, error, refresh } = useLoader((signal) => client.sources(signal), [client], {
-    errorMessage: (e) => (e instanceof Error ? e.message : "Sources unavailable"),
+    errorMessage: (e) => (e instanceof Error ? e.message : "Connections unavailable"),
   });
   const [secret, setSecret] = useState<NewSecret | null>(null),
     [busy, setBusy] = useState(false),
@@ -633,6 +608,7 @@ function Webhooks({ client, demo }: { client: IssuesClient; demo: boolean }) {
   );
 }
 
+/** Expects data for all apps: the shell ignores the selected app on this page. */
 export function Sources({
   data,
   navigate,
@@ -659,7 +635,7 @@ export function Sources({
         detail: "API counters; opt-in product counts",
         state: day ? "live" : "quiet",
         status: day ? shortDay(day) : "",
-        action: { label: "Usage", view: "usage" },
+        action: { label: "Usage", view: "usage", app: a },
       };
     }),
     {
@@ -668,7 +644,7 @@ export function Sources({
       detail: "Account and storage totals",
       state: snapshot ? "live" : "quiet",
       status: snapshot ? shortDay(snapshot) : "",
-      action: { label: "Storage", view: "storage" },
+      action: { label: "Storage", view: "storage", app: "openzcad" },
     },
     {
       name: "Cloudflare usage and billing",
@@ -740,7 +716,7 @@ export function Sources({
           Access (managed OAuth) or an Access service token.
         </p>
       </Panel>
-      <Panel title="Connected" note="Latest data in range">
+      <Panel title="Connected" note="Past 30 days">
         <SourceList sources={connected} navigate={navigate} />
       </Panel>
       <Panel title="Planned">

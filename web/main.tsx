@@ -4,6 +4,7 @@ import { Dashboard, ErrorBoundary } from "./Dashboard";
 import type { Range, Stats } from "./data";
 import type { CloudflareData } from "../src/cloudflare/model";
 import { responseError } from "./api";
+import { liveAnalytics } from "./analytics/live";
 import { liveIssues } from "./issues-api";
 async function loadCloudflare(signal: AbortSignal): Promise<CloudflareData> {
   const response = await fetch("/api/cloudflare", {
@@ -54,6 +55,7 @@ createRoot(document.getElementById("root")!).render(
         loadCloudflare={loadCloudflare}
         writeCloudflare={writeCloudflare}
         issues={liveIssues}
+        analytics={liveAnalytics}
       />
     </ErrorBoundary>
   </React.StrictMode>,
