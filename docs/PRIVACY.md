@@ -444,9 +444,14 @@ withdrawal is always honoured.
 ### Limits and legal caveats
 
 - **Backups.** D1 Time Travel can restore a database to an earlier point, including deleted visits
-  and salts, for a period set by the Cloudflare plan. Until it passes, "deleted" means
-  deleted from the live database. The period for this account is not recorded
-  ([open item 5](ROADMAP.md#open-rollout-and-verification-items)).
+  and salts, for 30 days on this account's Workers Paid plan. Until they pass, "deleted" means
+  deleted from the live database.
+- **Cloudflare's own records.** Glimpse writes no request logs and exports none, but Cloudflare handles every request.
+  On this zone's Free plan its security views keep requests, including IP addresses, for up to 31 days. Access keeps
+  sign-in logs for 24 hours; `/t` has no sign-in. These are the periods Cloudflare publishes, read on 22 December 2026
+  ([D1](https://developers.cloudflare.com/d1/reference/time-travel/),
+  [security views](https://developers.cloudflare.com/waf/analytics/security-events/),
+  [Access](https://developers.cloudflare.com/cloudflare-one/insights/logs/)).
 - **Personal data.** Computing the hash processes an IP address and user agent. Under the GDPR that is
   processing of personal data even though neither is stored. The random ID and everything tied to it are
   pseudonymous personal data. A lawful basis, a notice and an answer to access and objection requests
@@ -464,7 +469,8 @@ withdrawal is always honoured.
   nor every secret: after a space, one that matches none of the listed patterns is stored as sent, such as a plain word, a
   letter-only code, a short or grouped number, or a word joined to a number by punctuation. Sites must not put personal
   data or secrets there.
-- **Accuracy.** Anyone can imitate a browser and send events with the public site key. Ad blockers and privacy
+- **Accuracy.** A basic visitor whose IP address changes during the day, for example on a mobile network, a VPN or a relay,
+  counts as another visitor and visit. Anyone can imitate a browser and send events with the public site key. Ad blockers and privacy
   signals reduce the counts. Opted-in visitors are not a sample of everyone.
 
 ### Before collection starts
@@ -476,4 +482,5 @@ withdrawal is always honoured.
    identifier. Their notices must change **before** the script is added. An existing choice in those apps
    (`granted-v1`, `granted-v2` or OpenLattice3D's own) covers only the service-binding metrics and must never
    call `glimpse.optIn()`.
-4. The D1 Time Travel period and Cloudflare's log retention are written down.
+4. Done 22 December 2026: the D1 Time Travel period and Cloudflare's log retention are written down
+   [above](#limits-and-legal-caveats). Notices should name them.
