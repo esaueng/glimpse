@@ -27,7 +27,6 @@ const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const oneDecimal = new Intl.NumberFormat(undefined, {
   maximumFractionDigits: 1,
 });
-export const formatNumber = (value: number) => decimal.format(value);
 
 const currencyFormats = new Map<string, Intl.NumberFormat>();
 function currencyFormat(currency: string) {
@@ -55,6 +54,12 @@ export function formatMoney(micros: number, currency = "USD") {
   return isCurrency(currency)
     ? currencyFormat(currency).format(value)
     : `${decimal.format(value)} ${currency}`;
+}
+
+/** A label on the cost axis, from whole units: as many decimals as one step needs, "$2" or "$0.50". */
+export function formatAxisMoney(value: number, step: number, currency: string) {
+  const digits = step >= 1 ? 0 : Math.max(2, Math.ceil(-Math.log10(step)));
+  return new Intl.NumberFormat(undefined, { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 }
 
 /** Human duration from milliseconds, e.g. "31.8 min" or "529.8 h". */

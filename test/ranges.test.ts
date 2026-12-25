@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dateRange } from "../src/contract";
-import { formatRange, presetIds, presetRange, refreshedTimeframe, spanDays } from "../web/ranges";
+import { formatRange, presetIds, presetRange, refreshedTimeframe, shortRange, spanDays } from "../web/ranges";
 // Monday 19 October 2026, late in the UTC day.
 const now = new Date("2026-10-19T23:30:00Z");
 describe("timeframe presets", () => {
@@ -46,5 +46,13 @@ describe("timeframe presets", () => {
     const custom = { from: "2026-10-01", to: "2026-10-19" };
     expect(refreshedTimeframe(custom, new Date("2026-10-20T00:05:00Z"))).toEqual(custom);
     expect(custom).toEqual({ from: "2026-10-01", to: "2026-10-19" });
+  });
+});
+describe("short dates", () => {
+  it("leaves out the year only while every date is in this one", () => {
+    expect(shortRange("2026-10-01", "2026-10-19", now)).not.toMatch(/2026/);
+    expect(shortRange("2026-10-19", "2026-10-19", now)).toMatch(/19/);
+    expect(shortRange("2025-12-20", "2026-01-10", now)).toBe(formatRange("2025-12-20", "2026-01-10"));
+    expect(shortRange("2025-12-01", "2025-12-31", now)).toMatch(/2025/);
   });
 });

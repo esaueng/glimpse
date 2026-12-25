@@ -4,7 +4,7 @@ This page covers four things with different rules:
 
 | Part | Where | Status |
 | --- | --- | --- |
-| Service-binding metrics of OpenZCAD, OpenFEA and OpenLattice3D | [Two distinct purposes](#two-distinct-purposes) to [ADR 0001 review](#review-openlattice3d-targeted-subset-adr-0001) | Reviewed; dates below |
+| Service-binding metrics of OpenZCAD (Beta and Stable), OpenFEA and OpenLattice3D | [Two distinct purposes](#two-distinct-purposes) to [ADR 0001 review](#review-openlattice3d-targeted-subset-adr-0001) | Reviewed; dates below |
 | Issue inbox and agent access | [Workers Issues review](#review-issue-inbox-workers-issues-webhook) | Recorded 15 November 2026 |
 | Cloudflare infrastructure monitor | Rest of this introduction, and [CLOUDFLARE.md](CLOUDFLARE.md) | Review pending |
 | Web analytics for any app | [Web analytics (ADR 0002)](#web-analytics-adr-0002) | Approved with ADR 0002, 22 December 2026. Each app still needs its own review |
@@ -56,7 +56,9 @@ Basic snapshots contain only total registered cloud accounts, distinct accounts 
 
 The browser contributes a session count at the first visible startup of a loaded page, including reloads and signed-out visits. It sends an empty same-origin request with no credentials or referrer. It skips collection with DNT/GPC, Cloud features off, or in the desktop app. No visitor IDs, browser storage flags or persistent session histories are created. Glimpse receives the fixed event and counts it per UTC day. Multiple app starts from the same person count separately.
 
-Fixed service entrypoints keep beta and stable separate, including their optional counters and snapshots. Existing OpenZCAD history belongs to beta. Access and 90-day aggregate retention are the same on both channels. The dashboard cannot link accounts across channels or count unique signed-out visitors.
+Fixed service entrypoints keep OpenZCAD Beta and OpenZCAD Stable separate, including their optional counters and snapshots. The dashboard shows them as two apps. OpenZCAD history from before the split belongs to Beta. Access and 90-day aggregate retention are the same for both. Glimpse cannot link accounts across the two or count unique signed-out visitors.
+
+Showing two apps instead of one app with a channel switch changed only how stored totals are read and labelled (migration `0010`). What the two send, the consent they need, the tables and the retention are the same as before.
 
 ## Consent law is broader than cookies
 
@@ -172,8 +174,9 @@ Decisions recorded with the approval:
   the rule at ingest and stores a withheld count as `NULL`, never the raw value;
   migration `0005` also rejects any stored count below 5. The rule is applied
   again when `/api/stats` reads rows and in the dashboard, which shows
-  "Withheld (fewer than 5)". The OpenZCAD adapter should apply the same rule
-  before sending, so small raw values never leave OpenZCAD.
+  "Withheld" without saying on which side the few accounts are. The OpenZCAD
+  adapter should apply the same rule before sending, so small raw values never
+  leave OpenZCAD.
 - **Residual risk:** a threshold does not stop differencing. If `active7d` moves
   from 12 to 13 between two days, one consenting account saved in that window.
   Glimpse keeps only the latest snapshot per UTC day, access is owner-only behind
@@ -433,7 +436,7 @@ does not run on Preview.
 - **Not reachable by an opt-out:** visits before the opt-in; what remains as basic after 90 days, because the ID has gone; and rows whose ID the
   browser has lost, through cleared browser data, a replaced site key, or a failed request that storage could not keep.
 - Basic data cannot be erased for one person, because Glimpse has no way to find it.
-- Deleting an app deletes its visits and events. The three built-in apps can be paused but not deleted.
+- Deleting an app deletes its visits and events. Built-in apps can be paused but not deleted.
 
 ### Global Privacy Control and Do Not Track
 

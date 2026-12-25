@@ -41,6 +41,21 @@ const seed = (): IssueDetail[] =>
       note: "Looking at the project list query",
       detail: { errorType: "D1_ERROR", frames: ["listProjects (projects.ts:57:11)"] },
     },
+    {
+      ...base,
+      id: "iss_0000000000000004",
+      app: "openzcad-stable",
+      service: "openzcad-stable-api",
+      category: "error",
+      severity: "warning",
+      title: "RangeError: Revision 48 is newer than the saved project",
+      status: "open",
+      first_seen: hours(21),
+      last_seen: hours(1.4),
+      occurrences: 52,
+      deliveries: 2,
+      detail: { errorType: "RangeError", frames: ["mergeRevision (revisions.ts:131:9)", "saveProject (projects.ts:74:5)"] },
+    },
     ...["wordpress", "secret-files", "known-scanner-path", "debug-endpoints", "source-control"].map(
       (path, i) => ({
         ...base,

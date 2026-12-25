@@ -1,0 +1,406 @@
+/* Issues: the inbox, its open rows and the diagnostics tables. */
+.inbox-panel {
+  gap: 10px;
+  padding-top: 12px;
+  padding-bottom: 10px;
+}
+.inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 36px;
+}
+.inbox-search,
+.inbox-quiet {
+  margin-left: auto;
+}
+.inbox-search {
+  width: 220px;
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: calc(13 * var(--text-px));
+}
+.inbox.is-loading {
+  opacity: 0.6;
+}
+.inbox ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.inbox li {
+  border-top: 1px solid var(--line-soft);
+}
+.inbox li.is-open {
+  background: var(--sunken);
+  border-radius: 8px;
+}
+/* The headings and the rows share their columns; the actions stand beside both. */
+.issue-head,
+.issue-line {
+  display: flex;
+  align-items: center;
+}
+.issue-line {
+  position: relative;
+  border-radius: 8px;
+}
+.issue-line:hover {
+  background: var(--hover);
+}
+.issue-columns,
+.issue-row {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: calc(72 * var(--text-px)) minmax(0, 1fr) calc(100 * var(--text-px)) calc(76 * var(--text-px));
+  align-items: center;
+  gap: 12px;
+}
+.issue-columns {
+  padding: 0 8px 4px;
+  font-size: calc(12 * var(--text-px));
+  color: var(--faint);
+}
+.issue-columns .numeric {
+  text-align: right;
+}
+.issue-row {
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+}
+.issue-row:hover {
+  background: transparent;
+}
+.issue-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.issue-title strong {
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.is-open .issue-title strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.issue-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: calc(12 * var(--text-px));
+  color: var(--muted);
+}
+.issue-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-soft);
+}
+.issue-count,
+.issue-age {
+  text-align: right;
+}
+.issue-age {
+  font-size: calc(13 * var(--text-px));
+  color: var(--muted);
+}
+/* The column heading says it on wide screens. */
+.issue-unit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.issue-quick {
+  flex: 0 0 72px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  padding-right: 4px;
+}
+.issue-quick button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  background: transparent;
+  color: var(--faint);
+}
+.issue-quick button:hover,
+.issue-quick button:focus-visible {
+  background: var(--button-hover);
+  color: var(--text);
+}
+.issue-quick .icon {
+  width: 17px;
+  height: 17px;
+}
+.inbox-more {
+  padding: 10px 8px 4px;
+}
+.inbox-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+/* Stays in view while a long list scrolls behind it. */
+.inbox-notice {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: var(--control-radius);
+  background: var(--surface-2);
+  font-size: calc(13 * var(--text-px));
+}
+.inbox-notice:empty {
+  display: none;
+}
+.inbox-notice p {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-notice strong {
+  font-weight: 550;
+}
+
+/* An open issue */
+.issue-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px 24px;
+  padding: 10px 12px 14px calc(72 * var(--text-px) + 20px);
+}
+.issue-facts,
+.issue-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.issue-facts dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+}
+.issue-facts dt {
+  font-size: calc(11 * var(--text-px));
+  color: var(--muted);
+}
+.issue-facts dd {
+  margin: 2px 0 0;
+  font-size: calc(13 * var(--text-px));
+  font-variant-numeric: tabular-nums;
+}
+.frames {
+  margin: 0;
+  padding: 8px 10px;
+  list-style: none;
+  background: var(--canvas);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+.frames li {
+  border: 0;
+  white-space: nowrap;
+}
+.issue-note {
+  font-size: calc(13 * var(--text-px));
+  color: var(--text-soft);
+}
+.issue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.issue-actions button,
+.button-link {
+  min-height: 32px;
+  padding: 3px 12px;
+  font-size: calc(13 * var(--text-px));
+}
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--control-radius);
+  background: var(--button);
+  text-decoration: none;
+}
+.note-input {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: calc(13 * var(--text-px));
+}
+.activity {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: calc(12 * var(--text-px));
+}
+.activity li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border: 0;
+}
+
+/* Diagnostics */
+.failure-table td {
+  vertical-align: baseline;
+}
+.cell-note {
+  display: block;
+  font-size: calc(11 * var(--text-px));
+  color: var(--muted);
+}
+.app-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  white-space: nowrap;
+}
+.app-link:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+.share-cell {
+  display: grid;
+  grid-template-columns: minmax(40px, 1fr) 4rem;
+  align-items: center;
+  gap: 12px;
+}
+.share-cell .numeric {
+  text-align: right;
+}
+/* A column per app needs the whole width of a small window. */
+.split > .wide.by-app {
+  flex-basis: 700px;
+}
+.split > .narrow.by-app {
+  flex-basis: 480px;
+}
+.report-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.report-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.issues-more[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* A phone, or text so large that the columns leave no room for the title. */
+@container page (max-width: 720px) or (max-width: 36rem) {
+  .inbox-head h2,
+  .inbox-dates {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .inbox-search {
+    flex: 1 1 100%;
+  }
+  .inbox-quiet {
+    margin-left: 0;
+  }
+  .share-cell {
+    grid-template-columns: minmax(24px, 1fr) 3rem;
+    gap: 8px;
+  }
+  .issue-head > .issue-quick,
+  .issue-line > .issue-quick {
+    display: none;
+  }
+  .issue-columns {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 0 4px;
+  }
+  .issue-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 10px 4px;
+  }
+  .issue-title {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .issue-age {
+    margin-left: auto;
+  }
+  .issue-title strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .issue-count,
+  .issue-age {
+    font-size: calc(12 * var(--text-px));
+    color: var(--muted);
+  }
+  .issue-unit {
+    position: static;
+    clip-path: none;
+  }
+  .issue-detail {
+    grid-template-columns: 1fr;
+    padding: 4px 4px 12px;
+  }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .issue-quick {
+    flex-basis: 96px;
+  }
+  .issue-quick button {
+    width: 44px;
+  }
+  .inbox-notice button,
+  .inbox-more,
+  .inbox-search,
+  .note-input,
+  .issue-quick button,
+  .issue-actions button,
+  .button-link,
+  .app-link {
+    min-height: 44px;
+  }
+}

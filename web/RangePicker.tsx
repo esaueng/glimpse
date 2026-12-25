@@ -13,12 +13,19 @@ import {
   presetRange,
   rollingPresets,
   shiftDay,
+  shortRange,
   spanDays,
   timeframeLabel,
   type Preset,
 } from "./ranges";
 export type Timeframe = { from: string; to: string; preset?: Preset };
 const today = () => new Date().toISOString().slice(0, 10);
+/** The ranges people switch between most, one press away. The menu has the rest. */
+const quick: { id: Preset; text: string; label: string }[] = [
+  { id: "7d", text: "7d", label: "Past 7 days" },
+  { id: "30d", text: "30d", label: "Past 30 days" },
+  { id: "90d", text: "90d", label: "Past 90 days" },
+];
 const Check = () => (
   <svg className="check" viewBox="0 0 24 24" aria-hidden="true">
     <path d="m5 12 5 5 9-10" />
@@ -119,21 +126,37 @@ export function RangePicker({
         if (open && next && !root.current?.contains(next)) close(false);
       }}
     >
+      <span className="segmented range-quick" role="group" aria-label="Timeframe">
+        {quick.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            title={p.label}
+            aria-pressed={value.preset === p.id}
+            disabled={disabled}
+            onClick={() => {
+              setOpen(false);
+              onChange({ ...presetRange(p.id), preset: p.id });
+            }}
+          >
+            <span aria-hidden="true">{p.text}</span>
+            <span className="sr-only">{p.label}</span>
+          </button>
+        ))}
+      </span>
       <button
         ref={trigger}
         type="button"
-        className="range-trigger"
+        className={quick.some((p) => p.id === value.preset) ? "range-trigger" : "range-trigger is-chosen"}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         disabled={disabled}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <span>
-          <span className="sr-only">Timeframe: </span>
-          {timeframeLabel(value)}
-        </span>
-        {value.preset && <span className="range-dates">{formatRange(value.from, value.to)}</span>}
+        <span className="sr-only">Timeframe: </span>
+        {value.preset && <span className="range-name">{timeframeLabel(value)}</span>}
+        <span className={value.preset ? "range-dates" : undefined}>{shortRange(value.from, value.to)}</span>
         <svg className="chevron" viewBox="0 0 24 24" aria-hidden="true">
           <path d="m6 9 6 6 6-6" />
         </svg>

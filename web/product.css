@@ -1,0 +1,208 @@
+/* Usage, Performance and Storage. Tokens come from style.css; classes here start with "pd-". */
+
+/* Beside the filters the level is the first thing in its row, so its note opens to the right. */
+@media (min-width: 761px) {
+  .page-controls > .level:first-child .level-pop,
+  .pd-group > .level .level-pop {
+    right: auto;
+    left: 0;
+  }
+}
+
+/* All apps, side by side */
+.pd-compare {
+  gap: 10px;
+  padding-top: 8px;
+}
+/* Lines belong to the cells, so that a pinned column keeps its own. */
+:is(.pd-compare, .pd-shares) table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.pd-compare tbody tr {
+  position: relative;
+}
+.pd-compare :is(th, td) {
+  white-space: nowrap;
+}
+.pd-compare td {
+  height: 44px;
+}
+.pd-compare thead th {
+  padding-block: 2px;
+}
+.pd-compare tbody th,
+.pd-shares tbody th {
+  font-size: inherit;
+  color: var(--text);
+  border-bottom-color: var(--line-soft);
+}
+.pd-compare tbody tr:last-child > *,
+.pd-shares tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.pd-compare tbody th {
+  font-size: calc(14 * var(--text-px));
+  font-weight: 600;
+}
+.pd-app {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pd-app .swatch {
+  flex: none;
+  margin: 0;
+}
+.pd-app button {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  font-weight: 600;
+  text-align: left;
+}
+/* The app's button covers its whole row. */
+.pd-app button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.pd-app button:focus-visible {
+  outline-offset: 4px;
+}
+/* App names take two lines rather than making a small table scroll. */
+.pd-shares .sortable.numeric button {
+  width: min-content;
+  margin-left: auto;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.25;
+}
+.pd-shares thead th {
+  vertical-align: bottom;
+}
+.pd-shares .numeric {
+  padding-left: 4px;
+}
+.pd-trend {
+  width: 18%;
+  min-width: 100px;
+}
+.pd-compare td.pd-trend {
+  padding-block: 4px;
+}
+
+/* One app: its figures, then the chart of the chosen one */
+.pd-figures {
+  display: flex;
+  padding: 10px 8px 0;
+}
+.pd-group {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pd-group + .pd-group {
+  border-left: 1px solid var(--line-soft);
+}
+.pd-group > .level {
+  margin: 4px 0 2px 10px;
+}
+.pd-group .an-metric {
+  padding-inline: 10px;
+}
+.pd-group .an-metric[aria-pressed="true"]::after {
+  inset-inline: 10px;
+}
+.pd-group > [role="group"] {
+  display: grid;
+  grid-auto-flow: column;
+  /* Each figure as wide as it needs, so that seven stand in one row without wrapping. */
+  grid-auto-columns: auto;
+}
+.pd-group:only-child > [role="group"] {
+  grid-auto-columns: minmax(0, 1fr);
+}
+.pd-foot {
+  padding: 0 18px 14px;
+}
+
+/* Panels in twos; an odd one takes the row. */
+.pd-panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.pd-panels > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.pd-rows {
+  margin: 0;
+}
+.pd-rows > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.pd-rows > div:first-child {
+  padding-top: 0;
+}
+.pd-rows > div:last-child {
+  border-bottom: 0;
+}
+.pd-rows dd {
+  margin: 0;
+}
+
+@container page (max-width: 60rem) {
+  .pd-panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container page (max-width: 50rem) {
+  .pd-figures {
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 4px 0;
+  }
+  .pd-group + .pd-group {
+    padding-top: 8px;
+    border-top: 1px solid var(--line-soft);
+    border-left: 0;
+  }
+}
+@container page (max-width: 37rem) {
+  .pd-group:is(.of-4, .of-5) > [role="group"] {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* Large text on a small screen */
+@container page (max-width: 18rem) {
+  .pd-group.pd-group > [role="group"] {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  /* The app stays in view while its figures scroll. */
+  .pd-compare thead th:first-child,
+  .pd-compare tbody th,
+  .pd-shares th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+  /* "OpenZCAD Stable" on two lines leaves room for two columns beside it. */
+  .pd-compare tbody th {
+    width: 8.6rem;
+    padding-block: 0;
+    font-size: calc(13 * var(--text-px));
+    line-height: 1.25;
+    white-space: normal;
+  }
+}

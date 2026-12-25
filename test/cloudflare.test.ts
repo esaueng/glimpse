@@ -160,6 +160,21 @@ describe("Cloudflare billing semantics", () => {
       cost: 1e6,
     } as unknown as Charge;
     expect(forecast([charge], period, now)).toBeNull();
+    // An app that cost something on one of six billed days has a pace over all six.
+    const day = (n: number, cost: number) =>
+        ({
+          ...charge,
+          start: new Date(Date.parse(period.start) + n * 86400_000).toISOString(),
+          end: new Date(Date.parse(period.start) + (n + 1) * 86400_000).toISOString(),
+          cost,
+        }) as unknown as Charge,
+      account = [0, 1, 2, 3, 4, 5].map((n) => day(n, 5e6)),
+      days = (Date.parse(period.end) - Date.parse(period.start)) / 86400_000,
+      late = new Date(Date.parse(period.start) + 8 * 86400_000);
+    expect(forecast(account, period, late)).toBe(5e6 * days);
+    expect(forecast([day(4, 6e6)], period, late, account)).toBe(1e6 * days);
+    expect(forecast([], period, late, account)).toBe(0);
+    expect(forecast([], period, late, account.slice(0, 2))).toBeNull();
     expect(validRange("2026-02-30", "2026-03-01", now)).toBe(false);
     expect(validRange("2026-10-01", "2026-10-24", now)).toBe(true);
   });

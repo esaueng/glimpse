@@ -1,7 +1,23 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { analyticsApi } from "../src/analytics/api";
-import { comparisonOf, previousPeriod, type Audience, type Breakdown, type Live, type Overview, type Report } from "../src/analytics/contract";
+import {
+  comparisonOf,
+  DETAILED_DIMENSIONS,
+  MAX_FILTER_VALUE,
+  MAX_FILTER_VALUES,
+  MAX_FILTERS,
+  parseQuery,
+  previousPeriod,
+  queryParams,
+  type Audience,
+  type Breakdown,
+  type Dimension,
+  type Filter,
+  type Live,
+  type Overview,
+  type Report,
+} from "../src/analytics/contract";
 import { applyMigrations } from "./d1-migrations";
 
 const NOW = new Date("2026-12-22T15:30:00Z"),
@@ -370,7 +386,7 @@ describe("overview", () => {
   it("lists every registered app with its own totals and comparison", async () => {
     const o = await ok<Overview>(`overview?${THREE}`);
     expect(o).toMatchObject({ from: "2026-12-20", to: "2026-12-22", granularity: "day" });
-    expect(o.apps.map((a) => a.id)).toEqual(["basic", "ended", "mixed", "morning", "new", "odd", "old", "openfea", "openlattice3d", "openzcad", "people", "shop"]);
+    expect(o.apps.map((a) => a.id)).toEqual(["basic", "ended", "mixed", "morning", "new", "odd", "old", "openfea", "openlattice3d", "openzcad", "openzcad-stable", "people", "shop"]);
     const shop = o.apps.find((a) => a.id === "shop")!,
       single = await report(`app=shop&${THREE}`);
     expect(shop).toEqual({ id: "shop", totals: single.totals, previous: single.previous, series: single.series, live: 0 });
@@ -420,6 +436,168 @@ describe("history", () => {
     const { apps } = await ok<Overview>("overview?from=2026-12-20&to=2026-12-21");
     expect(apps.find((a) => a.id === "back")!.previous).toEqual(zero);
   });
+});
+
+describe("filters with several values or none of them", () => {
+  // Every kind of missing value: v3 and v7 have no country, v6 has no language and v7 saw no page.
+  const visits: (Visit & { id: string })[] = [
+    { id: "v1", at: "2026-12-22T08:00:00", visitor: "f1", seconds: 60, source: "Google", channel: "Search", steps: [[0, "pageview", "/"], [30, "pageview", "/pricing"], [60, "Signup", "/pricing"]] },
+    { id: "v2", at: "2026-12-22T09:00:00", visitor: "f2", country: "FR", steps: [[0, "pageview", "/"]] },
+    { id: "v3", at: "2026-12-22T09:00:00", visitor: "f3", country: null, device: "mobile", steps: [[0, "pageview", "/pricing"], [1, "pageview", "/pricing"]] },
+    { id: "v4", at: "2026-12-21T09:00:00", visitor: "f4", country: "US", source: "GitHub", steps: [[0, "pageview", "/docs"], [5, "Download", "/docs"]] },
+    { id: "v5", at: "2026-12-21T09:00:00", visitor: "f5", person: P1, language: "fr", version: "1.0", steps: [[0, "pageview", "/"], [2, "Signup", "/", { plan: "pro" }]] },
+    { id: "v6", at: "2026-12-20T09:00:00", visitor: "f6", country: "AT", person: P2, version: "2.0", steps: [[0, "pageview", "/"], [2, "Export", "/", { format: "step" }]] },
+    { id: "v7", at: "2026-12-20T10:00:00", visitor: "f7", country: null, source: "Google", channel: "Search", steps: [[0, "Ping"]] },
+    { id: "v8", at: "2026-12-20T11:00:00", visitor: "f8", country: "FR", person: P3, language: "de", version: "1.0", steps: [[0, "pageview", "/"], [9, "pageview", "/docs"]] },
+  ];
+  beforeAll(async () => {
+    await register("filter");
+    await seed(...visits.map((v) => ({ ...v, app: "filter" })), { app: "filter", at: "2026-12-13T09:00:00", visitor: "f9", country: "FR", steps: [[0, "pageview", "/"]] });
+  });
+  const SCOPE = `app=filter&${THREE}`,
+    counted = async (...filters: string[]) => {
+      const { totals } = await report(`${SCOPE}${f(...filters)}`);
+      return [totals.visits, totals.pageviews, totals.events];
+    };
+
+  it("selects visits with any of the values", async () => {
+    const r = await report(`${SCOPE}${f("country:DE", "country:FR")}`);
+    expect(r.query.filters).toEqual([{ dim: "country", values: ["DE", "FR"] }]);
+    expect(r.totals.visits).toBe(4);
+    expect(r.breakdowns.country.map((c) => c.value).sort()).toEqual(["DE", "FR"]);
+    // Different dimensions must all match, in whatever order they are given.
+    expect(await counted("country:DE", "source:GitHub", "country:US", "source:Google")).toEqual([2, 3, 2]);
+    expect(await counted("country:DE", "country:XX")).toEqual(await counted("country:DE"));
+    expect(await counted("country:XX", "country:YY")).toEqual([0, 0, 0]);
+  });
+  it("keeps visits whose value is unknown when a basic value is left out", async () => {
+    const r = await report(`${SCOPE}${f("country!:DE")}`);
+    expect(r.query.filters).toEqual([{ dim: "country", values: ["DE"], not: true }]);
+    // v2, v4, v6 and v8, and the two without a country.
+    expect(r.totals.visits).toBe(6);
+    expect((await report(`${SCOPE}${f("country!:DE", "country!:FR")}`)).totals.visits).toBe(4);
+    // v7 has no first page, so it did not start on "/".
+    expect((await report(`${SCOPE}${f("entry!:/")}`)).totals.visits).toBe(3);
+  });
+  it("drops them when an opted-in value is left out, because they did not opt in", async () => {
+    expect((await report(`${SCOPE}${f("language!:fr")}`)).totals.visits).toBe(1);
+    expect((await report(`${SCOPE}${f("version!:1.0")}`)).totals.visits).toBe(1);
+    expect((await report(`${SCOPE}${f("version:1.0", "version:2.0")}`)).totals.visits).toBe(3);
+    expect((await report(`${SCOPE}${f("language!:xx")}`)).totals.visits).toBe(2);
+  });
+  it("counts only the chosen pages or events, or every one of the visits without them", async () => {
+    expect(await counted("page:/pricing", "page:/docs")).toEqual([4, 5, 2]);
+    expect(await counted("page!:/")).toEqual([3, 3, 2]);
+    expect(await counted("page!:/", "page!:/docs")).toEqual([2, 2, 1]);
+    expect(await counted("event:Signup", "event:Download")).toEqual([3, 4, 3]);
+    // Visits without any event stay.
+    expect(await counted("event!:Signup")).toEqual([6, 7, 3]);
+    // A pageview is no event, so leaving it out leaves nothing out.
+    expect(await counted("event!:pageview")).toEqual(await counted());
+    expect(await counted("page:/", "event!:Signup")).toEqual([3, 3, 1]);
+    const { breakdowns } = await report(`${SCOPE}${f("page!:/", "event!:Ping")}`);
+    expect(breakdowns.page).toEqual([{ value: "/pricing", visitors: 1, count: 2 }, { value: "/docs", visitors: 1, count: 1 }]);
+    expect(breakdowns.event).toEqual([{ value: "Download", visitors: 1, count: 1 }]);
+    const hourly = await report(`app=filter&${TODAY}${f("page!:/")}`);
+    expect(hourly.series.filter((p) => p.visits)).toEqual([{ at: "2026-12-22T09", visitors: 1, visits: 1, pageviews: 2 }]);
+  });
+  it("filters the comparison and the other reads the same way", async () => {
+    expect((await report(`${SCOPE}${f("country!:DE")}`)).previous).toMatchObject({ visits: 1 });
+    expect((await report(`${SCOPE}${f("country!:DE", "country!:FR")}`)).previous).toMatchObject({ visits: 0 });
+    const rows = async (dim: string, ...filters: string[]) => (await ok<Breakdown>(`breakdown?${SCOPE}&dim=${dim}${f(...filters)}`)).rows.map((r) => [r.value, r.count]);
+    expect(await rows("page", "page:/docs", "page:/pricing")).toEqual([["/pricing", 3], ["/docs", 2]]);
+    expect(await rows("country", "country!:FR")).toEqual([["DE", 2], ["AT", 1], ["US", 1]]);
+    const audience = (...filters: string[]) => ok<Audience>(`audience?${SCOPE}${f(...filters)}`);
+    expect(await audience("event!:Signup")).toMatchObject({ visits: 2, allVisits: 6, people: 2, properties: [{ event: "Export" }] });
+    expect(await audience("event:Signup", "event:Export")).toMatchObject({ visits: 2, allVisits: 3, properties: [{ event: "Export" }, { event: "Signup" }] });
+    expect((await audience("language!:fr")).breakdowns.language.map((l) => l.value)).toEqual(["de"]);
+  });
+  it("agrees with a plain reading of the rules for any mix of filters", async () => {
+    const valueOf = (v: Visit, dim: Dimension): (string | undefined)[] => {
+      const pages = v.steps.filter((s) => s[1] === "pageview").map((s) => s[2]);
+      switch (dim) {
+        case "page": return pages;
+        case "event": return v.steps.map((s) => s[1]).filter((n) => n !== "pageview");
+        case "entry": return [pages[0]];
+        case "exit": return [pages.at(-1)];
+        case "country": return [v.country === undefined ? "DE" : (v.country ?? undefined)];
+        case "source": return [v.source ?? "Direct"];
+        case "device": return [v.device ?? "desktop"];
+        case "language": return [v.language];
+        default: return [v.version];
+      }
+    };
+    const choices: Partial<Record<Dimension, string[]>> = {
+      page: ["/", "/pricing", "/docs"], event: ["Signup", "Download", "Export", "Ping"], entry: ["/", "/docs"], exit: ["/", "/pricing"],
+      country: ["DE", "FR", "US", "AT"], source: ["Google", "Direct"], device: ["mobile", "desktop"], language: ["fr", "de"], version: ["1.0", "2.0"],
+    };
+    const keeps = (v: Visit, { dim, values, not }: Filter) => {
+      const has = valueOf(v, dim),
+        any = has.some((x) => x !== undefined && values.includes(x));
+      return not ? !any && !((DETAILED_DIMENSIONS as readonly Dimension[]).includes(dim) && has[0] === undefined) : any;
+    };
+    let state = 7;
+    const random = (n: number) => (state = (state * 48271) % 2147483647) % n;
+    for (let round = 0; round < 60; round++) {
+      const dims = (Object.keys(choices) as Dimension[]).filter(() => random(3) === 0),
+        filters = dims.map((dim): Filter => ({
+          dim,
+          values: choices[dim]!.filter((_, i) => i === round % choices[dim]!.length || random(3) === 0),
+          ...(random(2) ? { not: true as const } : {}),
+        })),
+        only = (dim: Dimension) => filters.find((x) => x.dim === dim && !x.not)?.values,
+        chosen = visits.filter((v) => filters.every((x) => keeps(v, x))),
+        count = (dim: "page" | "event") => chosen.flatMap((v) => valueOf(v, dim)).filter((x) => !only(dim) || only(dim)!.includes(x!)).length;
+      const { totals, query } = await report(queryParams({ app: "filter", from: "2026-12-20", to: "2026-12-22", filters }).toString());
+      expect(query.filters).toEqual(filters);
+      expect([totals.visits, totals.pageviews, totals.events], JSON.stringify(filters)).toEqual([chosen.length, count("page"), count("event")]);
+    }
+  }, 20000);
+  it("reads back what it writes, whatever is in a value", () => {
+    const query = {
+      app: "all",
+      from: "2026-12-20",
+      to: "2026-12-22",
+      filters: [
+        { dim: "page", values: ["/a:b", "!", "!:x", "a!:b", "/ä?&=#+ %"], not: true },
+        { dim: "source", values: ["!", ":", " "] },
+      ] satisfies Filter[],
+    };
+    expect(parseQuery(new URLSearchParams(queryParams(query).toString()), [], NOW)).toEqual(query);
+  });
+
+  // D1 refuses a statement with more than 100 parameters, and so does the database of these tests.
+  it("stays within D1's limit of 100 parameters at its largest", async () => {
+    await expect(db.prepare(`SELECT 1 WHERE 1 IN (${"?,".repeat(100)}?)`).bind(...Array(101).fill(0)).all()).rejects.toThrow("too many SQL variables");
+    let most = 0;
+    const counting = {
+      prepare(sql: string) {
+        const statement = db.prepare(sql);
+        return { bind: (...values: unknown[]) => ((most = Math.max(most, values.length)), statement.bind(...values)) };
+      },
+      batch: (statements: D1PreparedStatement[]) => db.batch(statements),
+    } as unknown as D1Database;
+    const text = (dim: string, i: number) => `${dim}-${i}-`.padEnd(MAX_FILTER_VALUE, "x");
+    for (const dims of [
+      ["page", "event", "app", "source", "country", "entry", "referrer", "campaign"],
+      ["page", "event", "language", "region", "version", "screen", "medium", "exit"],
+    ])
+      for (const not of ["", "!"]) {
+        expect(dims).toHaveLength(MAX_FILTERS);
+        // Mostly pages and events: those are written into the most places.
+        const filters = Array.from({ length: MAX_FILTER_VALUES }, (_, i) => dims[i < dims.length ? i : i % 2]!).map((dim, i) => `${dim}${not}:${text(dim, i)}`);
+        for (const range of ["from=2026-12-22&to=2026-12-22", "from=2026-12-01&to=2026-12-22", "from=2026-09-24&to=2026-12-22"])
+          for (const app of ["all", "filter"])
+            for (const path of ["report?", "audience?", "breakdown?dim=page&limit=500&", "breakdown?dim=region&"]) {
+              const url = `https://glimpse.test/api/analytics/${path}app=${app}&${range}${f(...filters)}`,
+                response = await analyticsApi(new Request(url), counting, NOW);
+              expect(response.status, `${path} ${app} ${range} ${not}`).toBe(200);
+            }
+      }
+    expect(most).toBeGreaterThan(MAX_FILTER_VALUES);
+    // The values once each, and a handful of dates, times and limits.
+    expect(most).toBeLessThan(MAX_FILTER_VALUES + 10);
+  }, 20000);
 });
 
 describe("live", () => {
@@ -552,9 +730,21 @@ describe("requests", () => {
       "report?app=shop&app=basic",
       "report?app=shop&debug=1",
       "report?f=colour:red",
+      "report?f=country",
       "report?f=country:",
-      "report?f=country:DE&f=country:FR",
-      `report?f=page:${"x".repeat(301)}`,
+      "report?f=country!:",
+      "report?f=!:DE",
+      "report?f=!country:DE",
+      "report?f=country!!:DE",
+      "report?f=:DE",
+      // One dimension is either included or left out, and a value is given once.
+      "report?f=country:DE&f=country!:FR",
+      "report?f=country:DE&f=country:DE",
+      `report?f=page:${"x".repeat(MAX_FILTER_VALUE + 1)}`,
+      `report?${Array.from({ length: MAX_FILTER_VALUES + 1 }, (_, i) => `f=page:/${i}`).join("&")}`,
+      "report?f=app:a&f=channel:a&f=source:a&f=referrer:a&f=medium:a&f=campaign:a&f=page:a&f=entry:a&f=exit!:a",
+      // How the release of OpenZCAD used to be asked for. Ignoring it would answer with Beta's numbers.
+      "report?app=openzcad&channel=stable",
       "report?dim=page",
       "breakdown?app=shop",
       "breakdown?dim=person",
@@ -563,6 +753,7 @@ describe("requests", () => {
       "breakdown?dim=page&limit=1e2",
       "overview?app=shop",
       "overview?f=country:DE",
+      "overview?f=country!:DE",
       "live?from=2026-12-22",
       "live?app=%27",
     ]) {

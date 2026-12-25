@@ -1,5 +1,5 @@
 // Wording and number formats for the analytics pages. Pure, so they are tested directly.
-import type { AppConfig, Comparison, Dimension, Filter } from "../../src/analytics/contract";
+import { MAX_FILTER_VALUES, MAX_FILTERS, type AppConfig, type Comparison, type Dimension, type Filter } from "../../src/analytics/contract";
 import { number } from "../data";
 
 /** Singular, sentence-case dimension names; used for tabs, chips and table headings. */
@@ -154,14 +154,34 @@ export function pointTitle(iso: string): string {
 export const rangeLabel = (r: { from: string; to: string }) =>
   r.from === r.to ? day.format(at(r.from)) : `${day.format(at(r.from))} – ${day.format(at(r.to))}`;
 
-/** Sets, replaces or (for the active value) removes a filter: a row works as a switch. */
-export function toggleFilter(filters: Filter[], filter: Filter): Filter[] {
-  const others = filters.filter((f) => f.dim !== filter.dim),
-    active = filters.some((f) => f.dim === filter.dim && f.value === filter.value);
-  return active ? others : [...others, filter];
+/** Whether a row is one of the values that visits are filtered to. */
+export const isFilteredTo = (filters: Filter[], dim: Dimension, value: string) =>
+  filters.some((f) => f.dim === dim && !f.not && f.values.includes(value));
+export const switched = (values: string[], value: string) => (values.includes(value) ? values.filter((v) => v !== value) : [...values, value]);
+/** The filters with exactly these values for one field. Without values the field's filter is gone. */
+export function withValues(filters: Filter[], dim: Dimension, values: string[], not = false): Filter[] {
+  const next: Filter = { dim, values, ...(not && { not: true as const }) };
+  if (!values.length) return filters.filter((f) => f.dim !== dim);
+  return filters.some((f) => f.dim === dim) ? filters.map((f) => (f.dim === dim ? next : f)) : [...filters, next];
 }
+/**
+ * What pressing a row of a card does. It switches its value on or off; a second row of the same
+ * list joins the first, so two countries are two presses. Where the filter says "is not", the row
+ * takes over: pressing it asks to see it.
+ */
+export function toggleFilter(filters: Filter[], dim: Dimension, value: string): Filter[] {
+  const now = filters.find((f) => f.dim === dim);
+  return withValues(filters, dim, now && !now.not ? switched(now.values, value) : [value]);
+}
+const valueCount = (filters: Filter[]) => filters.reduce((n, f) => n + f.values.length, 0);
+/** Whether a query can hold these filters. */
+export const fits = (filters: Filter[]) => filters.length <= MAX_FILTERS && valueCount(filters) <= MAX_FILTER_VALUES;
+/** Whether one more value of a field is more than a query can hold. */
+export const isFull = (filters: Filter[], dim: Dimension) =>
+  valueCount(filters) >= MAX_FILTER_VALUES ||
+  (filters.length >= MAX_FILTERS && !filters.some((f) => f.dim === dim));
 export const plural = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
 
 /** Which earlier dates a change is measured from. */
 export const comparedWith = ({ from, to, until }: Comparison) =>
-  `Changes are from ${rangeLabel({ from, to })}${until ? `, counting ${pointLabel(to)} up to ${until} UTC` : ""}.`;
+  `Compared with ${rangeLabel({ from, to })}${until ? `, up to ${until} UTC` : ""}.`;

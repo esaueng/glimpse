@@ -1,7 +1,7 @@
 // App health and "needs attention" signals for the Home page. Pure functions over the
 // daily aggregates, so the thresholds are testable and stated in one place.
-import { APPS, BUCKETS, type App, type Row } from "../src/contract";
-import { appName, bucketCounts, diagnosticCount, errorCodes, number, percent, total, type Loaded } from "./data";
+import { BUCKETS, BUILTIN_APPS, type BuiltinApp, type Row } from "../src/contract";
+import { appName, bucketCounts, diagnosticCount, errorCodes, missesStable, number, percent, total, type Loaded } from "./data";
 import { diagnosticLabels, label } from "./labels";
 
 /** Server-error share of API requests at which an app is degraded, then failing. */
@@ -22,7 +22,7 @@ export const statusLabel: Record<Status, string> = {
 };
 
 export type AppHealth = {
-  app: App;
+  app: BuiltinApp;
   status: Status;
   requests: number;
   errors: number;
@@ -44,14 +44,14 @@ function days(from: string, to: string): string[] {
   return out;
 }
 
-function daily(rows: Row[], event: string, app: App, range: string[]): number[] {
+function daily(rows: Row[], event: string, app: BuiltinApp, range: string[]): number[] {
   const byDay = new Map<string, number>();
   for (const r of rows)
     if (r.event === event && r.app === app) byDay.set(r.day, (byDay.get(r.day) ?? 0) + r.count);
   return range.map((day) => byDay.get(day) ?? 0);
 }
 
-export function appHealth(data: Loaded, app: App): AppHealth {
+export function appHealth(data: Loaded, app: BuiltinApp): AppHealth {
   const basic = data.basic.rows,
     optional = data.optional.rows,
     range = days(data.basic.range.from, data.basic.range.to);
@@ -86,11 +86,20 @@ export function appHealth(data: Loaded, app: App): AppHealth {
   };
 }
 
+/** Why an app has its status. A healthy app's status turns to degraded when a critical issue is open. */
+export function statusReason({ status, errorRate, slowShare }: AppHealth): string {
+  if (status === "healthy") return "";
+  if (status === "idle") return "No API requests in this range.";
+  const failed = [ERROR_RATE.failing, ERROR_RATE.degraded].find((limit) => (errorRate ?? 0) >= limit);
+  if (failed) return `${percent(failed, 1, 0)} or more of requests failed.`;
+  return (slowShare ?? 0) >= SLOW_SHARE ? `${percent(SLOW_SHARE, 1, 0)} or more of requests took over 1 s.` : "A critical issue is open.";
+}
+
 export type Severity = "critical" | "warning" | "info";
 export type Attention = {
   id: string;
   severity: Severity;
-  app?: App;
+  app?: BuiltinApp;
   title: string;
   detail: string;
   /** The page that explains it. */
@@ -112,7 +121,7 @@ const rank: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
 
 /** Signals worth a look, most severe first. Every item names its evidence. */
 export function attention(data: Loaded, scope: string): Attention[] {
-  const apps = APPS.filter((a) => scope === "all" || scope === a),
+  const apps = BUILTIN_APPS.filter((a) => scope === "all" || scope === a),
     optional = data.optional.rows,
     range = days(data.basic.range.from, data.basic.range.to),
     items: Attention[] = [];
@@ -139,7 +148,7 @@ export function attention(data: Loaded, scope: string): Attention[] {
           view: "performance",
         });
     }
-    if (h.status === "idle" && range.length > 1)
+    if (h.status === "idle" && range.length > 1 && !(app === "openzcad-stable" && missesStable(data)))
       items.push({
         id: `${app}:idle`,
         severity: "info",
@@ -185,7 +194,14 @@ export function attention(data: Loaded, scope: string): Attention[] {
       id: `code:${code.event}`,
       severity: "info",
       title: `Diagnostic · ${label(diagnosticLabels, code.event)}`,
-      detail: `${number(code.count)} reports · ${code.apps.map(appName).join(", ")} · opted-in users`,
+      // One app in view needs no name, and all of them need no list.
+      detail: [
+        `${number(code.count)} reports`,
+        apps.length > 1 && (code.apps.length === apps.length ? "all apps" : code.apps.map(appName).join(", ")),
+        "opted-in users",
+      ]
+        .filter(Boolean)
+        .join(" · "),
       view: "issues",
     });
   return items.sort((a, b) => rank[a.severity] - rank[b.severity]);

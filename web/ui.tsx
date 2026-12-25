@@ -4,10 +4,18 @@ import { createPortal } from "react-dom";
 import type { AppConfig } from "../src/analytics/contract";
 import { usePopover } from "./hooks";
 
-/** The page header's action area, for pages that bring their own controls. */
+/**
+ * The two places in the header where a page can put controls of its own: beside the filters (what
+ * the page shows) and beside the timeframe (what can be done on it).
+ */
+export const PageControls = createContext<HTMLElement | null>(null);
 export const PageActions = createContext<HTMLElement | null>(null);
 
-/** Renders into the page header when one is available, otherwise in place. */
+/** Render into the header when there is one, otherwise in place. */
+export function HeaderControls({ children }: { children: ReactNode }) {
+  const slot = useContext(PageControls);
+  return slot ? createPortal(children, slot) : <>{children}</>;
+}
 export function HeaderActions({ children }: { children: ReactNode }) {
   const slot = useContext(PageActions);
   return slot ? createPortal(children, slot) : <>{children}</>;
@@ -31,24 +39,18 @@ export function Skeleton({ label }: { label: string }) {
   );
 }
 
-/**
- * One stat in a `.strip`: label, value and an optional note (the children).
- * `gap` marks a figure Glimpse deliberately does not collect, such as total
- * users, and renders it in the muted "Not collected" style.
- */
+/** One stat in a `.strip`: label, value and an optional note (the children). */
 export function Tile({
   label,
   value,
   children,
-  gap = false,
 }: {
   label: string;
   value: ReactNode;
   children?: ReactNode;
-  gap?: boolean;
 }) {
   return (
-    <div className={gap ? "tile tile-gap" : "tile"}>
+    <div className="tile">
       <span className="tile-label">{label}</span>
       <strong className="tile-value">{value}</strong>
       {children && <span className="tile-note">{children}</span>}
@@ -62,7 +64,6 @@ export function Panel({
   children,
   className = "",
   level = 2,
-  na,
   headingRef,
 }: {
   title: string;
@@ -70,23 +71,10 @@ export function Panel({
   children?: ReactNode;
   className?: string;
   level?: 2 | 3;
-  /** Set when the app filter excludes the owning app: the panel collapses to one N/A row. */
-  na?: string;
   /** Makes the heading a focus target, for a panel that opens in answer to an action. */
   headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const Heading = level === 2 ? "h2" : "h3";
-  if (na)
-    return (
-      <section className={`panel panel-na ${className}`}>
-        <div className="panel-heading">
-          <Heading>{title}</Heading>
-          <span className="panel-meta">
-            <strong className="na">N/A</strong> · {na}
-          </span>
-        </div>
-      </section>
-    );
   return (
     <section className={`panel ${className}`}>
       <div className="panel-heading">

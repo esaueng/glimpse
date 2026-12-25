@@ -1,29 +1,29 @@
 // Traffic: how many people visit, where they come from and what they look at. All visitors.
 import "./analytics.css";
-import { useState } from "react";
 import { previousPeriod, type Point, type Report } from "../../src/analytics/contract";
 import { isoDay } from "../../src/dates";
 import { number } from "../data";
-import { useLoader } from "../hooks";
+import { useLoader, useQueryParam } from "../hooks";
 import { Skeleton } from "../ui";
-import { comparedWith, duration, oneDecimal, plural, precise, rangeLabel, share } from "./format";
+import { comparedWith, duration, oneDecimal, precise, rangeLabel } from "./format";
 import {
   failure,
   isDetailed,
-  LiveNow,
   LoadError,
   measured,
   Metrics,
   mixesApps,
+  PageInfo,
   RankCard,
   SAME_PATHS,
   SetUp,
-  Toolbar,
   uncompared,
+  useCompare,
   useFirstArrival,
   useLive,
   useQuery,
   useStatus,
+  type Compare,
   type Metric,
   type Tab,
 } from "./parts";
@@ -88,19 +88,22 @@ export const isPartial = (series: Point[], now = new Date()) => {
   return !!last && now.toISOString().startsWith(last);
 };
 
-/** Everything below the toolbar, drawn from one report. */
+/** Everything below the header, drawn from one report. */
 export function TrafficReport({
   report,
   metric,
   setMetric,
+  compare,
   ...props
-}: { report: Report; metric: Charted; setMetric: (metric: Charted) => void } & Pick<
+}: { report: Report; metric: Charted; setMetric: (metric: Charted) => void; compare: Compare } & Pick<
   AnalyticsPageProps,
   "client" | "apps" | "app" | "filters" | "setFilters" | "navigate" | "openDay"
 >) {
   const { query, totals, breakdowns } = report,
     chart = charted[metric],
     values = (series: Point[]) => series.map((p) => ({ at: p.at, value: chart.of(p) })),
+    days = query.from !== query.to,
+    mixed = mixesApps(props.apps, props.app),
     others = (Object.keys(charted) as Charted[]).filter((id) => id !== metric && id !== "depth"),
     card = {
       rows: (dim: keyof Report["breakdowns"]) => breakdowns[dim],
@@ -119,6 +122,7 @@ export function TrafficReport({
           label={chart.label}
           current={values(report.series)}
           previous={report.previousSeries && values(report.previousSeries)}
+          compare={compare}
           names={{ current: rangeLabel(query), previous: rangeLabel(previousPeriod(query)) }}
           format={chart.format}
           whole={chart.whole}
@@ -131,7 +135,7 @@ export function TrafficReport({
       <div className={props.app === "all" ? "an-cards three" : "an-cards"}>
         {props.app === "all" && <RankCard title="Apps" tabs={[{ dim: "app", label: "App" }]} {...card} />}
         <RankCard title="Sources" tabs={sources} {...card} />
-        <RankCard title="Pages" tabs={pages} {...card} note={mixesApps(props.apps, props.app) ? SAME_PATHS : undefined} />
+        <RankCard title="Pages" tabs={pages} {...card} note={mixed ? SAME_PATHS : undefined} />
         <RankCard title="Countries" tabs={[{ dim: "country", label: "Country" }]} {...card} />
         <RankCard title="Devices" tabs={devices} {...card} />
         <RankCard
@@ -146,25 +150,19 @@ export function TrafficReport({
         />
       </div>
       <p className="an-note">
-        {report.previous && report.comparison && query.from !== query.to && `${comparedWith(report.comparison)} `}
-        Visitors are counted once per day, so someone who comes on two days counts twice.{" "}
-        {report.detailedVisits > 0 && (
-          <>
-            {share(report.detailedVisits, totals.visits)} of these visits opted in to detailed data.{" "}
-            <button type="button" className="link-button inline" onClick={() => props.navigate("audience")}>
-              Open Audience
-            </button>
-          </>
-        )}
+        {report.previous && report.comparison && days && `${comparedWith(report.comparison)} `}
+        {(days || mixed) && `Someone who comes ${[days && "on two days", mixed && "to two apps"].filter(Boolean).join(" or ")} counts twice.`}
       </p>
     </>
   );
 }
 
 export function TrafficPage(props: AnalyticsPageProps) {
-  const { client, apps, app, filters, setFilters, navigate, revision, onStatus } = props,
+  const { client, apps, app, filters, navigate, revision, onStatus } = props,
     query = useQuery(props),
-    [metric, setMetric] = useState<Charted>("visitors"),
+    [metricId, setMetric] = useQueryParam("metric", "visitors"),
+    metric = Object.hasOwn(charted, metricId) ? (metricId as Charted) : "visitors",
+    compare = useCompare(),
     live = useLive(client, app, revision),
     loader = useLoader((signal) => client.report(query, signal), [client, query, revision], { errorMessage: failure });
   useStatus(onStatus, loader);
@@ -180,23 +178,14 @@ export function TrafficPage(props: AnalyticsPageProps) {
     );
   return (
     <div className="an">
-      <Toolbar
-        filters={filters}
-        setFilters={setFilters}
-        apps={apps}
-        level={filters.some((f) => isDetailed(f.dim)) ? "detailed" : "basic"}
-        hint={report ? "Select any row below to filter by it." : undefined}
-        result={report ? plural(report.totals.visitors, "visitor") : undefined}
-      >
-        <LiveNow live={live} count={report?.live ?? null} mixed={mixesApps(apps, app)} />
-      </Toolbar>
+      <PageInfo live={live} count={report?.live ?? null} mixed={mixesApps(apps, app)} level={filters.some((f) => isDetailed(f.dim)) ? "detailed" : "basic"} />
       <p className="sr-only" role="status">
         {report && !loader.loading && filters.length ? `${number(report.totals.visitors)} visitors match the filters` : ""}
       </p>
       <LoadError error={loader.error} stale={!!report} retry={loader.refresh} />
       {report ? (
         <div className={loader.loading ? "an-content is-stale" : "an-content"} aria-busy={loader.loading}>
-          <TrafficReport report={report} metric={metric} setMetric={setMetric} {...props} />
+          <TrafficReport report={report} metric={metric} setMetric={setMetric} compare={compare} {...props} />
         </div>
       ) : (
         !loader.error && <Skeleton label="Loading traffic" />

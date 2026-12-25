@@ -234,6 +234,18 @@ export default {
       );
     try {
       if (url.pathname === "/api/stats") {
+        // A dashboard opened before the two releases of OpenZCAD became two apps asks like this.
+        // Its page shows the message; without the channel it would get Beta's numbers as Stable's.
+        if (url.searchParams.has("channel"))
+          return protect(
+            Response.json(
+              {
+                error:
+                  "OpenZCAD Beta and OpenZCAD Stable are now two apps, so channel is no longer used. Reload the dashboard, or ask for app=openzcad (Beta) or app=openzcad-stable.",
+              },
+              { status: 400 },
+            ),
+          );
         const range = dateRange(url.searchParams);
         if (!range)
           return protect(

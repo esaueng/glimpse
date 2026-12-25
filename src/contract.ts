@@ -25,16 +25,29 @@ export const OPENZCAD_CHANNELS = ["beta", "stable"] as const;
 export type OpenZCADChannel = (typeof OPENZCAD_CHANNELS)[number];
 export interface AdoptionRow {
   day: string;
+  app: BuiltinApp;
   accounts: number;
   signedInAccounts: number;
   signInSessions: number;
 }
+/** What an app Worker sends as: it decides which metrics the contract accepts. */
 export type App = (typeof APPS)[number];
-export const APP_NAMES: Record<App, string> = {
-  openzcad: "OpenZCAD",
+/**
+ * The same data as it is read. OpenZCAD Beta and Stable report through separate entrypoints into
+ * separate tables, so everywhere outside ingestion they are two apps. Beta keeps the id
+ * `openzcad`, under which its history is stored.
+ */
+export const BUILTIN_APPS = ["openzcad", "openzcad-stable", "openfea", "openlattice3d"] as const;
+export type BuiltinApp = (typeof BUILTIN_APPS)[number];
+export const APP_NAMES: Record<BuiltinApp, string> = {
+  openzcad: "OpenZCAD Beta",
+  "openzcad-stable": "OpenZCAD Stable",
   openfea: "OpenFEA",
   openlattice3d: "OpenLattice3D",
 };
+export const isBuiltinApp = (app: unknown): app is BuiltinApp => (BUILTIN_APPS as readonly unknown[]).includes(app);
+/** The contract a built-in app reports under. */
+export const productOf = (app: BuiltinApp): App => (app === "openzcad-stable" ? "openzcad" : app);
 const LATTICE_OPTIONAL = [
   "workspace_opened",
   "export_completed",
@@ -51,7 +64,7 @@ export interface Metric {
 }
 export interface Row extends Metric {
   day: string;
-  app: App;
+  app: BuiltinApp;
   count: number;
 }
 export function metric(value: unknown, app: App): Metric | null {
@@ -100,10 +113,10 @@ export function metric(value: unknown, app: App): Metric | null {
 export function dateRange(
   params: URLSearchParams,
   today = new Date(),
-): { from: string; to: string; app: App | "all"; level: Level; channel?: OpenZCADChannel } | null {
+): { from: string; to: string; app: BuiltinApp | "all"; level: Level } | null {
   if (
     [...params.keys()].some(
-      (k) => !["from", "to", "app", "level", "channel"].includes(k),
+      (k) => !["from", "to", "app", "level"].includes(k),
     ) ||
     [...params.keys()].some((k) => params.getAll(k).length !== 1)
   )
@@ -112,24 +125,16 @@ export function dateRange(
   const from =
     params.get("from") ?? isoDay(new Date(today.getTime() - 29 * 86400000));
   const app = params.get("app") ?? "all",
-    level = params.get("level") ?? "basic",
-    channel = params.get("channel");
+    level = params.get("level") ?? "basic";
   if (
     !validDay(from) ||
     !validDay(to) ||
     from > to ||
     to > isoDay(today) ||
     (Date.parse(to) - Date.parse(from)) / 86400000 > 89 ||
-    !["all", ...APPS].includes(app) ||
-    !["basic", "optional"].includes(level) ||
-    (channel !== null && (
-      !["all", "openzcad"].includes(app) ||
-      !OPENZCAD_CHANNELS.some((candidate) => candidate === channel)
-    ))
+    !(app === "all" || isBuiltinApp(app)) ||
+    !["basic", "optional"].includes(level)
   )
     return null;
-  return {
-    from, to, app: app as App | "all", level: level as Level,
-    ...(channel ? { channel: channel as OpenZCADChannel } : {}),
-  };
+  return { from, to, app, level: level as Level };
 }

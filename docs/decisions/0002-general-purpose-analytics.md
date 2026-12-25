@@ -51,7 +51,8 @@ suppress both levels; an erasure request is still honoured.
    rows also never carry the basic hash, so no stored value leads from an ID to basic rows.
 5. **Existing data is unchanged.** The service-binding metrics keep their contract,
    tables, 90-day retention and consent rules. The three apps are registered without
-   hostnames, so deploying this collects nothing new.
+   hostnames, so deploying this collects nothing new. (Later, migration `0010` registered
+   OpenZCAD Stable as an app of its own, also without a hostname.)
 6. **Detailed fields expire before the visit.** Deleting whole opted-in visits after 90
    days would lower older totals and make them hard to compare. Erasing only the
    detailed fields keeps totals for 180 days and leaves nothing a basic visit would not have.

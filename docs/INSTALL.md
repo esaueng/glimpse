@@ -30,6 +30,8 @@ These steps change production and need the owner's authorization.
    Until then `/t/event`, `/t/forget`, `/api/apps` and `/api/analytics/*` return 503. The
    script is still served and the rest of Glimpse is unaffected. `0008` registers
    OpenZCAD, OpenFEA and OpenLattice3D without hostnames, so it starts no collection.
+   `0010_openzcad_stable_app.sql` adds OpenZCAD Stable in the same way. Until it is applied you cannot give
+   that app a hostname; every other app works ([details](SETUP.md#openzcad-beta-and-stable-migrations-0007-and-0010)).
 
 2. Put `/t` outside Cloudflare Access. Create a separate self-hosted Access application
    for `glimpse.esau.app/t` only, with one **Bypass** policy for Everyone, as for

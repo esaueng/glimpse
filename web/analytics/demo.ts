@@ -24,6 +24,7 @@ import {
   type Query,
   type Totals,
 } from "../../src/analytics/contract";
+import { APP_NAMES, isBuiltinApp } from "../../src/contract";
 import type { AnalyticsClient } from "./client";
 
 /** 90 days and the 90 before them: the longest range with its comparison. */
@@ -177,6 +178,23 @@ const profiles: Record<string, Profile> = {
       { name: "Start tour", chance: 0.04, path: "/editor" },
     ],
     versions: [[999, "2.8.0"], [71, "2.9.0"], [38, "2.10.0"], [12, "2.11.0"]],
+  },
+  "openzcad-stable": {
+    size: 58,
+    start: 0.55,
+    weekend: 0.55,
+    optIn: 0.28,
+    mobile: 0.17,
+    bounce: 0.33,
+    sources: w([32, google], [28, direct], [11, github], [6, youtube], [6, university], [5, bing], [4, duck], [4, newsletter], [4, directory]),
+    pages: w([32, "/"], [30, "/editor"], [9, "/docs/quick-start"], [8, "/gallery"], [6, "/pricing"], [5, "/docs/sketches"], [4, "/gallery/gear-housing"], [3, "/docs/import-step"], [2, "/changelog"], [1, "/about"]),
+    events: [
+      { name: "Export", chance: 0.24, path: "/editor", props: (r) => ({ format: format(r), parts: pick(r, w([6, "1"], [5, "2–10"], [2, "11–50"])) }) },
+      { name: "Open template", chance: 0.1, path: "/gallery", props: (r) => ({ template: pick(r, w([5, "gear-housing"], [4, "phone-stand"], [2, "hinge"])) }) },
+      { name: "Signup", chance: 0.07, path: "/", props: (r) => ({ method: pick(r, w([3, "github"], [5, "email"])) }) },
+      { name: "Share link", chance: 0.06, path: "/editor", props: (r) => ({ access: r() < 0.8 ? "view" : "edit" }) },
+    ],
+    versions: [[999, "2.7.4"], [58, "2.8.2"], [21, "2.10.1"]],
   },
   openfea: {
     size: 42,
@@ -363,21 +381,28 @@ const pageOf = (v: Visit, last: boolean) => (last ? v.steps.filter(isPage).at(-1
 function field(v: Visit, dim: Exclude<Dimension, "page" | "event">): string | null {
   return dim === "entry" ? pageOf(v, false) : dim === "exit" ? pageOf(v, true) : v[dim];
 }
-const matches = (v: Visit, f: Filter) =>
-  f.dim === "page"
-    ? v.steps.some((s) => isPage(s) && s.path === f.value)
-    : f.dim === "event"
-      ? v.steps.some((s) => !isPage(s) && s.name === f.value)
-      : field(v, f.dim) === f.value;
+const isDetailed = (dim: Dimension) => (DETAILED_DIMENSIONS as readonly Dimension[]).includes(dim);
+/** The rules of Filter in src/analytics/contract.ts, as the API applies them. */
+function matches(v: Visit, { dim, values, not }: Filter): boolean {
+  if (dim === "page" || dim === "event")
+    return v.steps.some((s) => isPage(s) === (dim === "page") && values.includes(dim === "page" ? s.path : s.name)) !== !!not;
+  const value = field(v, dim);
+  return value === null ? !!not && !isDetailed(dim) : values.includes(value) !== !!not;
+}
+/** What counts towards totals: everything, or with an "is" filter on pages or events only those. */
+function only(filters: Filter[], dim: "page" | "event"): (value: string) => boolean {
+  const f = filters.find((f) => f.dim === dim);
+  return !f || f.not ? () => true : (value) => f.values.includes(value);
+}
 
 /** Pageviews and events that count: under a page or event filter, only the filtered ones. */
 type Counted = (v: Visit) => { pageviews: number; events: number };
 function counted(filters: Filter[]): Counted {
-  const page = filters.find((f) => f.dim === "page")?.value,
-    event = filters.find((f) => f.dim === "event")?.value;
+  const page = only(filters, "page"),
+    event = only(filters, "event");
   return (v) => ({
-    pageviews: page === undefined ? v.pageviews : v.steps.filter((s) => isPage(s) && s.path === page).length,
-    events: event === undefined ? v.events : v.steps.filter((s) => s.name === event).length,
+    pageviews: v.steps.filter((s) => isPage(s) && page(s.path)).length,
+    events: v.steps.filter((s) => !isPage(s) && event(s.name)).length,
   });
 }
 const bounced = (v: Visit) => v.pageviews <= 1 && v.events === 0;
@@ -408,7 +433,7 @@ function totals(visits: Visit[], count: Counted): Totals {
 
 function series(visits: Visit[], range: { from: string; to: string }, filters: Filter[], now: number): Point[] {
   const count = counted(filters),
-    page = filters.find((f) => f.dim === "page")?.value;
+    page = only(filters, "page");
   const hourly = range.from === range.to,
     keys: string[] = [];
   if (hourly)
@@ -430,7 +455,7 @@ function series(visits: Visit[], range: { from: string; to: string }, filters: F
     for (const s of v.steps) {
       const active = hour(s.at);
       active?.seen.add(v.visitor);
-      if (active && isPage(s) && (page === undefined || s.path === page)) active.pageviews++;
+      if (active && isPage(s) && page(s.path)) active.pageviews++;
     }
   }
   return keys.map((at) => {
@@ -447,12 +472,12 @@ function rank(visits: Visit[], dim: Dimension, filters: Filter[]): BreakdownRow[
       return r;
     };
   if (dim === "page" || dim === "event") {
-    const only = filters.find((f) => f.dim === dim)?.value;
+    const counts = only(filters, dim);
     for (const v of visits)
       for (const s of v.steps) {
         if (isPage(s) !== (dim === "page")) continue;
         const value = dim === "page" ? s.path : s.name;
-        if (only !== undefined && value !== only) continue;
+        if (!counts(value)) continue;
         const r = row(value);
         r.seen.add(v.visitor);
         r.count++;
@@ -510,9 +535,9 @@ function audience(all: Visit[], visits: Visit[], query: Query, now: number): Aud
   }
 
   const props = new Map<string, Map<string, number>>(),
-    event = query.filters.find((f) => f.dim === "event")?.value;
+    event = only(query.filters, "event");
   for (const v of opted)
-    for (const s of v.steps.filter((s) => event === undefined || s.name === event))
+    for (const s of v.steps.filter((s) => event(s.name)))
       for (const [key, value] of Object.entries(s.props ?? {})) {
         const id = JSON.stringify([s.name, key]),
           values = props.get(id) ?? new Map<string, number>();
@@ -594,14 +619,15 @@ const app = (
   color,
   collecting: true,
   detailed,
-  builtin: ["openzcad", "openfea", "openlattice3d"].includes(id),
+  builtin: isBuiltinApp(id),
   days,
 });
 const registry = [
-  app("openzcad", "OpenZCAD", "blue", ["cad.example.com"], true, 210, "3f6a1c92d4e80b57"),
+  app("openzcad", APP_NAMES.openzcad, "blue", ["beta.cad.example.com"], true, 210, "3f6a1c92d4e80b57"),
+  app("openzcad-stable", APP_NAMES["openzcad-stable"], "amber", ["cad.example.com"], true, 210, "6b0e84d1f39a27c5"),
   app("openfea", "OpenFEA", "green", ["fea.example.com"], true, 210, "91b7e05c4a2d3f68"),
   app("openlattice3d", "OpenLattice3D", "violet", ["lattice.example.com"], true, 210, "c4d80f3b7e1596a2"),
-  app("field-guide", "Field Guide", "amber", ["docs.example.com"], false, 200, "5e2b9a7046fcd183"),
+  app("field-guide", "Field Guide", "teal", ["docs.example.com"], false, 200, "5e2b9a7046fcd183"),
   app("studio", "Studio Website", "indigo", ["studio.example.com", "www.studio.example.com"], true, 190, "a80c63e5f1b7294d"),
   app("unit-converter", "Unit Converter", "coral", ["units.example.net"], true, 2, "07d94bf28a6ce315"),
 ];
@@ -644,7 +670,7 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
     return make();
   };
   const keptFrom = (days: number) => isoDay(new Date(clock - (days - 1) * DAY)),
-    detailedOnly = (q: Pick<Query, "filters">) => q.filters.some((f) => (DETAILED_DIMENSIONS as readonly Dimension[]).includes(f.dim));
+    detailedOnly = (q: Pick<Query, "filters">) => q.filters.some((f) => isDetailed(f.dim));
   const summary = (scope: Visit[], q: Query) => {
     const count = counted(q.filters),
       before = comparisonOf(q, now),
@@ -700,7 +726,7 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
           slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36).replace(/-+$/, "") || "app";
         if (!name) throw new Error("Enter a name.");
         let id = slug;
-        for (let n = 2; !APP_ID.test(id) || RESERVED_APP_IDS.includes(id) || apps.some((a) => a.id === id); n++) id = `${slug}-${n}`;
+        for (let n = 2; !APP_ID.test(id) || RESERVED_APP_IDS.includes(id) || isBuiltinApp(id) || apps.some((a) => a.id === id); n++) id = `${slug}-${n}`;
         const created: AppConfig = {
           id,
           name,

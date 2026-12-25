@@ -1,34 +1,34 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { AppConfig } from "../../src/analytics/contract";
 import { loadErrorMessage } from "../api";
-import { useLoader, useUrlState } from "../hooks";
+import { startPage, useLoader, useUrlState, type HistoryMode } from "../hooks";
 import { Refresh } from "../shell/PageHead";
-import { HeaderActions, Skeleton, Tile } from "../ui";
-import {
-  allocate,
-  alerts,
-  DAY,
-  emptyData,
-  forecast,
-  isoDay,
-  validRange,
-  type App,
-  type CloudflareData,
-} from "../../src/cloudflare/model";
+import { HeaderActions, HeaderControls, Skeleton } from "../ui";
+import { allocate, DAY, emptyData, forecast, isoDay, type App, type CloudflareData } from "../../src/cloudflare/model";
 import { AppEditor } from "./AppEditor";
-import { AppsTable, ResourceTable } from "./apps";
+import { BudgetForm } from "./BudgetForm";
 import { DailySpend } from "./chart";
-import { FilterBar, type Apply } from "./FilterBar";
+import { CostFilters } from "./CostFilters";
+import { Figures } from "./Figures";
 import {
-  appInScope,
+  appOfGroup,
+  currentPeriod,
+  groupOfApp,
+  placeOfGroup,
+  productOptions,
   readFilters,
   sameFilters,
   sanitizeFilters,
+  selectedDates,
   writeFilters,
+  type Filters,
 } from "./filters";
-import { formatDayRange, formatMoney } from "./format";
+import { formatMoney } from "./format";
+import { GroupsTable, isFixed, ResourceTable } from "./groups";
+import { PeriodPicker } from "./PeriodPicker";
 import { CoverageTable, ProductUsage, SubscriptionsTable } from "./tables";
 import type { MonitorLoader, SettingsWriter } from "./types";
-import { applyDemoSetting, matchesProduct } from "./usage";
+import { applyDemoSetting, budgetSpend, matchesProduct, monthlySubscriptions, shareOfCharges, shownAlerts, totalCost } from "./usage";
 import "./cloudflare.css";
 
 export type { MonitorLoader, SettingsWriter } from "./types";
@@ -37,12 +37,8 @@ export type CostScope = {
   /** Selected app id, or "all". */
   app: string;
   /** Apps the shell can select; costs also have groups of their own. */
-  known: string[];
-  /** Increments when an app is chosen in the switcher. */
-  pick: number;
+  apps: AppConfig[];
   onApp: (app: string) => void;
-  /** Which apps have costs and which one is shown; null when the page closes. */
-  onShown: (shown: { apps: string[]; app: string } | null) => void;
 };
 
 export function CloudflarePage({
@@ -54,81 +50,13 @@ export function CloudflarePage({
   load?: MonitorLoader;
   write?: SettingsWriter;
   demo?: boolean;
-  /** The shell's selected app, kept equal to this page's App filter. */
-  scope?: CostScope;
+  scope: CostScope;
 }) {
-  const [requested, setFilters] = useUrlState(readFilters),
-    [editing, setEditing] = useState<{
-      app: App;
-      invoker: HTMLElement | null;
-    } | null>(null),
-    [accountBudget, setAccountBudget] = useState(""),
-    [saving, setSaving] = useState(false),
-    [sort, setSort] = useState("cost");
-  const { data, setData, loading, error, setError, refresh } =
-    useLoader<CloudflareData>(
-      (signal) => (load ? load(signal) : Promise.resolve(emptyData())),
-      [load],
-      {
-        errorMessage: (e) =>
-          loadErrorMessage(e, "Cloudflare data could not be loaded. Try Refresh."),
-        onLoad: (next) =>
-          setAccountBudget(
-            next.budget === null ? "" : String(next.budget / 1e6),
-          ),
-      },
-    );
-  const addButton = useRef<HTMLButtonElement>(null);
-
-  const now = new Date(),
-    currentPeriod = data?.periods.find(
-      (p) => p.start <= now.toISOString() && p.end > now.toISOString(),
-    );
-  // URL values are untrusted: only values present in the data are used, and the
-  // URL is rewritten in place to match what is shown.
-  const valid = useMemo(
-    () =>
-      data ? sanitizeFilters(requested, data, currentPeriod?.start) : requested,
-    [requested, data, currentPeriod?.start],
+  const { data, setData, loading, error, refresh } = useLoader<CloudflareData>(
+    (signal) => (load ? load(signal) : Promise.resolve(emptyData())),
+    [load],
+    { errorMessage: (e) => loadErrorMessage(e, "Costs could not be loaded. Try Refresh.") },
   );
-  useEffect(() => {
-    if (data && !sameFilters(valid, requested)) {
-      setFilters(valid);
-      writeFilters(valid, "replace");
-    }
-  }, [data, valid, requested]);
-  // The shell's app is the App filter. Only a cost group it does not know has its own parameter.
-  const filters = useMemo(
-    () => ({ ...valid, app: appInScope(valid.app, scope?.app, data) }),
-    [valid, scope?.app, data],
-  );
-  const apply: Apply = (next, mode = "push") => {
-    const updated = { ...valid, ...next };
-    let moved = false;
-    if (scope && next.app !== undefined) {
-      const known = scope.known.includes(next.app),
-        app = known ? next.app : "all";
-      if (known) updated.app = "all";
-      moved = app !== scope.app;
-      if (moved) scope.onApp(app);
-    }
-    setFilters(updated);
-    // The shell has already added the history entry for a change of app.
-    writeFilters(updated, moved ? "replace" : mode);
-  };
-  const picked = useRef(scope?.pick);
-  useEffect(() => {
-    if (!scope || picked.current === scope.pick) return;
-    picked.current = scope.pick;
-    const updated = { ...valid, app: "all" };
-    setFilters(updated);
-    writeFilters(updated, "replace");
-  }, [scope?.pick]);
-  useEffect(() => {
-    if (data?.configured)
-      scope?.onShown({ apps: data.apps.map((a) => a.id), app: filters.app });
-  }, [data, filters.app]);
-  useEffect(() => () => scope?.onShown(null), []);
   const save: SettingsWriter = async (value) => {
     if (demo) {
       setData((current) => current && applyDemoSetting(current, value));
@@ -138,428 +66,291 @@ export function CloudflarePage({
     await write(value);
     refresh();
   };
-
-  const selectedPeriod =
-    filters.period === "current"
-      ? currentPeriod
-      : data?.periods.find((p) => p.start === filters.period);
-  const from =
-    filters.period === "custom"
-      ? filters.from
-      : (selectedPeriod?.start.slice(0, 10) ??
-        isoDay(new Date(now.getTime() - 29 * DAY)));
-  const to =
-    filters.period === "custom"
-      ? filters.to
-      : selectedPeriod
-        ? isoDay(
-            new Date(
-              Math.min(Date.parse(selectedPeriod.end) - DAY, now.getTime()),
-            ),
-          )
-        : isoDay(now);
-  const rangeOk = validRange(from, to);
-  const selected = useMemo(() => {
-    if (!data || !rangeOk)
-      return {
-        charges: [],
-        usage: [],
-        resources: [],
-        apps: [],
-        allocation: new Map<string, number>(),
-      };
-    const usage = data.usage.filter((u) => u.day >= from && u.day <= to);
-    const accountCharges = data.charges.filter(
-      (c) =>
-        c.start.slice(0, 10) >= from &&
-        c.start.slice(0, 10) <= to &&
-        c.currency === filters.currency &&
-        (filters.product === "all" || c.family === filters.product),
-    );
-    const allocation = allocate(accountCharges, usage, data.resources);
-    const apps = data.apps.filter(
-      (a) =>
-        (filters.app === "all" || a.id === filters.app) &&
-        (filters.visibility === "all" || a.visibility === filters.visibility),
-    );
-    const ids = new Set(apps.map((a) => a.id));
-    const resources = data.resources.filter((r) => ids.has(r.app));
-    return { charges: accountCharges, usage, resources, apps, allocation };
-  }, [
-    data,
-    from,
-    to,
-    rangeOk,
-    filters.app,
-    filters.visibility,
-    filters.product,
-    filters.currency,
-  ]);
-  const currency = filters.currency,
-    scoped = filters.app !== "all" || filters.visibility !== "all";
-  const total = scoped
-    ? selected.apps.reduce(
-        (n, a) => n + (selected.allocation.get(a.id) ?? 0),
-        0,
-      )
-    : selected.charges.reduce((n, c) => n + c.cost, 0);
-  const monthly =
-    data?.subscriptions
-      .filter((s) => s.currency === currency)
-      .reduce(
-        (n, s) =>
-          n +
-          (s.amount === null
-            ? 0
-            : s.frequency === "monthly"
-              ? s.amount
-              : s.frequency === "yearly" || s.frequency === "annual"
-                ? s.amount / 12
-                : 0),
-        0,
-      ) ?? 0;
-  const projection =
-    !scoped && selectedPeriod && filters.product === "all"
-      ? forecast(selected.charges, selectedPeriod, now)
-      : null;
-  const warnings = data ? alerts(data, now) : [];
-  const apps = [...selected.apps].sort((a, b) =>
-    sort === "name"
-      ? a.name.localeCompare(b.name)
-      : (selected.allocation.get(b.id) ?? 0) -
-          (selected.allocation.get(a.id) ?? 0) || a.name.localeCompare(b.name),
-  );
-  const accountHasBilling =
-    selected.charges.length > 0 &&
-    !!data?.coverage.some((c) => c.source === "Billing" && c.lastSuccess);
-  const usageByApp = useMemo(() => {
-    const owners = new Map(data?.resources.map((r) => [r.id, r]) ?? []);
-    const result = new Map<string, CloudflareData["usage"]>();
-    for (const u of selected.usage) {
-      const owner = owners.get(u.resource);
-      if (owner && !matchesProduct(owner.kind, filters.product)) continue;
-      const app = owner?.app ?? "unassigned",
-        rows = result.get(app) ?? [];
-      rows.push(u);
-      result.set(app, rows);
-    }
-    return result;
-  }, [data, selected.usage, filters.product]);
-  const previousPeriod = data?.periods
-    .filter((p) => selectedPeriod && p.start < selectedPeriod.start)
-    .sort((a, b) => b.start.localeCompare(a.start))[0];
-  const previousCharges =
-    previousPeriod &&
-    data?.charges.filter(
-      (c) => c.periodStart === previousPeriod.start && c.currency === currency,
-    );
+  const refreshButton = <Refresh loading={loading} error={error} receivedAt={data?.receivedAt} onRefresh={refresh} />;
   return (
     <div className="content cf-page" aria-busy={loading}>
-      <HeaderActions>
-        <Refresh
-          loading={loading}
-          error={error}
-          receivedAt={data?.receivedAt}
-          onRefresh={refresh}
-        />
-      </HeaderActions>
       {error && (
         <p role="alert" className="error-message">
           {error}
           {data ? " Showing stale results." : ""}
         </p>
       )}
-      {loading && !data && <Skeleton label="Loading Cloudflare monitor…" />}
-      {!loading && data && !data.configured && (
-        <section className="panel">
-          <h2>Connect Esau’s Cloudflare account</h2>
-          <p>
-            The monitor needs its database migration, an Esau account ID, a
-            read-only API token, and collector activation. Existing application
-            analytics are independent.
-          </p>
-          <p className="panel-note">
-            Once configured, the scheduled collector discovers apps and stores
-            billing and usage here. Opening this page reads stored results.
-          </p>
-          {data.coverage.length > 0 && (
-            <>
-              <h3>Scheduled jobs</h3>
-              <CoverageTable coverage={data.coverage} />
-            </>
-          )}
-        </section>
-      )}
-      {data?.configured && (
-        <>
-          <FilterBar
-            data={data}
-            filters={filters}
-            apply={apply}
-            currentStart={currentPeriod?.start}
-          />
-          <p className="panel-note">
-            {rangeOk
-              ? `${formatDayRange(from, to)} UTC`
-              : "Choose a valid UTC range of up to 400 days."}{" "}
-            · Billing can lag usage. App costs are allocated estimates; account
-            totals come from Cloudflare. Filters on app and visibility affect
-            allocations and resources; subscriptions remain account-wide.
-          </p>
-          <div className="strip">
-            <Tile
-              label={scoped ? "Allocated usage cost" : "Metered usage cost"}
-              value={
-                accountHasBilling && rangeOk
-                  ? formatMoney(total, currency)
-                  : "—"
-              }
-            >
-              {previousCharges?.length && !scoped
-                ? `Previous full period ${formatMoney(
-                    previousCharges.reduce((n, c) => n + c.cost, 0),
-                    currency,
-                  )}`
-                : "Selected dates · excluding subscriptions and tax"}
-            </Tile>
-            <Tile
-              label="Fixed subscriptions"
-              value={
-                data.coverage.some(
-                  (c) => c.source === "Subscriptions" && c.lastSuccess,
-                )
-                  ? formatMoney(monthly, currency)
-                  : "—"
-              }
-            >
-              Account-wide monthly equivalent · current plans
-            </Tile>
-            <Tile
-              label="Projected metered cost"
-              value={
-                projection === null ? "—" : formatMoney(projection, currency)
-              }
-            >
-              Period-end estimate · needs 3 reported days
-            </Tile>
-            <Tile
-              label="Account budget remaining"
-              value={
-                data.budget && currentPeriod && currency === "USD"
-                  ? formatMoney(
-                      data.budget -
-                        data.charges
-                          .filter(
-                            (c) =>
-                              c.periodStart === currentPeriod.start &&
-                              c.currency === "USD",
-                          )
-                          .reduce((n, c) => n + c.cost, 0),
-                    )
-                  : "—"
-              }
-            >
-              USD metered-usage budget · current billing period
-            </Tile>
-          </div>
-          {warnings.length > 0 && (
-            <section
-              className="panel cf-alerts"
-              aria-label="Cost and collection alerts"
-            >
-              <h2>Needs attention</h2>
-              <ul>
-                {warnings.map((w) => (
-                  <li
-                    key={w.id}
-                    className={
-                      w.severity === "error" ? "error-message" : "warn-text"
-                    }
-                  >
-                    {w.message}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {rangeOk && (
-            <>
-              <section className="panel">
-                <div className="panel-heading">
-                  <h2>Daily metered cost by product</h2>
-                  <span className="panel-meta">
-                    Cloudflare reported · {currency}
-                  </span>
-                </div>
-                {scoped ? (
-                  <p className="empty">
-                    Daily billing is account-wide. The app table below shows
-                    allocated costs for this selection.
-                  </p>
-                ) : (
-                  <DailySpend charges={selected.charges} currency={currency} />
-                )}
-              </section>
-              <section className="panel">
-                <div className="panel-heading">
-                  <h2>Product usage and cost</h2>
-                  <span className="panel-meta">
-                    Account-wide · selected dates · {currency}
-                  </span>
-                </div>
-                <ProductUsage charges={selected.charges} currency={currency} />
-              </section>
-              <section className="panel">
-                <div className="panel-heading">
-                  <h2>Applications</h2>
-                  <div className="cf-panel-actions">
-                    <button
-                      type="button"
-                      ref={addButton}
-                      onClick={(e) =>
-                        setEditing({
-                          app: {
-                            id: "",
-                            name: "",
-                            visibility: "private",
-                            budget: null,
-                          },
-                          invoker: e.currentTarget,
-                        })
-                      }
-                    >
-                      Add cost group
-                    </button>
-                    <label className="app-select cf-inline-label">
-                      Sort apps
-                      <select
-                        value={sort}
-                        onChange={(e) => setSort(e.target.value)}
-                      >
-                        <option value="cost">Allocated cost</option>
-                        <option value="name">Name</option>
-                      </select>
-                    </label>
-                  </div>
-                </div>
-                <AppsTable
-                  apps={apps}
-                  data={data}
-                  allocation={selected.allocation}
-                  usageByApp={usageByApp}
-                  billed={accountHasBilling}
-                  currency={currency}
-                  activeApp={filters.app}
-                  setApp={(app) => apply({ app })}
-                  edit={(app, invoker) => setEditing({ app, invoker })}
-                />
-                <p className="panel-note">
-                  Allocation uses matching resource metrics after account
-                  allowances are reflected in reported charges. Shared and
-                  unsupported costs stay visible. A zero allocation does not
-                  establish zero standalone hosting cost.
-                </p>
-                {editing && (
-                  <AppEditor
-                    key={editing.app.id}
-                    app={editing.app}
-                    save={save}
-                    close={() => setEditing(null)}
-                    restoreFocus={() => {
-                      const target = editing.invoker?.isConnected
-                        ? editing.invoker
-                        : addButton.current;
-                      target?.focus();
-                    }}
-                  />
-                )}
-              </section>
-              <section className="panel">
-                <div className="panel-heading">
-                  <h2>Resource usage</h2>
-                  <span className="panel-meta">
-                    Aggregated Cloudflare analytics · may be sampled
-                  </span>
-                </div>
-                <ResourceTable
-                  resources={selected.resources.filter((r) =>
-                    matchesProduct(r.kind, filters.product),
-                  )}
-                  data={data}
-                  usage={selected.usage}
-                  save={save}
-                />
-              </section>
-            </>
-          )}
-          <div className="grid-2">
-            <section className="panel">
-              <h2>Fixed subscriptions</h2>
-              <p className="panel-note">
-                Current recurring fees, separate from metered charges. Annual
-                fees show their renewal amount; monthly equivalents support
-                planning. Invoice tax, credits, and one-time charges can differ.
-              </p>
-              <SubscriptionsTable subscriptions={data.subscriptions} />
-            </section>
-            <section className="panel">
-              <h2>Budget monitoring</h2>
-              <p className="panel-note">
-                Budgets monitor metered usage in USD. Warnings appear at 80% and
-                100%, for projected overspend, and for daily spikes above $5 and
-                twice the recent average. Notifications can use a separately
-                configured webhook.
-              </p>
-              <form
-                className="cf-budget"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (saving) return;
-                  setSaving(true);
-                  try {
-                    await save({
-                      budget:
-                        accountBudget === ""
-                          ? null
-                          : Math.round(Number(accountBudget) * 1e6),
-                    });
-                    setError("");
-                  } catch {
-                    setError("Could not save budget. Try again.");
-                  } finally {
-                    setSaving(false);
-                  }
-                }}
-              >
-                <label>
-                  Esau budget · USD / billing period
-                  <input
-                    type="number"
-                    min="0.01"
-                    max="1000000"
-                    step="0.01"
-                    value={accountBudget}
-                    onChange={(e) => setAccountBudget(e.target.value)}
-                    placeholder="No budget"
-                  />
-                </label>
-                <button aria-disabled={saving || undefined}>
-                  {saving ? "Saving…" : "Save budget"}
-                </button>
-              </form>
-            </section>
-          </div>
-          <section className="panel">
-            <h2>Collection coverage</h2>
-            <CoverageTable coverage={data.coverage} />
-            {!data.coverage.length && (
-              <p className="empty">
-                Waiting for the first scheduled collection.
-              </p>
-            )}
-          </section>
-        </>
+      {loading && !data && <Skeleton label="Loading costs" />}
+      {data && !data.configured && <NotConnected data={data} />}
+      {data?.configured ? (
+        <Costs data={data} scope={scope} save={save} refresh={refreshButton} />
+      ) : (
+        <HeaderActions>{refreshButton}</HeaderActions>
       )}
     </div>
+  );
+}
+
+const NotConnected = ({ data }: { data: CloudflareData }) => (
+  <section className="panel">
+    <h2>Connect the {data.account} Cloudflare account</h2>
+    <p>
+      Costs need the database migration, the account ID, a read-only API token and the scheduled collector. Analytics work without them.
+    </p>
+    <p className="panel-note">The collector finds the account’s resources and stores billing and usage; this page only reads what is stored.</p>
+    {data.coverage.length > 0 && (
+      <>
+        <h3>Scheduled jobs</h3>
+        <CoverageTable coverage={data.coverage} />
+      </>
+    )}
+  </section>
+);
+
+/** Things needed now and then, one press away at the end of the page. */
+const More = ({ title, meta, children, ...details }: { title: string; meta?: ReactNode; children: ReactNode; id?: string; open?: boolean }) => (
+  <details className="panel more-panel" {...details}>
+    <summary>
+      {title}
+      {meta && <span className="muted small"> {meta}</span>}
+    </summary>
+    {children}
+  </details>
+);
+const SOURCES = "cost-sources";
+
+export function Costs({ data, scope, save, refresh }: { data: CloudflareData; scope: CostScope; save: SettingsWriter; refresh: ReactNode }) {
+  const [requested, setRequested] = useUrlState(readFilters),
+    [shownApp, setShownApp] = useState(scope.app),
+    [editing, setEditing] = useState<{ group: App; invoker: HTMLElement } | null>(null);
+  // The shell takes a cost group out of the URL when another app is chosen, so read it again.
+  if (shownApp !== scope.app) {
+    setShownApp(scope.app);
+    setRequested(readFilters());
+  }
+
+  // URL values are untrusted: only values present in the data are used, and the URL is rewritten
+  // in place to match what is shown.
+  const valid = useMemo(() => sanitizeFilters(requested, data), [requested, data]),
+    place = placeOfGroup(valid.app, scope.app, scope.apps, data.apps),
+    // The one app or cost group shown; null for all, undefined for an app without costs of its own.
+    group = place.app === "all" ? (place.group === "all" ? null : place.group) : (groupOfApp(place.app, data.apps) ?? undefined),
+    // How visible an app is says nothing about a single one.
+    filters: Filters = useMemo(
+      () => ({ ...valid, app: place.group, visibility: group === null ? valid.visibility : [] }),
+      [valid, place.group, group],
+    );
+  useEffect(() => {
+    if (place.app !== scope.app) {
+      // The entry that Back returns to must not lead here again.
+      writeFilters({ ...filters, app: "all" }, "replace");
+      scope.onApp(place.app);
+    }
+    if (!sameFilters(filters, requested) || place.app !== scope.app) {
+      setRequested(filters);
+      writeFilters(filters, "replace");
+    }
+  }, [filters, requested, place.app, scope.app]);
+  const apply = (next: Filters, mode: HistoryMode = "push") => {
+    setRequested(next);
+    writeFilters(next, mode);
+  };
+  const chooseGroup = (id: string) => {
+    const app = appOfGroup(id, scope.apps, data.apps);
+    if (app) scope.onApp(app.id);
+    else apply({ ...filters, app: id, visibility: [] });
+    startPage();
+  };
+
+  const { from, to, period } = selectedDates(filters, data),
+    { product, visibility, currency } = filters,
+    running = period && period === currentPeriod(data);
+  const products = useMemo(() => productOptions(data), [data]),
+    alert = useMemo(() => shownAlerts(data, group ?? null), [data, group]),
+    budget = useMemo(() => budgetSpend(data), [data]);
+  const shown = useMemo(() => {
+    const billed = data.charges.filter((c) => c.currency === currency && (!product.length || product.includes(c.family))),
+      during = (start: string, end: string) => billed.filter((c) => c.start.slice(0, 10) >= start && c.start.slice(0, 10) <= end),
+      groups = data.apps.filter((g) => (group === null ? !visibility.length || visibility.includes(g.visibility) : g.id === group)),
+      ids = new Set(groups.map((g) => g.id)),
+      partial = group !== null || visibility.length > 0,
+      charges = during(from, to),
+      usage = data.usage.filter((u) => u.day >= from && u.day <= to),
+      part = (of: typeof billed, measured: typeof usage) => (partial ? shareOfCharges(ids, of, measured, data.resources) : of),
+      before = data.periods.filter((p) => period && p.start < period.start).sort((a, b) => b.start.localeCompare(a.start))[0],
+      previous = before && billed.filter((c) => c.periodStart === before.start);
+    return {
+      groups,
+      partial,
+      /** What Cloudflare billed, and the part of it that is shown. */
+      charges,
+      share: part(charges, usage),
+      previous: previous?.length ? totalCost(part(previous, data.usage)) : null,
+      allocation: allocate(charges, usage, data.resources),
+      usage,
+      resources: data.resources.filter((r) => ids.has(r.app) && matchesProduct(r.kind, product)),
+    };
+  }, [data, from, to, period, group, visibility, product, currency]);
+
+  const collected = (source: string) => data.coverage.some((c) => c.source === source && c.lastSuccess),
+    hasBilling = shown.charges.length > 0 && collected("Billing"),
+    one = group ? data.apps.find((g) => g.id === group) : undefined,
+    // Budgets are for all products of the running billing period, so they say nothing about other choices.
+    spend = running && !product.length && currency === "USD" ? budget : null,
+    limit = one ? one.budget : visibility.length ? null : data.budget,
+    empty = hasBilling ? "None of the billed usage belongs to this selection." : "No billing received for these dates.",
+    subscriptions = collected("Subscriptions") ? monthlySubscriptions(data, currency) : null;
+  const edit = (target: App, invoker: HTMLElement) => setEditing({ group: target, invoker });
+
+  if (group === undefined)
+    return (
+      <>
+        <HeaderActions>{refresh}</HeaderActions>
+        <section className="panel message">
+          <h2>No costs for {scope.apps.find((a) => a.id === place.app)?.name ?? "this app"}</h2>
+          <p>Costs are kept per Cloudflare Worker, and none of them belongs to this app.</p>
+          <div className="actions">
+            <button type="button" className="primary" onClick={() => {
+                scope.onApp("all");
+                startPage();
+              }}
+            >
+              Show all costs
+            </button>
+          </div>
+        </section>
+      </>
+    );
+  return (
+    <>
+      <HeaderControls>
+        <CostFilters data={data} apps={scope.apps} app={place.app} group={group} filters={filters} onChange={apply} />
+      </HeaderControls>
+      <HeaderActions>
+        <PeriodPicker data={data} value={filters} onChange={(dates) => apply({ ...filters, ...dates }, "replace")} />
+        {refresh}
+      </HeaderActions>
+      {(alert.alerts.length > 0 || alert.collection) && (
+        <section className="panel cf-alerts" aria-label="Alerts">
+          <ul>
+            {alert.alerts.map((a) => (
+              <li key={a.id} className={a.severity === "error" ? "error-message" : "warn-text"}>
+                {a.message}
+              </li>
+            ))}
+            {alert.collection && (
+              <li className="warn-text">
+                {alert.collection.message}{" "}
+                <button
+                  type="button"
+                  className="link-button inline"
+                  onClick={() => {
+                    const sources = document.getElementById(SOURCES) as HTMLDetailsElement;
+                    sources.open = true;
+                    sources.querySelector("summary")!.focus();
+                  }}
+                >
+                  Show data sources
+                </button>
+              </li>
+            )}
+          </ul>
+        </section>
+      )}
+      <section className="panel cf-main" aria-label="Daily cost">
+        <Figures
+          cost={hasBilling ? totalCost(shown.share) : null}
+          account={shown.partial ? totalCost(shown.charges) : null}
+          previous={shown.previous}
+          projection={running ? { cost: forecast(shown.share, period, undefined, data.charges), end: isoDay(new Date(Date.parse(period.end) - DAY)) } : undefined}
+          budget={limit && spend ? { limit, spent: one ? (spend.groups.get(one.id) ?? 0) : spend.account } : null}
+          subscriptions={shown.partial || product.length ? undefined : subscriptions}
+          currency={currency}
+        />
+        <div className="cf-chart">
+          <DailySpend
+            charges={shown.share}
+            currency={currency}
+            products={products}
+            from={from}
+            to={to}
+            empty={empty}
+            note={`${shown.partial ? "Estimated from measured usage" : "Billed by Cloudflare, before tax"}. Billing can lag usage.`}
+          />
+        </div>
+      </section>
+      {group === null && (
+        <section className="panel">
+          <h2>Apps and cost groups</h2>
+          {shown.groups.length ? (
+            <GroupsTable
+              groups={shown.groups}
+              data={data}
+              apps={scope.apps}
+              allocation={hasBilling ? shown.allocation : null}
+              account={totalCost(shown.charges)}
+              spend={spend?.groups}
+              usage={shown.usage}
+              currency={currency}
+              onChoose={chooseGroup}
+              onEdit={edit}
+            />
+          ) : (
+            <p className="empty">Nothing matches these filters.</p>
+          )}
+          <p className="panel-note">
+            Estimates split each charge by measured usage. What cannot be split is under Unassigned, so the full cost of an app can be higher.
+          </p>
+        </section>
+      )}
+      <section className="panel">
+        <h2>Products</h2>
+        <ProductUsage charges={shown.charges} share={shown.partial ? shown.share : undefined} currency={currency} empty={empty} />
+      </section>
+      <div className="cf-more">
+        <More key={group ?? ""} title="Resources" meta={shown.resources.length} open={group !== null}>
+          <p className="panel-note">What Cloudflare measured, which can be sampled. Change the cost group to count a resource elsewhere.</p>
+          <ResourceTable resources={shown.resources} groups={data.apps} usage={shown.usage} save={save} />
+        </More>
+        {!shown.partial && (
+          <More title="Subscriptions" meta={subscriptions === null ? undefined : `${formatMoney(subscriptions, currency)} a month`}>
+            <SubscriptionsTable subscriptions={data.subscriptions} />
+            <p className="panel-note">Fixed fees for the account. Yearly ones count as a twelfth a month. Tax and one-time charges are not included.</p>
+          </More>
+        )}
+        {group === null ? (
+          <More title="Budget and cost groups" meta={data.budget === null ? "No account budget" : `${formatMoney(data.budget)} per billing period`}>
+            <BudgetForm budget={data.budget} save={save} />
+            <div className="cf-actions">
+              <button
+                type="button"
+                onClick={(e) => edit({ id: "", name: "", visibility: "private", budget: null }, e.currentTarget)}
+              >
+                Add cost group
+              </button>
+              <span className="panel-note">A name to collect resources under. Budgets of apps and groups are set with Edit in the table above.</span>
+            </div>
+          </More>
+        ) : (
+          one &&
+          !isFixed(one.id) && (
+            <More title="Budget and name" meta={one.budget === null ? "No budget" : `${formatMoney(one.budget)} per billing period`}>
+              <div className="cf-actions">
+                <button type="button" onClick={(e) => edit(one, e.currentTarget)}>
+                  Edit {one.name}
+                </button>
+              </div>
+            </More>
+          )
+        )}
+        <More id={SOURCES} title="Data sources" meta={alert.collection ? "Problems" : undefined}>
+          <CoverageTable coverage={data.coverage} />
+        </More>
+      </div>
+      {editing && (
+        <AppEditor
+          key={editing.group.id}
+          app={editing.group}
+          save={save}
+          close={() => setEditing(null)}
+          restoreFocus={() => (editing.invoker.isConnected ? editing.invoker : document.getElementById("content"))?.focus()}
+        />
+      )}
+    </>
   );
 }

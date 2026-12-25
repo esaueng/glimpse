@@ -5,7 +5,11 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { applyMigrations, MIGRATION_FILES } from "./d1-migrations";
 
 const origin = "https://glimpse.test";
-const WEB_MIGRATIONS = ["0008_web_analytics.sql", "0009_first_visit.sql"];
+const WEB_MIGRATIONS = ["0008_web_analytics.sql", "0009_first_visit.sql"],
+  CHANNELS = "0007_openzcad_channels.sql",
+  STABLE_APP = "0010_openzcad_stable_app.sql";
+/** 0010 builds on the issue inbox and the app registry, so it is never applied without them. */
+const without = (...names: string[]) => MIGRATION_FILES.filter((f) => ![...names, STABLE_APP].includes(f));
 const issuer = "https://test.cloudflareaccess.com";
 let mf: Miniflare, token: string, serviceToken: string;
 type Init = { method?: string; body?: string; headers?: Record<string, string> };
@@ -76,19 +80,20 @@ beforeAll(async () => {
   });
   mf = new Miniflare(
     convertV4MiniflareOptions({
-      workers: [worker("glimpse", "db"), worker("pending", "pending-db"), worker("no-web", "no-web-db")],
+      workers: [worker("glimpse", "db"), worker("pending", "pending-db"), worker("no-web", "no-web-db"), worker("no-stable", "no-stable-db")],
     }),
   );
   const db = await mf.getD1Database("DB", "glimpse");
   await applyMigrations(db);
   await applyMigrations(
     await mf.getD1Database("DB", "pending"),
-    MIGRATION_FILES.filter((f) => f !== "0006_issues.sql"),
+    without("0006_issues.sql"),
   );
   await applyMigrations(
     await mf.getD1Database("DB", "no-web"),
-    MIGRATION_FILES.filter((f) => !WEB_MIGRATIONS.includes(f)),
+    without(...WEB_MIGRATIONS),
   );
+  await applyMigrations(await mf.getD1Database("DB", "no-stable"), without(CHANNELS));
   const today = new Date().toISOString().slice(0, 10);
   for (const [app, event, bucket, count] of [
     ["openzcad", "api_request", "none", 1000],
@@ -101,6 +106,10 @@ beforeAll(async () => {
       .prepare("INSERT INTO daily_counts(day,app,level,event,bucket,count) VALUES(?,?,'basic',?,?,?)")
       .bind(today, app, event, bucket, count)
       .run();
+  await db
+    .prepare("INSERT INTO daily_counts_stable VALUES(?1,'openzcad','basic','api_request','none',300),(?1,'openzcad','basic','api_error','none',9)")
+    .bind(today)
+    .run();
 }, 30000);
 afterAll(() => mf?.dispose());
 
@@ -177,6 +186,33 @@ describe("MCP tools", () => {
     expect(health.apps.find((a: { app: string }) => a.app === "openfea").status).toBe("healthy");
     expect(health.needsAttention[0]).toMatchObject({ severity: "critical", app: "openzcad", view: "issues" });
     expect(health.openIssues).toEqual({ open: 0, acknowledged: 0 });
+  });
+  it("reports OpenZCAD Beta and Stable as two apps", async () => {
+    const all = (await tool("get_health", {})).json();
+    expect(all.apps.map((a: { app: string; name: string; requests: number }) => [a.app, a.name, a.requests])).toEqual([
+      ["openzcad", "OpenZCAD Beta", 1000],
+      ["openzcad-stable", "OpenZCAD Stable", 300],
+      ["openfea", "OpenFEA", 500],
+      ["openlattice3d", "OpenLattice3D", 0],
+    ]);
+    expect(all).not.toHaveProperty("pendingMigrations");
+    const stable = (await tool("get_health", { app: "openzcad-stable" })).json();
+    expect(stable.apps).toHaveLength(1);
+    expect(stable.apps[0]).toMatchObject({ app: "openzcad-stable", status: "degraded", requests: 300, serverErrors: 9 });
+    expect(stable.needsAttention[0]).toMatchObject({ app: "openzcad-stable", title: "3.0% of OpenZCAD Stable API requests failed" });
+    expect(stable.needsAttention.every((a: { app: string }) => a.app === "openzcad-stable")).toBe(true);
+    expect((await tool("get_metrics", { days: 1 })).json().daily).toEqual([
+      { day: new Date().toISOString().slice(0, 10), "openfea.requests": 500, "openzcad.requests": 1000, "openzcad.errors": 80, "openzcad-stable.requests": 300, "openzcad-stable.errors": 9 },
+    ]);
+    expect((await tool("get_health", { app: "stable" })).text).toBe("app must be one of: all, openzcad, openzcad-stable, openfea, openlattice3d");
+    expect((await tool("get_health", { app: "openzcad", channel: "stable" })).text).toBe("Unknown argument: channel");
+  });
+  it("says that Stable's totals are missing, not zero, until migration 0007 is applied", async () => {
+    const worker = (await mf.getWorker("no-stable")) as unknown as Fetcher;
+    for (const name of ["get_health", "get_metrics"]) {
+      for (const app of ["all", "openzcad-stable"]) expect((await tool(name, { app }, worker)).json(), app).toMatchObject({ pendingMigrations: [CHANNELS], pendingNote: expect.stringContaining("not zero") });
+      expect((await tool(name, { app: "openfea" }, worker)).json()).not.toHaveProperty("pendingMigrations");
+    }
   });
   it("returns daily metrics", async () => {
     const metrics = (await tool("get_metrics", { app: "openzcad", days: 3 })).json();
@@ -281,8 +317,8 @@ describe("MCP web analytics tools", () => {
   });
   it("lists registered apps without their site keys", async () => {
     const res = await tool("list_apps");
-    expect(res.json().apps.map((a: { id: string }) => a.id)).toEqual(["openfea", "openlattice3d", "openzcad", "shop"]);
-    expect(res.json().apps[3]).toEqual({
+    expect(res.json().apps.map((a: { id: string }) => a.id)).toEqual(["openfea", "openlattice3d", "openzcad", "openzcad-stable", "shop"]);
+    expect(res.json().apps[4]).toEqual({
       id: "shop",
       name: "Shop",
       hosts: ["shop.example.com"],
@@ -344,6 +380,36 @@ describe("MCP web analytics tools", () => {
       { value: "/pricing", visitors: 1, count: 1 },
     ]);
   });
+  it("takes several values and leaves values out", async () => {
+    const traffic = async (args: Record<string, unknown>) => (await tool("get_traffic", { app: "shop", days: 2, ...args })).json(),
+      visits = async (args: Record<string, unknown>) => (await traffic(args)).totals.visits;
+    const both = await traffic({ filters: { country: ["DE", "FR"] } });
+    expect(both).toMatchObject({ filters: { country: ["DE", "FR"] }, totals: { visits: 3 } });
+    expect(both).not.toHaveProperty("exclude");
+    // A list of one and a value given twice are the same as that value.
+    for (const country of ["DE", ["DE"], ["DE", "DE"]]) expect(await traffic({ filters: { country } })).toMatchObject({ filters: { country: "DE" }, totals: { visits: 2 } });
+    expect(await traffic({ exclude: { country: "DE" } })).toMatchObject({ filters: {}, exclude: { country: "DE" }, totals: { visits: 1 } });
+    expect(await visits({ exclude: { country: ["DE", "FR"] } })).toBe(0);
+    expect(await visits({ exclude: { page: "/pricing" } })).toBe(2);
+    expect(await visits({ exclude: { event: "Signup" }, filters: { country: "DE", page: ["/", "/pricing"] } })).toBe(1);
+    expect((await tool("get_breakdown", { app: "shop", days: 2, dimension: "country", exclude: { country: "DE" } })).json()).toMatchObject({
+      filters: {},
+      exclude: { country: "DE" },
+      rows: [{ value: "FR" }],
+    });
+    expect(await visits({ filters: { page: Array.from({ length: 30 }, (_, i) => `/${i || ""}`) } })).toBe(3);
+  });
+  it("describes both in the tool schemas", async () => {
+    const { tools } = (await rpc("tools/list")).result as { tools: { name: string; inputSchema: { properties: Record<string, { properties?: Record<string, unknown> }> } }[] };
+    for (const name of ["get_traffic", "get_breakdown"]) {
+      const { filters, exclude } = tools.find((t) => t.name === name)!.inputSchema.properties;
+      expect(Object.keys(filters!.properties!)).toEqual(Object.keys(exclude!.properties!));
+      expect(Object.keys(exclude!.properties!)).toContain("country");
+      for (const hidden of ["app", "language", "screen", "version", "region"]) expect(exclude!.properties).not.toHaveProperty(hidden);
+    }
+    for (const name of ["get_health", "get_metrics", "list_issues"])
+      expect(tools.find((t) => t.name === name)!.inputSchema.properties.app).toMatchObject({ enum: ["all", "openzcad", "openzcad-stable", "openfea", "openlattice3d"] });
+  });
   it("rejects bad arguments, unknown apps and opted-in dimensions", async () => {
     const error = async (name: string, args?: unknown) => {
       const res = await tool(name, args);
@@ -356,6 +422,20 @@ describe("MCP web analytics tools", () => {
     expect(await error("get_traffic", { days: 91 })).toBe("days must be an integer from 1 to 90");
     expect(await error("get_traffic", { filters: { language: "fr" } })).toBe("Unknown argument: language");
     expect(await error("get_traffic", { filters: { country: 1 } })).toContain("filters.country must be text");
+    for (const country of ["", [], [""], ["DE", 1], [["DE"]], { value: "DE" }, null, "x".repeat(301)])
+      expect(await error("get_traffic", { exclude: { country } }), JSON.stringify(country)).toBe("exclude.country must be text of 1 to 300 characters, or a list of such texts");
+    expect(await error("get_traffic", { exclude: { language: "fr" } })).toBe("Unknown argument: language");
+    expect(await error("get_traffic", { exclude: ["DE"] })).toBe("Arguments must be an object");
+    expect(await error("get_traffic", { filters: { country: "DE" }, exclude: { country: "FR" } })).toBe("Use a dimension in filters or in exclude, not both");
+    const many = "Use at most 8 filtered dimensions and 30 values";
+    expect(await error("get_traffic", { filters: { page: Array.from({ length: 31 }, (_, i) => `/${i}`) } })).toBe(many);
+    expect(
+      await error("get_breakdown", {
+        dimension: "page",
+        filters: { channel: "a", source: "a", referrer: "a", medium: "a", campaign: "a" },
+        exclude: { page: "a", entry: "a", exit: "a", country: "a" },
+      }),
+    ).toBe(many);
     expect(await error("get_breakdown", {})).toContain("dimension must be one of: app, channel");
     expect(await error("get_breakdown", { dimension: "language" })).toContain("dimension must be one of");
     expect(await error("list_apps", { app: "shop" })).toBe("Unknown argument: app");
@@ -367,8 +447,18 @@ describe("MCP web analytics tools", () => {
         isError: true,
         text: `Database migration pending: ${WEB_MIGRATIONS.join(", ")}`,
       });
-    expect((await tool("get_health", {}, worker)).json().apps).toHaveLength(3);
+    expect((await tool("get_health", {}, worker)).json().apps).toHaveLength(4);
     expect((await tool("list_issues", {}, worker)).isError).toBe(false);
+  });
+  it("names migration 0010 when Stable has no registry entry yet", async () => {
+    const worker = (await mf.getWorker("pending")) as unknown as Fetcher;
+    expect((await tool("list_apps", {}, worker)).json().apps).toHaveLength(3);
+    for (const [name, args] of [["get_traffic", {}], ["get_breakdown", { dimension: "page" }]] as const) {
+      expect(await tool(name, { ...args, app: "openzcad-stable" }, worker)).toMatchObject({ isError: true, text: `Database migration pending: ${STABLE_APP}` });
+      for (const app of ["openzcad", "all"]) expect((await tool(name, { ...args, app }, worker)).isError).toBe(false);
+      expect((await tool(name, { ...args, app: "nope" }, worker)).text).toBe("No app nope. Call list_apps for the ids.");
+      expect((await tool(name, { ...args, app: "openzcad-stable" })).isError).toBe(false);
+    }
   });
   it("serves the same data to the dashboard, behind Access", async () => {
     const path = `${origin}/api/analytics/report?app=shop&from=${today}&to=${today}`;

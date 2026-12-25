@@ -4,6 +4,7 @@ import { useId, useRef, useState, type KeyboardEvent, type PointerEvent, type Re
 import { DataTable, useEscape, useHeldReadout } from "../charts";
 import { number } from "../data";
 import { change, pointLabel, pointTitle } from "./format";
+import { Tick, type Compare } from "./parts";
 
 /** `value` is null where the measure does not exist, e.g. a ratio on a day without visits. */
 export type TrendPoint = { at: string; value: number | null };
@@ -36,7 +37,8 @@ const WIDTH = 1000,
 export function TrendChart({
   label,
   current,
-  previous,
+  previous: earlier,
+  compare,
   names,
   format = number,
   whole = true,
@@ -51,6 +53,8 @@ export function TrendChart({
   label: string;
   current: TrendPoint[];
   previous?: TrendPoint[] | null;
+  /** Lets the key switch the earlier period on and off. Without it the line is always drawn. */
+  compare?: Compare;
   /** The two periods in words, for the key and the table. */
   names: { current: string; previous?: string };
   format?: (value: number) => string;
@@ -73,12 +77,14 @@ export function TrendChart({
     id = useId();
   useEscape(at !== null, () => setAt(null));
   useHeldReadout(touch && at !== null, plot, () => setAt(null));
-  const hourly = current[0]?.at.length === 13,
+  const previous = compare?.on === false ? null : earlier,
+    hourly = current[0]?.at.length === 13,
     // A day keeps its full width while it is running, so the line grows into it.
-    length = hourly ? 24 : Math.max(current.length, previous?.length ?? 0),
+    length = hourly ? 24 : Math.max(current.length, earlier?.length ?? 0),
     values = [...current, ...(previous ?? [])].flatMap((p) => (p.value === null ? [] : [p.value])),
     { top, ticks } = scale(values, whole),
-    blank = !values.some((v) => v > 0),
+    // Also with the earlier line switched off: the key that brings it back stays.
+    blank = ![...current, ...(earlier ?? [])].some((p) => (p.value ?? 0) > 0),
     x = (i: number) => (length > 1 ? (i / (length - 1)) * WIDTH : WIDTH / 2),
     y = (v: number) => HEIGHT - (v / top) * HEIGHT,
     left = (i: number) => `${x(i) / (WIDTH / 100)}%`,
@@ -275,15 +281,26 @@ export function TrendChart({
         </div>
       </div>
       <div className="an-chart-foot">
-        {names.previous && previous && !blank ? (
+        {names.previous && earlier && !blank ? (
           <ul className="an-keys" id={`${id}-keys`}>
             <li>
               <i className="an-key" />
               {names.current}
             </li>
             <li>
-              <i className="an-key previous" />
-              {names.previous}
+              {compare ? (
+                <button type="button" className="an-key-switch" aria-pressed={compare.on} onClick={() => compare.set(!compare.on)}>
+                  <Tick on={compare.on} />
+                  <i className="an-key previous" />
+                  <span className="sr-only">Compare with </span>
+                  {names.previous}
+                </button>
+              ) : (
+                <>
+                  <i className="an-key previous" />
+                  {names.previous}
+                </>
+              )}
             </li>
           </ul>
         ) : (

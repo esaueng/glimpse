@@ -1,62 +1,64 @@
 # Dashboard implementation contract
 
 Direction: "Aperture", a dark console built around the mark's pale blue. Native
-React, CSS and SVG. No chart or UI dependency, imagery, gradients or fetched
-fonts (system sans and monospace stacks only, within the `style-src 'self'`
-policy). The layout has one job: show which app, which dates and which numbers,
-with as little around them as possible.
+React, CSS and SVG. No chart or UI dependency, imagery, decorative gradients or
+fetched fonts (system sans and monospace stacks only, within the
+`style-src 'self'` policy). The layout has one job: show which app, which dates
+and which numbers, with as little around them as possible. The first screen of a
+1000×665 window answers the page's question; check that size first, then
+1440×900, 390×800 and 360×740.
 
 ## Shell
 
 The code lives in `web/shell/`; `web/Dashboard.tsx` connects it to the URL and
-the data. `web/shell/nav.ts` is the page map: names, groups, and which apps each
-page applies to. Change navigation there.
+the data. Change navigation in `web/shell/nav.ts`: page names, groups, and which
+apps each page applies to.
 
-A 232px sidebar holds the mark, the app switcher, the navigation and the access
-label. It widens with larger text so page names stay whole.
+One header stands over every page. Its first row holds the mark (opens
+Overview), the app switcher, the page tabs and a settings button:
 
 | Group | Pages |
 |---|---|
-| (none) | Overview |
-| Analytics | Traffic, Events, Audience |
-| Health | Issues, Performance |
-| Product | Usage, Storage |
-| Infrastructure | Costs |
-| Settings (at the bottom) | Apps, Connections, Privacy |
+| `overview` | Overview |
+| `web` | Traffic, Events, Audience |
+| `product` | Usage, Performance, Storage, Issues |
+| `costs` | Costs |
+| `settings` (behind the button) | Apps, Connections, Privacy, as tabs in the second row |
 
-The current page has a filled background and `aria-current="page"`. At 900px and
-below the sidebar becomes a sticky top bar with the mark, the app switcher and a
-menu button (`aria-expanded`, Escape closes).
+The current page is underlined and has `aria-current="page"`. The tab names the
+page and the switcher names the app, so pages repeat neither. The `h1` ("Usage,
+OpenFEA") is for screen readers and takes focus after a page change.
 
-App switcher: a button showing the app's colour and name, opening a list with a
-search field (name, id or hostname), All apps, every registered app with its
-status, and Add app. Arrow keys move, Enter chooses, Escape closes and returns
-focus. Choosing an app:
+The second row changes what the page shows. Left: filters, who is online and
+which visitors the page covers (`HeaderControls`). Right: the page's own actions
+(`HeaderActions`), the timeframe and Refresh. Settings pages have no timeframe
+and Costs has billing periods. The time of the last update is in Refresh's name
+and tooltip; a failure is written beside it.
 
-- stays on the page when it applies to that app (Costs: when that app has costs);
-- opens that app's Traffic from pages that cover all apps (Overview, Apps,
-  Connections, Privacy) and from pages the app has no data for.
+The header sticks to the top above 760px. Its measured height is `--head`;
+`scroll-padding-top` uses it, so a focused control never stops behind it.
 
-The switcher names what the page covers, so it says All apps on Overview, Apps,
-Connections and Privacy. The app chosen before is remembered and comes back on the
-next page that uses one. Costs starts with that app in its own App filter, and the
-switcher follows that filter.
+App switcher: a button with the app's colour and name, opening a list of All
+apps and every app, with "Live", "Waiting" or "Paused" where that is so. From
+nine apps on it has a search field (name, id or hostname); with fewer, typing
+jumps to a name. Escape closes it and returns focus. Choosing an app stays on
+the page, except:
 
-Performance, Usage and Storage read data that only OpenZCAD, OpenFEA and
-OpenLattice3D send. They are left out of the navigation for other apps. A link to
-one still opens, and says why it is empty and where to go.
+- from a settings page it opens that app's Overview. Settings cover every app;
+- from Usage, Performance, Storage or Issues it opens Traffic when the app is
+  not built in.
 
-Page header: title, then the controls the page uses, then "Updated HH:MM UTC" and
-Refresh. It sticks to the top above 900px. Its measured height is `--head`;
-`scroll-padding-top` uses it, so a focused control never stops behind it. A page without a timeframe (Costs,
-Apps, Connections, Privacy) does not show one. The OpenZCAD Beta and Stable
-toggle appears there only on Issues, Performance, Usage, Storage and Connections,
-and only when OpenZCAD is in scope. On Overview it changes health figures only, so
-it stands in the heading of Needs attention. Pages can put their own actions
-in the header with `HeaderActions` (Costs its Refresh, Apps its Add app).
+Only the built-in apps send what those four pages show: OpenZCAD Beta, OpenZCAD
+Stable, OpenFEA and OpenLattice3D. Other apps do not get the tabs. A link to one
+still opens and says why it is empty.
 
-The demo shows "Demo · All numbers are made up." above every page. The demo build
-check requires that text.
+OpenZCAD Beta (`openzcad`, the id its history is stored under) and OpenZCAD
+Stable (`openzcad-stable`) are two apps everywhere. There is no channel switch.
+Before migration 0010 Stable is listed and its service data works, but it cannot
+collect website visits; Apps says so.
+
+The demo shows "Demo · All numbers are made up." above every page. The demo
+build check requires that text.
 
 ## URL
 
@@ -64,232 +66,260 @@ Everything needed to reopen a view is in the query string.
 
 | Parameter | Meaning |
 |---|---|
-| `view` | `home` (default), `traffic`, `events`, `audience`, `issues`, `performance`, `usage`, `storage`, `costs`, `apps`, `sources` (Connections), `privacy` |
-| `app` | `all` or an app id |
-| `range`, or `from` and `to` | A preset such as `30d` (default), or custom UTC dates |
-| `channel` | `stable`; Beta is the default |
-| `f` | `dim:value`, repeatable, one per dimension |
-| `event` | The event shown on Events; the first in the list by default |
+| `view` | `home` (default), `traffic`, `events`, `audience`, `usage`, `performance`, `storage`, `issues`, `costs`, `apps`, `sources` (Connections), `privacy` |
+| `app` | `all` (default) or an app id |
+| `range`, or `from` and `to` | `today`, `yesterday`, `7d`, `14d`, `30d` (default), `90d`, `this-week`, `prev-week`, `this-month`, `prev-month`; or custom UTC dates |
+| `f` | Web visits: `field:value`, once per value. Several values of a field mean any of them; `field!:value` leaves it out. At most 8 fields and 30 values |
+| `event` | The event shown on Events; by default the one with the most visitors |
+| `sort` | The order of a page's main table: `column.asc` or `column.desc` |
+| `metric` | The measure in the chart (Overview, Traffic, Usage, Performance, Storage) |
+| `compare` | `off` hides the earlier period |
+| `status`, `q` | Issues: `active` (default), `resolved` or `ignored`; the search text |
+| `apps`, `severity`, `category`, `service` | Issues: filters, values separated by commas |
+| `cf_period`, `cf_from`, `cf_to` | Costs: `current` (default), the start of another billing period, or `custom` with two dates |
+| `cf_app`, `cf_visibility`, `cf_product`, `cf_currency` | Costs: filters. `cf_app` is a cost group without an app; visibility and product can repeat |
 
 - Changing page, app, filters or the shown event, or opening a day from a chart,
-  adds a history entry, so Back undoes it. Choosing in the timeframe menu or
-  changing the channel replaces the current entry.
-- `event` is not a filter: it stays on Events. "Show these visitors in Traffic" makes
-  it one. An older link with `f=event:Signup` to Events opens that event.
-- Filters stay while moving between Traffic, Events and Audience and are dropped
-  elsewhere. Changing app keeps only filters that mean the same in another app
-  (a country, not a page path).
-- Anything unusable is corrected and named in a notice above the page. An app id
-  is checked once the registry has loaded; an unknown one shows all apps.
-- Overview always covers all apps, so an older link to one app's home page shows
-  every app.
-- Earlier links still work: `overview` opens Usage, `diagnostics` Issues and
-  `cloudflare` Costs.
-- Parameters Glimpse does not own are kept.
+  adds a history entry, so Back undoes it. Timeframe, billing period, order,
+  measure, comparison, status and search replace the current entry.
+- `sort` to `service` in the table describe one page's view: another page drops
+  them, and another app keeps all but `apps` and `service`. New ones go in
+  `VIEW_KEYS` (`web/ranges.ts`).
+- `event` is not a filter. "Show these visitors in Traffic" makes it one. On
+  Events a filter by a single event, from another page or an earlier link,
+  becomes the shown one; beside `event` in the link it stays a filter.
+- `f` stays while moving between Traffic, Events and Audience, apart from a
+  single event on Events, and is dropped elsewhere. Another app keeps only filters that mean the same there (a country,
+  not a page path).
+- `cf_*` parameters stay on other pages; `cf_app` goes when another app is
+  chosen. Parameters Glimpse does not own are kept.
+- An unusable timeframe, app or `f`, such as a filter by app under one app, is corrected and named in a notice above the
+  page. An app id is checked once the registry has loaded. An unknown page opens
+  Overview and other unusable values fall back to their default, without a
+  notice.
+- Earlier links still work. `view=overview` opens Usage, `diagnostics` Issues
+  and `cloudflare` Costs. `app=openzcad&channel=stable` opens OpenZCAD Stable;
+  otherwise `channel` is ignored. `view=events&f=event:Signup` opens that event.
+  `cf_app` with an app's cost group opens Costs for that app.
+
+## Timeframe, filters and order
+
+7d, 30d and 90d are one press. The menu beside them shows the exact dates,
+rolling presets (past 7, 14, 30, 90 days), calendar presets (weeks start Monday,
+all UTC) and a custom range. The API caps ranges at 90 days. Costs has a similar
+menu with billing periods and custom dates of up to 400 days.
+
+`FilterBar` (`web/filters.tsx`) is the only filter control. "Filter" asks what,
+then which; both lists have a search field and move with the arrow keys. Values
+of web visits and issues show how many choosing them would leave. Each filtered
+field is one chip that reopens its values; two or more bring Clear all.
+Different fields apply together.
+
+| Page | Fields |
+|---|---|
+| Traffic, Events, Audience | App (with all apps), source, channel, referrer, campaign, medium, page, entry page, exit page, event, country, device, browser, system; for opted-in visits only: language, region, screen, version |
+| Issues | App (with all apps), severity, category, service |
+| Costs | Cost group (with all apps), visibility, product, currency (with more than one) |
+
+- Fields take several values, except cost group and currency. "is not" exists
+  for web visits. A note says that an opted-in field leaves everyone else out.
+- On Traffic and Audience, pressing a row of a card switches it on or off, and a
+  second row joins the first. "View all", "Details" or, on a filtered card, "Add
+  another country" opens every row with search, order, tick boxes and is / is
+  not. Choices apply at once.
+- Tables sort by their column headers (`web/table.tsx`), never by a separate
+  control. Text starts at A, figures at the largest, and rows without a value
+  come last both ways. Only a page's main table keeps its order in the URL.
 
 ## App registry
 
-`GET /api/apps` supplies the switcher, names and colours. If it fails (most often
-because migration 0008 or 0009 is pending), the three built-in apps still work on every
-health and product page. Overview shows its earlier health view, and the other
-web analytics pages show the server's message, which names the fix, and a retry.
-
-Timeframe picker: the trigger shows the timeframe's name and, where there is room,
-its dates. The popover always shows the exact dates, then rolling presets (past 7,
-14, 30, 90 days), calendar presets in two columns (weeks start Monday, all UTC)
-and a custom range. Presets are stored as `range=7d` and roll forward each UTC
-day; custom ranges store `from` and `to`. The API caps ranges at 90 days. Escape
-and outside clicks close it and return focus to the trigger.
+`GET /api/apps` supplies the switcher, names and colours. If it fails (most
+often because migration 0008 or 0009 is pending), the built-in apps still work
+on Usage, Performance, Storage, Issues, Connections and Costs. The web analytics
+pages and Apps show the server's message, which names the fix, and a retry;
+Overview adds app health and Needs attention.
 
 ## Two levels of data
 
 Every web analytics figure is either basic or detailed, and the page says which
 with a badge: "Basic · all visitors" or "Detailed · opted-in". Levels are never
-added together. Use `LevelBadge` from `web/ui.tsx`, once per panel or page, not on
-every number. It is a button that says what the level means and links to Privacy.
-The health and product pages use the same detailed badge for optional counts. The
-words come from `levels` in `web/ui.tsx`; Apps and Privacy use the same ones.
+added together. Use `LevelBadge` from `web/ui.tsx`, once per panel or page, not
+on every number. It is a button that says what the level means and links to
+Privacy. A filter by an opted-in field turns the badge of Traffic and Events to
+Detailed. Usage, Performance, Storage and Issues use the same badges, or say
+"all users" and "opted-in users". The words come from `levels` in `web/ui.tsx`.
 
-The health and product pages run two parallel queries for the same app and dates,
-one `basic` and one `optional`. The web analytics pages use `AnalyticsClient`
-(`web/analytics/client.ts`), which has a live and an in-memory demo version.
+Those four pages, Overview and Connections run two parallel queries for the same
+app and dates, one `basic` and one `optional`. The web analytics pages use
+`AnalyticsClient` (`web/analytics/client.ts`), which has a live and an in-memory
+demo version.
 
 ## Pages
 
-- Overview, Traffic, Events and Audience: see `web/analytics/`. They receive
-  `AnalyticsPageProps` and own their loading, error and empty states. Empty states
-  link to the app's install steps. A page waiting for a first visit asks again when
-  one arrives.
-- Filters: active filters stay in view while the page scrolls, with the filtered
-  count and, for two or more, Clear all. On phones they are one line that scrolls
-  sideways. An empty result under a filter says so and offers Clear filters; it never
-  says that data is missing altogether.
-- With all apps, a path that several apps use counts as one page. The Pages list and
-  the online list say so.
-- Changes name the earlier dates they are measured from. Two figures that read the
-  same show no change.
-- Events: choosing an event shows its detail beside the list, or below it on narrow
-  pages, where the page scrolls to it and focuses its name. Properties stay visible
-  while they are stored, also after detailed collection was switched off.
-- Weekly retention: a week that the range covers only in part has a dashed outline
-  and no tint, and is read out as "so far" or "part of the week".
-- Lists hide Share before names when space is short, and a region's code stays whole.
-- Apps: every registered app with its hostnames, level, status and last visit.
-  Statuses are Receiving, No recent visits (nothing for two days), Waiting for
-  first visit, Paused and No hostname yet. The selected app opens in place with its install snippet, settings, key replacement
-  and deletion. Adding an app asks for a website address and a name, then shows
-  the snippet and watches for the first visit: it checks every 5 seconds while the
-  tab is visible and stops after 10 minutes. A status line above the list confirms
-  adding and deleting. Focus goes to the install steps after adding and to Add app
-  after Cancel, Done and Delete. Deleting removes the app's visits and
-  events and requires typing its id. Built-in apps cannot be deleted. In the demo
-  all of this changes sample data in memory only.
-- Health view, shown on Overview when the registry is unavailable: one card per
-  app in scope with a status (Healthy, Degraded, Failing, No traffic), API requests with a daily sparkline, server-error share,
-  share of API requests at 1 s or more, diagnostics and the last day with data.
-  Degraded at 1% server errors, 10% of timed requests at 1 s or more, or an open
-  critical inbox issue; failing at
-  5% server errors (`web/health.ts`; the thresholds are stated on the page). A
-  "Needs attention" list ranks signals as critical, warning or note, each with
-  its evidence and a link to the page that explains it: error rate, slow
-  responses, a one-day error spike (at least 5 errors and 3× the median day),
-  export, solver or generation failure shares of 10% or more with at least 5
-  attempts, apps with no requests, and the top three diagnostic codes. "At a
-  glance" shows opted-in workspaces, exports, cloud accounts and storage; a chart
-  pair shows daily requests by app and server errors.
-- Performance: a stat strip of API requests, server-error rate and the share of
-  timed requests under 100 ms and at 1 s or more; daily requests by app and daily
-  error rate; API response-time ranges per app; and the slow-operations panel.
-- Connections (`view=sources`): webhooks first. Connect Workers Issues shows the
-  URL and the secret once, with copy buttons and the setup steps. Rows show received and rejected
-  counts, last delivery and status, unrecognised key paths, and actions to
-  rotate the secret or remove the source. "Agent access" shows the MCP URL with a
-  copy button. Then connected sources (each app's analytics binding with its last data
-  day, OpenZCAD cloud snapshots, Cloudflare usage and billing with a link to
-  Costs) and planned ones, each with its delivery method (push, pull, probe)
-  and state. Planned sources are labelled Planned and never shown as data.
-  Always reads all apps over the past 30 days.
-- Usage: a four-cell stat strip of opted-in cloud accounts, projects and revisions
-  from the latest OpenZCAD snapshot with the change since the first snapshot in
-  range; workspaces opened. Cloud growth as compact sparkline rows (accounts,
-  projects, revisions, stored bytes with start, end and change) and, under them, an
-  account-activity row from the latest snapshot (saved in the last 7 and 30 days,
-  no save for 90 days or more, each with its share of accounts), activity by app with each app's
-  main outputs and its share of API requests, top CAD operations, feature
-  categories (only those an app in scope can send), OpenFEA workflow steps and
-  solver backend, and model complexity: part-count ranges (OpenZCAD and OpenFEA)
-  and lattice cell-count ranges (OpenLattice3D), each with an N/A row when the
-  filter excludes its apps.
-- Issues, inbox first: grouped problems from webhook sources, with Active
-  (open and acknowledged), Resolved and Ignored tabs showing counts, and All,
-  Errors and Security filters. The app filter applies. Rows show severity,
-  title, Worker and app, occurrences, time since last seen and status, and
-  expand to show first and last seen, error type, stack frames, note, recent
-  activity, a note field and the actions for the status (Acknowledge, Resolve,
-  Ignore, Reopen), plus a Cloudflare link. With no source it offers "Connect
-  Workers Issues". Then "App diagnostics":
-  a six-cell stat strip of server errors with error rate, diagnostic codes, failed exports,
-  solver runs and generations with failure rates, cloud request failures.
-  Daily server-error and diagnostic charts, ranked diagnostic codes (all three
-  apps), cloud status ranking, the local report inspector, and a collapsed table
-  of every opt-in bucket. - Storage: stored bytes with change in range, project data, storage overhead,
-  per-project and per-account averages, revisions and unknown-size artifacts;
-  stored and project data over time; snapshot project-size ranges; saved,
-  upload and download size observations (OpenLattice3D: saved only, with an N/A
-  row for transfers and cloud saves); cloud saves under 1 s; daily snapshot
-  history in a scrolling table.
+With all apps a page compares them in a sortable table where it can. With one
+app it shows only what applies to it: no N/A tiles, no panels about others.
+
+- Overview, all apps: combined visitors, visits, pageviews and views per visit
+  over a low chart; Needs attention; a table with visitors, change, trend,
+  pageviews, online, API requests and health per app. Without any web visits it
+  shows requests and errors instead. A row opens that app's Overview.
+- Overview, one app: its numbers and chart, Needs attention, a Health card for a
+  built-in app, and its top five sources and pages, which open Traffic filtered
+  to them.
+- Needs attention: critical, warning, then info, three at first. Each item names
+  its evidence and opens the page that explains it: open inbox issues, error
+  rate, slow responses, a one-day error spike (at least 5 errors and 3× the
+  median day), export, solver or generation failure shares of 10% or more with
+  at least 5 attempts, built-in apps without requests, and the top three
+  diagnostic codes. If there is nothing, one line says what was checked.
+- Health: Healthy, Degraded, Failing or No traffic. Degraded at 1% server
+  errors, 10% of timed requests at 1 s or more, or an open critical issue;
+  failing at 5% server errors (`web/health.ts`). The Health card gives the
+  reason.
+- Traffic: six headline numbers, four of which the chart can show; cards for
+  apps, sources, pages, countries, devices and events. With all apps, a path
+  that several apps use counts as one page, and the page says so.
+- Events: totals in one line, a table of every event, and the chosen event
+  beside it, or below it on narrow pages. Properties stay visible while they are
+  stored, also after detailed collection was switched off.
+- Audience, opted-in people only: four headline numbers, how often people visit,
+  weekly retention, languages, regions, screens, versions, and the newest visits
+  step by step. A retention week that the range covers only in part has a dashed
+  outline and no tint.
+- Usage: a table and a chart line per app, or for one app a card of key figures,
+  where pressing one charts it. OpenZCAD has a Basic group (all cloud accounts,
+  signed-in accounts, workspace sessions) and a Detailed one. Below: account
+  activity, CAD operations, feature categories, OpenFEA workflow and solver
+  backend, part counts and lattice cells, each only for apps that send them.
+- Performance: API requests, server errors and the shares of timed requests
+  under 100 ms and at 1 s or more, in the same two layouts; response-time
+  ranges; slow operations of opted-in users.
+- Storage: stored bytes, change, projects, size per project, saves and
+  transfers, in the same two layouts and for opted-in accounts and users only;
+  size ranges; for OpenZCAD every daily snapshot behind a disclosure.
+- Issues, inbox first: grouped problems from webhook sources, as Active (open
+  and acknowledged), Resolved and Ignored with counts and a search field, the
+  worst first, then the latest. The timeframe does not limit the inbox. A row opens in place with its facts, stack
+  frames, note, recent activity and actions (Acknowledge, Resolve, Ignore,
+  Reopen); a closed row has the quick ones. After an action focus goes to the
+  next issue and a line offers Undo. Then App diagnostics: failures by app, or
+  four tiles for one app; server errors and diagnostic codes per day; codes and
+  failed cloud requests. All event buckets and the local report reader are
+  closed at the end.
 - Costs: Esau infrastructure usage and costs, separate from application
   analytics and read from the private `cf_*` tables (see
-  [CLOUDFLARE.md](CLOUDFLARE.md)). A stat strip of metered or allocated usage
-  cost, fixed subscriptions, projected metered cost and account budget
-  remaining; a "Needs attention" list of cost and collection alerts; daily
-  metered cost by product with its data table; product usage and cost;
-  applications with allocated costs and owner-editable cost groups (Add cost group; this does not add an app to
-  analytics) and budgets; resource usage and ownership; fixed subscriptions; budget
-  monitoring; and collection coverage per source with status and last
-  success. Until the monitor is configured it shows connection guidance
-  instead. Budget and app-mapping edits are sent to
-  `POST /api/cloudflare/settings` behind Access; the analytics pages are
-  read-only.
-- Privacy: what each level collects, how visitors are recognised, how long data is
-  kept, what is never stored and how to turn it off, with the separate limits on
-  product and health metrics and infrastructure costs. Retention figures come from
-  the contract constants. Every factual commitment is covered by a test in
-  `test/shell.test.tsx`; change the page and the behaviour together.
+  [CLOUDFLARE.md](CLOUDFLARE.md)). Alerts, then usage cost, projection, budget
+  left and subscriptions over the daily cost by product. All apps: apps and cost
+  groups, products, and closed at the end resources, subscriptions, budget with
+  Add cost group (which does not add an app to analytics) and data sources. One
+  app: its estimated cost, share of the account, products and resources. Until
+  the monitor is configured the page shows connection guidance. Edits go to
+  `POST /api/cloudflare/settings` behind Access.
+- Apps: one line per app with hostname, what it collects and last visit, opening
+  in place to its install code, settings, key replacement and deletion. "Add
+  app" is in this page's header. It asks for a website address and a name, then
+  shows the snippet and checks for the first visit every 5 seconds while the tab
+  is visible, for at most 10 minutes. Deleting removes the app's visits and
+  events and requires typing its id. Built-in apps can be paused, not deleted.
+  In the demo this changes sample data in memory only.
+- Connections, always all apps over the past 30 days: what arrives, how, when it
+  last did, and the page that shows it. The header button connects Workers
+  Issues; the URL and secret are shown once with the setup steps. Below: the MCP
+  URL and planned connections, never shown as data.
+- Privacy: what each level collects, how visitors are recognised, how long data
+  is kept, what is never stored and how to turn it off. Every factual commitment
+  is covered by a test in `test/shell.test.tsx`; change the page and the
+  behaviour together.
+
+## Empty, missing and failed
+
+- "—" means nothing received, or no such figure for that app; it is never zero.
+  "Not collected" is for metrics that a snapshot did not carry (the note says
+  whether OpenZCAD did not send it or migration 0005 is pending). A count held
+  back by the k-threshold shows "Withheld", never a number: fewer than 5 accounts
+  are in it or outside it.
+- A chart without anything to draw says what there is none of: "No server errors
+  in this range" is not "No requests in this range".
+- An app without any visit shows its next step. A page waiting for a first visit
+  loads by itself when one arrives.
+- An empty result under a filter says that nothing matches, never that data is
+  missing altogether. Events, Audience and Issues offer to clear the filters.
+- A failed refresh keeps the prior results and says so. Without any, the message
+  takes their place. A new app never shows the last one's numbers. A page that
+  crashes offers Try again and Reload under a working header.
+- Changes name the earlier dates they are measured from. Two figures that read
+  the same show no change. An unfinished day is dashed, and alone it is not
+  compared with a whole one.
 
 ## Look
 
-Tokens are defined at the top of `web/style.css`. Use them; do not add colours to
-components.
+Tokens are defined at the top of `web/style.css`. Use them; do not add colours
+to components.
 
-- Surfaces: `--canvas`, `--sidebar`, `--surface`, `--surface-2`, `--sunken`,
-  `--hover`, `--selected`. Lines: `--line-soft` between rows and around cards,
-  `--line` for popovers.
-- Text: `--text`, `--text-soft`, `--muted`, `--faint`. All reach 4.5:1 on the
-  surfaces they are used on.
-- `--accent` is for selection, links, the primary button and single-series charts.
-- Status: `--ok`, `--warn`, `--error`, each with a fill and a line. A status always
-  has a word beside its colour.
+- Surfaces: `--canvas`, `--surface`, `--surface-2`, `--sunken`, `--hover`,
+  `--selected`. Lines: `--line-soft` between rows and around cards, `--line` for
+  popovers.
+- Text: `--text`, `--text-soft`, `--muted`, `--faint`. All reach 4.5:1 on these
+  surfaces.
+- `--accent` is for focus, selection, links, the primary button and a chart's
+  main line.
+- Status: `--ok`, `--warn`, `--error`. A status always has a word beside its
+  colour.
 - App colours: `--app-<colour>` for the eight registry colours. An app's colour
-  marks its swatch and its series, never text. On the health and product pages the
-  built-in apps use `--app-openzcad`, `--app-openfea` and `--app-openlattice3d`,
-  which the shell sets from the registry.
+  marks its swatch and its series, never text. For the built-in apps the shell
+  also sets `--app-<id>` from the registry.
 - Spacing: `--s1` to `--s6` (4, 8, 12, 16, 24, 32px).
 
-Controls: one primary button per page at most. Other buttons and pickers are
-filled and have no outline; outlines are for text fields. Destructive buttons use
-`.danger` inside a confirmation.
+Controls: one primary button per page or popover at most. Other buttons are
+filled and have no outline; outlines are for text fields and the app switcher.
+Destructive buttons use `.danger` and ask for confirmation.
 
 Type: one system sans stack with tabular figures; monospace for code, URLs, IDs
-and stack frames. 22px page titles, 15px section and panel titles. Sizes are
-written with `--text-px` so they follow the browser's text size. Cards have a 10px
-radius and controls 7px; badges and pills are fully rounded.
+and stack frames. 15px panel titles. Sizes are written with `--text-px` so they
+follow the browser's text size. Cards have a 10px radius and controls 7px;
+badges and pills are fully rounded.
 
 Shared pieces in `web/ui.tsx`: `Panel`, `Tile`, `Skeleton`, `AppSwatch`,
-`LevelBadge`, `Switch`, `Copy`.
+`LevelBadge`, `Switch`, `Copy`. Panels sit on a soft line; figures inside a card
+never get boxes of their own.
 
-Structure: panels sit on a soft line; figures inside a card never get boxes of
-their own. Grouped figures (health-card stats, At a glance, feature categories,
-account activity) share 1px hairline dividers, like the stat strip. Rows that
-lead elsewhere (health cards, Needs attention) are clickable across their
-whole area through their existing link button. With one app in scope, its
-health card puts the request figure and its stats side by side instead of
-stretching them across the page.
+Motion: 140ms transitions on controls and rows, a 220ms fade-in when a page
+opens, a 120ms pop for menus and a pulsing skeleton while the first data loads.
+`prefers-reduced-motion` removes all of it.
 
-Motion: 140ms colour and border transitions on controls and rows, a 220ms
-fade-in when a page opens, a short pop for the timeframe popover and a pulsing
-skeleton while the first data loads. `prefers-reduced-motion` removes all of it.
+Charts: React-owned SVG lines in a 1000×200 view box with non-scaling strokes. A
+chart with more than one series has a text legend. Pointing at a chart shows a
+readout of the nearest day; on touch it stays until a tap elsewhere, a scroll or
+Escape. `TrendChart` (web visits, and one app on Usage, Performance and Storage)
+is also read with the arrow keys. For web visits its earlier period is a dashed
+line with a tick box in the key, and a click, Enter or, on touch, "Open this
+day" opens that day by the hour. `LineChart` draws a line per app, and failures
+on Issues. Costs stacks daily columns by product, and a product keeps its colour
+under any filter. Every chart over time has a "Data table · UTC" disclosure with
+exact values, and bars and columns carry text values or an accessible label, so
+no value is hover-only.
 
-Charts: React-owned SVG lines in a 1000×200 view box with non-scaling strokes;
-tick and date labels are HTML. At most four gridlines. A chart with more than
-one series shows a text legend under its date axis. Pointing at a line chart
-shows a crosshair and a readout of each series for the nearest day. On touch the
-readout stays until a tap elsewhere, a scroll or Escape. The peak is written below
-the plot, where it cannot cover the line. On the web analytics charts a click, Enter
-or, on touch, "Open this day" opens that day by the hour. Costs' daily stacked columns show the day's total on
-hover. Readouts are aria-hidden conveniences: every chart has a
-"Data table · UTC" disclosure with exact values, and bars, columns and stacked
-bars carry text values or an accessible label, so no value is hover-only. No
-live animation. Failed refresh keeps prior results and marks them stale.
+## Sizes
 
-Empty, unavailable and unsupported stay distinct: "—" for not yet received,
-"N/A" with the owning app named when the filter excludes it (owners follow the
-per-app allowlist in `src/expanded.ts`; a panel with several measures shows an
-N/A row for each excluded one, after those that apply), and "Not collected"
-for metrics Glimpse does not record, or that the snapshot did not carry (the note
-says whether OpenZCAD did not send it or migration 0005 is pending). A count held
-back by the k-threshold shows "Withheld (fewer than 5)", never a number.
+| Window | What changes |
+|---|---|
+| 1120px and below | Page margins go from 32 to 20px and the tabs move closer |
+| 960px and below | The tabs get a row of their own, which scrolls sideways |
+| 760px and below | The header scrolls away with the page. Margins are 16px, menus span the page, and wide tables scroll inside labelled regions |
 
-Container breakpoints are in `rem`, so larger text gets the layout of a narrower
-page. Pages stay readable at 200% text.
+Controls are real buttons, links and fields with a visible focus ring, and a
+skip link leads to the content. Container breakpoints of the web visit and
+product pages are in `rem`, so larger text gets the layout of a narrower page.
+Lists hide Share before names when space is short, and a region's code stays
+whole. Issue rows stack and lose their quick buttons on a narrow page or with
+large text.
 
-Mobile (760px and below): the title, timeframe and Refresh share a line, with the
-OpenZCAD channel on the next when shown; the timeframe popover spans the width,
-stat strips reflow, wide tables scroll inside labelled regions and slow-operation
-bars move under their labels. No horizontal page overflow down to 360px. Touch
-targets are at least 44px.
+Pages do not overflow sideways down to 360px, nor at 390px with text at 200%.
+At 760px and below, and on every touch screen, what is pressed is at least 44px
+high, counting the space around level badges and the whole row of a table that
+opens an app. Links inside a sentence keep the height of their text.
 
 Proposed metrics that are not collected yet are listed in
 [PROPOSED-METRICS.md](PROPOSED-METRICS.md) and are not rendered, except those
-implemented in Glimpse with app adapters pending, which render in their
-"Not collected" state until an app sends them.
+implemented in Glimpse with app adapters pending. Their panels stay empty or say
+"Not collected" until an app sends them.

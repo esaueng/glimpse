@@ -100,6 +100,12 @@ export function usePopover(active: boolean, inside: RefObject<HTMLElement | null
   }, [active]);
 }
 
+/** What was pressed makes way for the new content of the page: start at its top, with the focus there. */
+export function startPage() {
+  document.getElementById("content")?.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+
 export type HistoryMode = "push" | "replace";
 
 /**
@@ -137,4 +143,23 @@ export function useUrlState<T>(
     return () => window.removeEventListener("popstate", restore);
   }, []);
   return [value, setValue];
+}
+
+/**
+ * One choice of a page kept in the query string, such as a sort order, so a link or a reload
+ * shows the same view. The fallback is not written. The shell drops these when the page changes
+ * (VIEW_KEYS in ranges.ts), so list the name there too.
+ */
+export function useQueryParam(name: string, fallback: string): [string, (value: string) => void] {
+  const [value, setValue] = useUrlState(() => new URLSearchParams(location.search).get(name) ?? fallback);
+  return [
+    value,
+    (next) => {
+      const query = new URLSearchParams(location.search);
+      if (next === fallback) query.delete(name);
+      else query.set(name, next);
+      setValue(next);
+      writeSearch(`?${query}`, "replace");
+    },
+  ];
 }

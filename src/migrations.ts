@@ -9,19 +9,24 @@
 // - Optional ("census_activity"): an additive schema that a blocking surface uses only when
 //   present. A missing optional migration never blocks; /api/stats keeps serving existing
 //   analytics and reports it in `pendingMigrations`, and the dashboard shows the affected
-//   fields as not collected. Ingestion falls back to the older columns (src/index.ts).
+//   fields as not collected, or says that Stable's totals are missing ("openzcad_channels").
+//   Ingestion falls back to the older columns (src/index.ts).
+//   "openzcad_stable_app" adds a registry row: until then only that app's web pages and settings
+//   wait for it (missingForApp), and the dashboard lists it from its own stand-in.
 // "web_retention" is no page: the daily job needs only the tables, so expired data goes even while a
 // later analytics migration is pending.
+import { isBuiltinApp } from "./contract";
 
-export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels" | "analytics" | "web_retention";
+export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels" | "openzcad_stable_app" | "analytics" | "web_retention";
 export const OPTIONAL_SURFACES = [
   "census_activity",
   "openzcad_channels",
+  "openzcad_stable_app",
 ] as const satisfies readonly Surface[];
 
 // Every file in migrations/ must be listed here, mapped to the API surfaces whose schema
 // depends on it; test/migrations.test.ts fails when a migration is added without this.
-// A migration listed only under an optional surface must be additive (new tables or nullable columns).
+// A migration listed only under an optional surface must be additive (new tables, nullable columns or rows).
 export const REQUIRED_MIGRATIONS = {
   "0001_aggregates.sql": ["stats"],
   "0002_openlattice3d.sql": ["stats"],
@@ -32,6 +37,7 @@ export const REQUIRED_MIGRATIONS = {
   "0007_openzcad_channels.sql": ["openzcad_channels"],
   "0008_web_analytics.sql": ["analytics", "web_retention"],
   "0009_first_visit.sql": ["analytics"],
+  "0010_openzcad_stable_app.sql": ["openzcad_stable_app"],
 } as const satisfies Record<string, readonly Surface[]>;
 
 // Wrangler's default ledger table (wrangler.jsonc sets no `migrations_table`).
@@ -74,6 +80,10 @@ export async function missingMigrations(
   if (missing.length === 0) satisfied.add(surface);
   return missing;
 }
+
+/** What a built-in app that has no registry entry is waiting for; nothing for any other id. */
+export const missingForApp = async (db: D1Database, app: string): Promise<string[]> =>
+  isBuiltinApp(app) ? missingMigrations(db, "openzcad_stable_app") : [];
 
 /** A data-free 503 naming the missing migrations (public file names only). */
 export function migrationPending(missing: string[]): Response {
