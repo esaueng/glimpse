@@ -227,7 +227,7 @@ Hosted branch builds use `npm run build` followed by `npx wrangler preview`. The
 ## Public synthetic demo
 
 The public URL is `https://glimpse.esau.app/demo`. Deploy it separately with
-`npm run deploy:demo` after authenticating to the Esau account. This command is
+`npm run deploy:demo` after authenticating to the Cloudflare account that owns the route. This command is
 a production deployment and requires authorization. `wrangler.demo.jsonc` owns
 Worker `glimpse-demo` and only the `glimpse.esau.app/demo*` route. Its handler
 accepts `/demo`, `/demo/`, and an allowlist of demo asset paths; unknown paths

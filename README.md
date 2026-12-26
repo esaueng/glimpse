@@ -15,7 +15,8 @@
   <a href="docs/INSTALL.md">Add an app</a> ·
   <a href="docs/SETUP.md">Setup</a> ·
   <a href="docs/PRIVACY.md">Privacy</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a>
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="LICENSE">Apache-2.0</a>
 </p>
 
 Glimpse shows how many people visit your websites and apps, where they come from and what
@@ -92,7 +93,7 @@ send fixed daily totals from their own Workers through private service bindings:
 | --- | --- |
 | **OpenZCAD Beta**, **OpenZCAD Stable** | API counters and basic adoption totals; opt-in CAD operations, exports, diagnostics, sizes and transfers; cloud account and storage snapshots with a separate account permission |
 | **OpenFEA** | API counters; opt-in mesh, solver and export outcomes, workflow steps, diagnostics, sizes and transfers |
-| **OpenLattice3D** | API counters; opt-in workspace opens, export and generation outcomes and timing. More is accepted but [not sent yet](docs/PROPOSED-METRICS.md#implemented-in-glimpse-app-adapters-pending) |
+| **OpenLattice3D** | API counters; opt-in workspace opens, export and generation outcomes and timing, diagnostics, and project and lattice size ranges |
 
 These totals have their own, stricter [privacy rules](docs/PRIVACY.md#strict-data-boundary)
 and consent choices, and are never merged with visits. A choice made there does not opt anyone in to
@@ -168,8 +169,9 @@ switching an app on are separate, authorized steps; a passing dry-run does none 
 | [Dashboard design](docs/DASHBOARD-DESIGN.md), [Brand](docs/BRAND.md) | Interface rules; logo and palette |
 | [Decisions](docs/decisions/) | Architecture decision records |
 | [Public-source review](docs/PUBLICATION.md), [Security](SECURITY.md) | History review; reporting a vulnerability |
+| [Contributing](CONTRIBUTING.md), [Changelog](CHANGELOG.md) | How to propose a change; what changed |
 
-A change to what is collected needs a privacy review: [`src/analytics/contract.ts`](src/analytics/contract.ts)
-for web analytics; [`src/contract.ts`](src/contract.ts) and [`src/expanded.ts`](src/expanded.ts), with matching app
-changes, for the built-in apps. Add tests for changed behavior and run the checks above before
-opening a pull request. Keep secrets, real reports and production data out of issues, tests and commits.
+## License
+
+[Apache License 2.0](LICENSE). Copyright 2026 Esau Engineering. [CONTRIBUTING.md](CONTRIBUTING.md) explains how
+to propose a change, and which changes need a privacy review first.

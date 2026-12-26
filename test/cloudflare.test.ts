@@ -6,6 +6,7 @@ import {
   allocate,
   alerts,
   billingPeriods,
+  CONNECTION_SOURCE,
   emptyData,
   forecast,
   money,
@@ -325,7 +326,7 @@ beforeAll(async () => {
     import { collect } from './src/cloudflare/collect';
     import { cloudflareApi } from './src/cloudflare/api';
     import { readData } from './src/cloudflare/store';
-    let fail=false, identity='Esau';
+    let fail=false, identity='a'.repeat(32);
     const hooks=[];
     const reply=result=>Response.json({success:true,result});
     const transport=async (url,init,billingRetry)=>{
@@ -354,7 +355,7 @@ beforeAll(async () => {
       }
       if(path.endsWith('/settings')) return reply({bindings:[{type:'d1',id:'sample-db'},{type:'plain_text',name:'DO_NOT_STORE',text:'private-config'}]});
       const map={
-        '':{name:identity},'/workers/scripts':[{id:'app-a'},{id:'app-b'}],'/pages/projects':[],
+        '':{id:identity,name:'Any account name'},'/workers/scripts':[{id:'app-a'},{id:'app-b'}],'/pages/projects':[],
         '/d1/database':[{uuid:'sample-db',name:'sample-db'}],'/r2/buckets':{buckets:[{name:'sample-bucket'}]},
         '/storage/kv/namespaces':[{id:'sample-kv',title:'sample-kv'}],'/workers/durable_objects/namespaces':[{id:'sample-do',name:'sample-do',script:'app-a'}],
         '/containers/applications':[{id:'sample-container',name:'app-a-container'}],'/queues':[{queue_id:'sample-queue',queue_name:'app-a-queue'}],
@@ -376,7 +377,7 @@ beforeAll(async () => {
         return new Response('ok');
       }
       if(path==='/_test/fail'){fail=url.searchParams.get('on')!=='0';return new Response('ok');}
-      if(path==='/_test/identity'){identity=url.searchParams.get('name');return new Response('ok');}
+      if(path==='/_test/identity'){identity=url.searchParams.get('id');return new Response('ok');}
       if(path==='/_test/hooks'){return Response.json(hooks.splice(0));}
       if(path==='/_test/read'){
         const scoped=url.searchParams.has('unconfigured')?{...env,CF_MONITOR_ENABLED:'false'}:env;
@@ -576,7 +577,7 @@ describe("Cloudflare monitor robustness", () => {
           lastSuccess: null,
         },
         {
-          source: "Esau connection",
+          source: CONNECTION_SOURCE,
           status: "unavailable",
           message: "Permission unavailable or token expired.",
           checkedAt: now.toISOString(),
@@ -585,7 +586,7 @@ describe("Cloudflare monitor robustness", () => {
       ],
     };
     expect(alerts(data, now).map((a) => a.message)).toEqual([
-      "Esau connection: Permission unavailable or token expired.",
+      "Cloudflare connection: Permission unavailable or token expired.",
     ]);
   });
   it("allocates multi-day charges from indexed usage within the charge window", async () => {
@@ -664,11 +665,11 @@ describe("Cloudflare monitor robustness", () => {
     let calls = 0;
     const flaky = vi.fn(async () => {
       if (++calls < 3) throw new TypeError("network");
-      return Response.json({ success: true, result: { name: "Esau" } });
+      return Response.json({ success: true, result: { id: "a".repeat(32) } });
     });
     const client = new CloudflareClient("a".repeat(32), "test-token", flaky);
     await expect(client.accountRequest("")).resolves.toMatchObject({
-      result: { name: "Esau" },
+      result: { id: "a".repeat(32) },
     });
     expect(flaky).toHaveBeenCalledTimes(3);
     const down = vi.fn(async (): Promise<Response> => {
@@ -722,13 +723,19 @@ describe("Cloudflare collection resilience", () => {
   });
   it("still retains and alerts when the account identity check fails", async () => {
     const db = await mf.getD1Database("DB");
+    // Left by a version that named the source after the account. It must not alert as stale.
+    await db
+      .prepare(
+        "INSERT INTO cf_coverage(source,status,message,checked_at,last_success) VALUES('Esau connection','ok','','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z')",
+      )
+      .run();
     await db
       .prepare(
         "INSERT INTO cf_usage(day,resource,metric,value,unit,aggregation) VALUES('2025-01-01','D1:sample-db','rowsRead',1,'rows','sum')",
       )
       .run();
     const collected = await state("lastCollected");
-    await mf.dispatchFetch("https://example.test/_test/identity?name=Other");
+    await mf.dispatchFetch(`https://example.test/_test/identity?id=${"b".repeat(32)}`);
     expect(
       await (
         await mf.dispatchFetch(
@@ -736,12 +743,12 @@ describe("Cloudflare collection resilience", () => {
         )
       ).text(),
     ).toBe("ok");
-    await mf.dispatchFetch("https://example.test/_test/identity?name=Esau");
+    await mf.dispatchFetch(`https://example.test/_test/identity?id=${"a".repeat(32)}`);
     const hooks = (await (
       await mf.dispatchFetch("https://example.test/_test/hooks")
     ).json()) as string[];
     expect(hooks).toEqual([
-      "Glimpse · Esau connection: Collection failed; previous results retained.",
+      "Glimpse · Cloudflare connection: Collection failed; previous results retained.",
     ]);
     expect(
       await db

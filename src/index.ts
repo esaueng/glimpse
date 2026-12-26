@@ -166,8 +166,18 @@ export default {
           headers: { "Retry-After": "60" },
         }),
       );
-    if (result !== "allowed")
+    if (result !== "allowed" && result !== "service")
       return protect(new Response("Authentication required", { status: 401 }));
+    const inApi = (p: string) => url.pathname === p || url.pathname.startsWith(`${p}/`);
+    // A person decides what is collected, so a service token can only read these.
+    if (
+      result === "service" &&
+      (inApi("/api/apps") || inApi("/api/sources")) &&
+      !["GET", "HEAD"].includes(request.method)
+    )
+      return protect(
+        Response.json({ error: "Only a signed-in person can change what is collected." }, { status: 403 }),
+      );
     if (
       url.pathname === "/api/cloudflare" ||
       url.pathname.startsWith("/api/cloudflare/")
@@ -189,7 +199,6 @@ export default {
         );
       }
     }
-    const inApi = (p: string) => url.pathname === p || url.pathname.startsWith(`${p}/`);
     if (inApi("/api/apps") || inApi("/api/analytics")) {
       try {
         const missing = await missingMigrations(env.DB, "analytics");

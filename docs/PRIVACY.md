@@ -24,9 +24,9 @@ or change any application's consent controls.
 
 Reviewed 15 October 2026. This records a technical approach and its limits; it is not a blanket legal exemption or a production compliance certification.
 
-**Addition approved 13 November 2026.** The [review of additional diagnostic codes and account activity](#review-additional-diagnostic-codes-and-account-activity) at the end of this page was written 12 November 2026 and approved by the owner as drafted on 13 November 2026. Nothing it describes is collected until the app adapters ship.
+**Addition approved 13 November 2026.** The [review of additional diagnostic codes and account activity](#review-additional-diagnostic-codes-and-account-activity) at the end of this page was written 12 November 2026 and approved by the owner as drafted on 13 November 2026. The apps' code now sends what it describes; see [what the apps send](#what-the-apps-send-today).
 
-**Addition accepted 13 November 2026.** The [review of the OpenLattice3D targeted subset](#review-openlattice3d-targeted-subset-adr-0001) at the end of this page was accepted by the owner on 13 November 2026 through the choice of Option B in [ADR 0001](decisions/0001-openlattice3d-v2-parity.md). Nothing it describes is collected until OpenLattice3D ships its adapter with a new consent version and notice.
+**Addition accepted 13 November 2026.** The [review of the OpenLattice3D targeted subset](#review-openlattice3d-targeted-subset-adr-0001) at the end of this page was accepted by the owner on 13 November 2026 through the choice of Option B in [ADR 0001](decisions/0001-openlattice3d-v2-parity.md). OpenLattice3D's code now sends it, under a new consent version and notice; see [what the apps send](#what-the-apps-send-today).
 
 **Review pending.** The infrastructure-monitor paragraph above was added on 24 October 2026 with the Cloudflare page (#26), after the last full review. It has not been through that review. Open questions include the 400-day retention of `cf_*` history, which is longer than the 90-day analytics retention, and the dashboard's write path for budgets and manual app mappings (`POST /api/cloudflare/settings`, behind Access). The review is tracked in the [roadmap](ROADMAP.md#open-rollout-and-verification-items).
 
@@ -36,9 +36,24 @@ Reviewed 15 October 2026. This records a technical approach and its limits; it i
 
 **Basic statistics** count API requests, server failures (HTTP 5xx), and response time buckets inside each app Worker. They observe work the server already performs. Static asset requests and health probes are excluded. Hosted OpenZCAD also reports [basic adoption aggregates](#openzcad-adoption-aggregates). Browser-local exports and solves cannot be counted this way: the dashboard marks these as opt-in only in Basic mode.
 
-**Optional analytics** count fixed feature/workflow actions and local outcomes only after an affirmative checkbox choice. They start off for every browser, including browsers with an old default-on analytics preference. OpenZCAD and OpenFEA save only `granted-v2` under their own consent keys; the earlier `granted-v1` choice does not authorize expanded collection. OpenLattice3D retains its separate legacy scope and consent version; before it sends the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) it must ask again under a new consent version and notice. No identifier is generated. The choice is separate across apps, not synchronized to an account. Refusal has no effect on the application. The same control withdraws consent immediately; pending requests are aborted, future sends recheck storage, and other open tabs follow storage events. DNT/GPC suppress sends. If saving withdrawal fails, collection stops in that page and the UI explains that site storage must be cleared to remove an older saved grant. Requests already received cannot be recalled; anonymous aggregate counts cannot be attributed to a person for deletion. The client has no event queue, retries, replay, or session recording.
+**Optional analytics** count fixed feature/workflow actions and local outcomes only after an affirmative checkbox choice. They start off for every browser, including browsers with an old default-on analytics preference. OpenZCAD and OpenFEA save only `granted-v2` under their own consent keys; the earlier `granted-v1` choice does not authorize expanded collection. OpenLattice3D sends the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) only under its own `granted-v2`; an older `granted-v1` there still covers only the original events. No identifier is generated. The choice is separate across apps, not synchronized to an account. Refusal has no effect on the application. The same control withdraws consent immediately; pending requests are aborted, future sends recheck storage, and other open tabs follow storage events. DNT/GPC suppress sends. If saving withdrawal fails, collection stops in that page and the UI explains that site storage must be cleared to remove an older saved grant. Requests already received cannot be recalled; anonymous aggregate counts cannot be attributed to a person for deletion. The client has no event queue, retries, replay, or session recording.
 
 Optional totals represent **opted-in users only**. They are not representative of all users. No consent rate, funnel per person, unique count, returning-visitor metric, or cross-app join is possible. “Workflow” means independent counts of steps; it does not reconstruct a sequence.
+
+### What the apps send today
+
+Read in the three apps' public code on 26 December 2026. Which version of each app runs in production was not checked.
+
+| App | Sent after opt-in, besides its original events |
+| --- | --- |
+| OpenZCAD | The four [additional diagnostic codes](#additional-diagnostic-codes), and the [account activity counts](#account-activity-counts-openzcad-census) under account permission version 3, whose text names save activity. Accounts with an older permission are left out of the activity counts |
+| OpenFEA | The four additional diagnostic codes |
+| OpenLattice3D | The [targeted subset](#review-openlattice3d-targeted-subset-adr-0001), under `granted-v2` and a notice that lists it |
+
+**Sent but refused.** OpenZCAD's code also sends an event named `kernel_refused`: the failed operation, a kernel code and
+surface types. Its notice does not mention this, and Glimpse has not reviewed it. Glimpse refuses
+the event and stores nothing from it. OpenZCAD should stop sending it until its notice describes it. Glimpse also refuses CAD operation
+kinds that are newer than its list.
 
 ## Strict data boundary
 
@@ -46,7 +61,7 @@ Optional totals represent **opted-in users only**. They are not representative o
 
 The browser sends exactly `event` and `bucket`. The app relay rejects extra fields, unknown values, cross-origin requests, oversized streamed bodies, and unsupported methods/content types. The app adds `level: optional`; fixed service-binding entrypoints select the app. The Basic workspace request is bodyless, and the app Worker constructs its fixed metric. Glimpse revalidates the entire vocabulary and immediately upserts `(UTC day, app, level, event, bucket, count)` in D1. There is no raw event store, exact timestamp, unique key, cookie, IP, user agent, referrer, URL, filename, project/model name, email, geometry, model content, account key, or persistent visitor identifier in the analytics schema.
 
-Optional ingress is capped at 120 requests/minute per app/Cloudflare rate-limit location using one constant key, without an IP-derived key. This is a best-effort safety cap, not a billing guarantee or abuse-proof statistic. The relay cannot prove a human consented: a custom client can submit allowed values, so totals can be polluted. Backend failure and client throttling can undercount. OpenLattice3D is a third fixed app with its own consent key and RPC entrypoint; its Optional events are workspace opens, export outcomes, lattice generation outcomes and coarse operation times, plus the fixed codes and ranges of the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) once it asks for the broader consent. No new identifying dimensions are introduced. Counts are not transactional business records.
+Optional ingress is capped at 120 requests/minute per app/Cloudflare rate-limit location using one constant key, without an IP-derived key. This is a best-effort safety cap, not a billing guarantee or abuse-proof statistic. The relay cannot prove a human consented: a custom client can submit allowed values, so totals can be polluted. Backend failure and client throttling can undercount. OpenLattice3D is a third fixed app with its own consent key and RPC entrypoint; its Optional events are workspace opens, export outcomes, lattice generation outcomes and coarse operation times, plus the fixed codes and ranges of the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) under the broader consent. No new identifying dimensions are introduced. Counts are not transactional business records.
 
 The service stores daily aggregates for 90 UTC calendar days, removes older rows on its daily cron, and excludes expired rows from reads even if the cron is delayed. Infrastructure/database backups may have separate retention; review these before launch. Dashboard access uses Cloudflare Access with server-side signature, issuer, audience, expiry validation, and no application identity storage. Authentication necessarily uses the identity provider's own authentication data/cookies, separate from analytics.
 
@@ -105,9 +120,9 @@ activation. Technical tests cannot certify legal compliance or anonymity.
 **Approved by the owner as drafted, 13 November 2026.** Written 12 November 2026
 for roadmap feature candidates 1 and 2 ([roadmap](ROADMAP.md#feature-candidates)),
 separately from the 15 October 2026 review above. Glimpse accepts the values
-below, but **nothing is collected yet**: OpenZCAD and OpenFEA send them only after
-their own adapter changes, which are not made. Until then no new diagnostic code
-appears and the dashboard shows the activity counts as "Not collected".
+below, and the apps' code has since been changed to send them; see
+[what the apps send](#what-the-apps-send-today). The dashboard shows activity counts as
+"Not collected" for snapshots without them.
 
 Decisions recorded with the approval:
 
@@ -117,7 +132,8 @@ Decisions recorded with the approval:
   rounded; the differencing risk described below is accepted given owner-only
   access, one snapshot per UTC day and 90-day retention.
 - Whether OpenZCAD's account-statistics permission wording covers save activity
-  remains a precondition for the OpenZCAD adapter, as stated under Consent.
+  was a precondition for the OpenZCAD adapter. OpenZCAD answered it with version 3 of
+  the permission, as stated under Consent.
 
 ### Additional diagnostic codes
 
@@ -174,18 +190,16 @@ Decisions recorded with the approval:
   the rule at ingest and stores a withheld count as `NULL`, never the raw value;
   migration `0005` also rejects any stored count below 5. The rule is applied
   again when `/api/stats` reads rows and in the dashboard, which shows
-  "Withheld" without saying on which side the few accounts are. The OpenZCAD
-  adapter should apply the same rule before sending, so small raw values never
-  leave OpenZCAD.
+  "Withheld" without saying on which side the few accounts are. OpenZCAD applies
+  the same rule before sending, so small raw values never leave it.
 - **Residual risk:** a threshold does not stop differencing. If `active7d` moves
   from 12 to 13 between two days, one consenting account saved in that window.
   Glimpse keeps only the latest snapshot per UTC day, access is owner-only behind
   Cloudflare Access, and rows expire after 90 days, but the owner accepted
   this without rounding when approving this section (13 November 2026).
-- **Consent:** the separate OpenZCAD account-statistics permission currently
-  describes numeric account and storage totals. Whether save activity is within
-  that wording, or the permission text and version must change, is an owner
-  decision to make before the adapter ships.
+- **Consent:** the separate OpenZCAD account-statistics permission. Version 3 of its
+  text names save activity in the last 7 and 30 days and none for 90 days or more.
+  Accounts with an older version count only towards the totals.
 - **Retention:** identical to existing data: the latest snapshot per UTC day in
   `daily_census` for 90 UTC calendar days, removed by the daily cron and
   excluded from reads after that.
@@ -197,17 +211,17 @@ Decisions recorded with the approval:
 ### Before collection starts
 
 1. Done: owner approval recorded on 13 November 2026.
-2. OpenZCAD and OpenFEA adapter PRs send the codes; the OpenZCAD adapter sends
-   the activity counts, with its account-permission text reviewed.
-3. Migration `0005` is applied to Preview and Production under authorization.
+2. Done in the apps' code (read 26 December 2026): OpenZCAD and OpenFEA send the codes, and
+   OpenZCAD sends the activity counts under its new permission text.
+3. Done: migration `0005` was applied to Preview and Production on 13 November 2026
+   ([setup](SETUP.md#account-activity-counts-migration-0005)).
 
 ## Review: OpenLattice3D targeted subset (ADR 0001)
 
 **Accepted by the owner on 13 November 2026** through the choice of Option B in
 [ADR 0001](decisions/0001-openlattice3d-v2-parity.md), roadmap feature
-candidate 3. Glimpse accepts the events below from OpenLattice3D, but **nothing
-is collected yet**: OpenLattice3D sends them only after its own adapter, consent
-and notice changes, which are in the OpenLattice3D repository and are not made.
+candidate 3. Glimpse accepts the events below from OpenLattice3D, whose code now sends them
+under `granted-v2` and an updated notice; see [what the apps send](#what-the-apps-send-today).
 
 ### Events
 
@@ -230,7 +244,8 @@ Rejected from OpenLattice3D: `error_mesh`, `error_solver`, `error_cloud_save`,
 `solver_backend`, `part_count`, `feature_operation`, the `edit`, `mesh` and
 `solve` feature categories, the census and anything unknown. `lattice_cells` is
 rejected from OpenZCAD and OpenFEA. Local reports (`schema: 2`) accept
-`app: "openlattice3d"` with exactly the same per-app scope.
+`app: "openlattice3d"` with exactly the same per-app scope. In a local report, a rejected row is left
+out and counted; its text is not shown.
 
 ### Cell-count bounds
 
@@ -257,7 +272,7 @@ rejected from OpenZCAD and OpenFEA. Local reports (`schema: 2`) accept
   export times, project sizes, action categories and lattice size ranges;
   existing grants do not carry over, as `granted-v1` did not for the other apps.
   DNT/GPC, withdrawal and cross-tab revocation must behave as in OpenZCAD and
-  OpenFEA. These preconditions remain in OpenLattice3D. Glimpse cannot verify
+  OpenFEA. These are OpenLattice3D's to keep. Glimpse cannot verify
   app-side consent, as for the other apps: a custom client can send allowed
   values.
 - **Risks:** as for the existing codes and ranges. One failure can produce
@@ -272,12 +287,11 @@ rejected from OpenZCAD and OpenFEA. Local reports (`schema: 2`) accept
 
 1. Done: owner acceptance through ADR 0001 Option B, 13 November 2026; Glimpse
    allowlist, reports, dashboard and tests.
-2. OpenLattice3D: new consent version and notice, the adapter at its failure
-   sites, export and save paths and generation step, the report download, and
-   the event list confirmed against its actual failure sites (a code it has no
-   site for is simply never sent).
+2. Done in OpenLattice3D's code (read 26 December 2026): new consent version and notice, the
+   adapter at its failure sites, export and save paths and generation step, and the report
+   download.
 3. Glimpse deployed with this allowlist before the OpenLattice3D adapter
-   ships; earlier Glimpse versions reject these events.
+   ships; earlier Glimpse versions reject these events. The order was not recorded.
 
 ## Review: issue inbox (Workers Issues webhook)
 
@@ -362,9 +376,18 @@ fields (`utm_source`, `utm_medium`, `utm_campaign`, `ref`, `source`), fragments,
 input. With `data-hash`, the route in the fragment counts as part of the path.
 
 **Replaced before storage:** path segments that look like an ID, long token, long number, IP address
-or email address become `:id`. Event names, campaign fields and property text are scrubbed of
-the same kinds of values, and properties named like a credential are dropped. Percent-encoded values
-are recognised too. A value assigned with `=` or `:` to a word such as `password`, `token` or `key` is always replaced; after a
+or email address become `:id`. In property text, every word that would be `:id` in a path is replaced as
+well, and properties named like a credential are dropped. Percent-encoded values are recognised too.
+
+**Event names and campaign fields are scrubbed less.** Email and IP addresses, UUIDs, JWTs, long hexadecimal IDs, other
+codes of 32 or more characters, and numbers of six or more digits that stand apart from letters and `_` are replaced. Other codes are
+stored as sent, for every visitor: `utm_campaign=member_123456` and `utm_source=V1StGXR8_Z5jdHi6B` stay as they are,
+although both would be `:id` in a path. Do
+not put a code that belongs to one person in a campaign link. `ref` and `source` values that look like an ID are
+ignored. The referring hostname is stored whole, so a personal subdomain such as `jane.example.net` is kept; IP
+addresses are not.
+
+**Secrets.** A value assigned with `=` or `:` to a word such as `password`, `token` or `key` is always replaced; after a
 space, the next word is replaced only when it looks like a secret, so that "Password reset" stays readable.
 Any other secret after a space is therefore stored as sent, for every visitor: plain words and passphrases ("password
 letmein"), many codes made only of letters, short or grouped numbers ("password 14-02-1987"), and a word joined to a number by
@@ -402,7 +425,8 @@ deletes it, or else the daily job at 03:31 UTC.
 
 - While the salt exists, the value is a pseudonym, not anonymous: someone with the
   database could test IP addresses and user agents against it.
-- Afterwards it can no longer be recomputed or linked to another day. Rows still group one visitor's activity
+- Afterwards it can no longer be recomputed or linked to another day, except by restoring the salt from a
+  [backup](#limits-and-legal-caveats) while one exists. Rows still group one visitor's activity
   within that day.
 - People with the same IP address and user agent count as one visitor and share a basic visit. If one of
   them opts in, a separate visit starts, so nobody else's pages are tied to the ID or deleted with it.
@@ -447,7 +471,7 @@ withdrawal is always honoured.
 ### Limits and legal caveats
 
 - **Backups.** D1 Time Travel can restore a database to an earlier point, including deleted visits
-  and salts, for 30 days on this account's Workers Paid plan. Until they pass, "deleted" means
+  and salts, for 30 days on this account's Workers Paid plan (7 days on Workers Free). Until they pass, "deleted" means
   deleted from the live database.
 - **Cloudflare's own records.** Glimpse writes no request logs and exports none, but Cloudflare handles every request.
   On this zone's Free plan its security views keep requests, including IP addresses, for up to 31 days. Access keeps

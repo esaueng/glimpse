@@ -272,8 +272,7 @@ function AppUsage({ data, app }: { data: Loaded; app: BuiltinApp }) {
             noun="lattices"
             labels={CELLS.map((bucket) => cellLabels[bucket])}
             values={bucketCounts(rows, "lattice_cells", CELLS, app)}
-            // Accepted by Glimpse; OpenLattice3D sends cell counts only after its adapter ships.
-            empty="No lattice sizes in this range. OpenLattice3D sends them only after its analytics update."
+            empty="No lattice sizes in this range. OpenLattice3D sends them only after opt-in."
           />
         )}
       </div>

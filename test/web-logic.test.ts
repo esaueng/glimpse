@@ -48,6 +48,21 @@ describe("readReport", () => {
     expect("report" in result && result.report.app).toBe("openfea");
   });
 
+  it("says how many rows it left out", () => {
+    const result = readReport(
+      JSON.stringify({
+        schema: 2,
+        app: "openfea",
+        rows: [
+          { event: "error_mesh", bucket: "none", count: 7 },
+          { event: "from_a_newer_app", bucket: "none", count: 1 },
+        ],
+      }),
+    );
+    expect(result).toMatchObject({ skipped: 1 });
+    expect("report" in result && result.report.rows).toHaveLength(1);
+  });
+
   it("describes empty input", () => {
     for (const text of ["", "   \n\t"]) {
       const result = readReport(text);
@@ -318,8 +333,8 @@ describe("cost alerts", () => {
 
   it("leaves out the budgets of apps that are not shown, never the account's", () => {
     const about = (group: string | null) => shownAlerts(tight, group, now).alerts.map((a) => a.message.split(" has used")[0]);
-    expect(about(null)).toEqual(expect.arrayContaining(["Esau", "OpenZCAD Beta", "OpenZCAD Stable"]));
-    expect(about("openzcad-beta")).toEqual(expect.arrayContaining(["Esau", "OpenZCAD Beta"]));
+    expect(about(null)).toEqual(expect.arrayContaining(["The Cloudflare account", "OpenZCAD Beta", "OpenZCAD Stable"]));
+    expect(about("openzcad-beta")).toEqual(expect.arrayContaining(["The Cloudflare account", "OpenZCAD Beta"]));
     expect(about("openzcad-beta")).not.toContain("OpenZCAD Stable");
   });
 

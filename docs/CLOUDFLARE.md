@@ -1,16 +1,17 @@
-# Esau Cloudflare usage and costs
+# Cloudflare usage and costs
 
-The Costs page (formerly Cloudflare) reads Esau infrastructure and billing independently of the
+The Costs page (formerly Cloudflare) reads the Cloudflare account's infrastructure and billing independently of the
 application analytics contract. Public and private apps share the protected page.
 Infrastructure metadata uses separate `cf_*` tables; app adapters and consent
 controls are unchanged.
 
 ## Connection and coverage
 
-Use an Esau-only account API token with Billing Read, Account Analytics Read,
+Use an API token limited to the one account, ideally an account-owned one, with Billing Read, Account Analytics Read,
 Account Settings Read, Workers Metadata Read-Only, Pages Read, D1 Read, Workers
 R2 Storage Read, Workers KV Storage Read, Workers Containers Read and Queues Read.
-The collector verifies the account name is exactly `Esau` before collecting.
+Before each run the collector checks that the account it reaches has the ID in `CF_ACCOUNT_ID`, and
+stops if not. The account's name does not matter.
 
 It requests binding references and aggregate metrics, not object values, database
 contents, Worker source, plaintext variables, logs or customer identifiers. Tokens

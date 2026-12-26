@@ -56,7 +56,7 @@ export function cloudflareDemo(now = new Date()): CloudflareData {
     coverage: [
       "Billing",
       "Subscriptions",
-      "Esau connection",
+      "Cloudflare connection",
       "Workers inventory",
       "D1 inventory",
       "R2 inventory",

@@ -24,7 +24,7 @@ export const DIAGNOSTICS = [
   "error_feature",
   "error_render",
   // Privacy review approved 13 Nov 2026 (docs/PRIVACY.md). Accepted from OpenZCAD and OpenFEA
-  // like the codes above; nothing is collected until an app adapter sends them.
+  // like the codes above; apps send them only after opt-in.
   "error_unresponsive", // main thread blocked for 5 s or more
   "error_gpu_lost", // WebGPU/WebGL device or context lost
   "error_out_of_memory", // allocation failure or out-of-memory signal
@@ -186,7 +186,12 @@ export type Report = {
   app: (typeof EXPANDED_APPS)[number];
   rows: { event: string; bucket: string; count: number }[];
 };
-export function parseReport(value: unknown): Report | null {
+/**
+ * Checks a user-shared report. A well-formed row whose event or value this version does not know is
+ * left out and only counted, because an app can be newer than Glimpse. Its text is not returned.
+ * Any other fault refuses the whole report.
+ */
+export function parseReport(value: unknown): { report: Report; skipped: number } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
   if (
@@ -198,7 +203,8 @@ export function parseReport(value: unknown): Report | null {
     v.rows.length > 128
   )
     return null;
-  const seen = new Set<string>();
+  const seen = new Set<string>(),
+    rows: Report["rows"] = [];
   for (const raw of v.rows as unknown[]) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const r = raw as Record<string, unknown>;
@@ -206,18 +212,22 @@ export function parseReport(value: unknown): Report | null {
       Object.keys(r).sort().join(",") !== "bucket,count,event" ||
       typeof r.event !== "string" ||
       typeof r.bucket !== "string" ||
-      !expandedMetric(r.event, r.bucket, String(v.app)) ||
       typeof r.count !== "number" ||
       !Number.isSafeInteger(r.count) ||
       r.count < 1 ||
       r.count > 10000000
     )
       return null;
-    const key = `${r.event}:${r.bucket}`;
+    const key = JSON.stringify([r.event, r.bucket]);
     if (seen.has(key)) return null;
     seen.add(key);
+    if (expandedMetric(r.event, r.bucket, v.app))
+      rows.push({ event: r.event, bucket: r.bucket, count: r.count });
   }
-  return v as Report;
+  return {
+    report: { schema: 2, app: v.app as Report["app"], rows },
+    skipped: v.rows.length - rows.length,
+  };
 }
 export const CENSUS_FIELDS = [
   "accounts",

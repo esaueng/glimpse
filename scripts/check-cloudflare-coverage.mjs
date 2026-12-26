@@ -32,8 +32,7 @@ try {
   } = await import(pathToFileURL(module).href);
   const client = new CloudflareClient(account, token);
   const identity = await client.accountRequest("");
-  if (identity.result?.name !== "Esau")
-    throw new Error("This check only supports the Esau account.");
+  if (identity.result?.id !== account) throw new Error("Account mismatch");
   /**
    * @param {string} source
    * @param {() => Promise<object>} run
@@ -80,7 +79,7 @@ try {
 } catch {
   failed = true;
   console.error(
-    "Coverage check could not verify the Esau connection. No provider payloads were logged.",
+    "Coverage check could not verify the Cloudflare connection. No provider payloads were logged.",
   );
 } finally {
   await rm(directory, { recursive: true, force: true });

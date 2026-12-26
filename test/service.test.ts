@@ -588,15 +588,34 @@ describe("expanded analytics", () => {
       app: "openfea",
       rows: [{ event: "error_mesh", bucket: "none", count: 3 }],
     };
-    expect(parseReport(good)).toEqual(good);
+    expect(parseReport(good)).toEqual({ report: good, skipped: 0 });
     for (const bad of [
       { ...good, email: "private" },
       { ...good, rows: [{ ...good.rows[0], stack: "private" }] },
-      { ...good, rows: [{ event: "url", bucket: "none", count: 1 }] },
+      { ...good, rows: [{ event: "url", bucket: "none", count: 1, value: "private" }] },
+      { ...good, rows: [{ event: "url", bucket: "none", count: 0 }] },
+      { ...good, rows: [{ event: "url", bucket: 1, count: 1 }] },
+      { ...good, rows: Array(2).fill({ event: "url", bucket: "none", count: 1 }) },
+      { ...good, rows: Array.from({ length: 129 }, (_, i) => ({ event: `e${i}`, bucket: "none", count: 1 })) },
       { ...good, rows: [...good.rows, ...good.rows] },
       { ...good, rows: [{ ...good.rows[0], count: Infinity }] },
     ])
       expect(parseReport(bad)).toBeNull();
+  });
+  it("leaves out report rows it does not know, and returns only how many", () => {
+    const known = { event: "error_mesh", bucket: "none", count: 3 };
+    const result = parseReport({
+      schema: 2,
+      app: "openfea",
+      rows: [
+        { event: "secret_event", bucket: "none", count: 1 },
+        known,
+        { event: "mesh_latency", bucket: "secret_bucket", count: 2 },
+        { event: "constructor", bucket: "name", count: 2 },
+      ],
+    });
+    expect(result).toEqual({ report: { schema: 2, app: "openfea", rows: [known] }, skipped: 3 });
+    expect(JSON.stringify(result)).not.toContain("secret");
   });
   it("replaces cloud snapshots without summing accounts, rejects stale deliveries and hides them from Basic", async () => {
     const bindings = await mf.getBindings<{
@@ -734,7 +753,7 @@ describe("additional diagnostic codes", () => {
         app,
         rows: NEW_CODES.map((event) => ({ event, bucket: "none", count: 2 })),
       };
-      expect(parseReport(report)).toEqual(report);
+      expect(parseReport(report)).toEqual({ report, skipped: 0 });
     }
     expect(
       parseReport({
@@ -865,7 +884,8 @@ describe("OpenLattice3D targeted subset (ADR 0001 Option B)", () => {
     );
     expect(rows.length).toBeLessThanOrEqual(128);
     const report = { schema: 2, app: "openlattice3d", rows };
-    expect(parseReport(report)).toEqual(report);
+    const nothing = (app: string) => ({ report: { schema: 2, app, rows: [] }, skipped: 1 });
+    expect(parseReport(report)).toEqual({ report, skipped: 0 });
     for (const event of LATTICE_REJECTED)
       expect(
         parseReport({
@@ -873,13 +893,13 @@ describe("OpenLattice3D targeted subset (ADR 0001 Option B)", () => {
           app: "openlattice3d",
           rows: [{ event, bucket: EXPANDED[event]![0], count: 1 }],
         }),
-      ).toBeNull();
+      ).toEqual(nothing("openlattice3d"));
     for (const row of [
       { event: "feature_category", bucket: "solve", count: 1 },
       { event: "lattice_cells", bucket: "gte_1m", count: 1 },
       { event: "generation_failed", bucket: "none", count: 1 },
     ])
-      expect(parseReport({ schema: 2, app: "openlattice3d", rows: [row] })).toBeNull();
+      expect(parseReport({ schema: 2, app: "openlattice3d", rows: [row] })).toEqual(nothing("openlattice3d"));
     for (const app of ["openzcad", "openfea"])
       expect(
         parseReport({
@@ -887,7 +907,7 @@ describe("OpenLattice3D targeted subset (ADR 0001 Option B)", () => {
           app,
           rows: [{ event: "lattice_cells", bucket: "lt_1k", count: 1 }],
         }),
-      ).toBeNull();
+      ).toEqual(nothing(app));
   });
   it("stores accepted events in daily_counts through the real RPC, without a migration", async () => {
     const events: [string, string][] = [

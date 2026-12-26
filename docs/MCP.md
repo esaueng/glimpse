@@ -124,6 +124,11 @@ service-token JWT with `"sub": ""` passes, as covered by a test. Not yet verifie
 this account's service-token JWTs carry a `sub` claim at all. Confirm with one call
 during rollout and record the result in [VALIDATION.md](VALIDATION.md).
 
+**A service token cannot change what is collected.** Requests that change apps (`/api/apps`) or webhook sources
+(`/api/sources`) need a signed-in person; a service token gets 403. It can still read, triage
+issues, and change the budgets and app mappings on the Costs page through the dashboard's API. An agent that signs in through managed OAuth uses your own identity, so Glimpse
+cannot tell it from you. None of the MCP tools changes what is collected.
+
 ## Example automation
 
 A scheduled agent (for example a Claude Code routine) with both the Glimpse and the

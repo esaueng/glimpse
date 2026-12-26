@@ -206,7 +206,7 @@ app it shows only what applies to it: no N/A tiles, no panels about others.
   four tiles for one app; server errors and diagnostic codes per day; codes and
   failed cloud requests. All event buckets and the local report reader are
   closed at the end.
-- Costs: Esau infrastructure usage and costs, separate from application
+- Costs: Cloudflare infrastructure usage and costs, separate from application
   analytics and read from the private `cf_*` tables (see
   [CLOUDFLARE.md](CLOUDFLARE.md)). Alerts, then usage cost, projection, budget
   left and subscriptions over the daily cost by product. All apps: apps and cost
@@ -320,6 +320,5 @@ high, counting the space around level badges and the whole row of a table that
 opens an app. Links inside a sentence keep the height of their text.
 
 Proposed metrics that are not collected yet are listed in
-[PROPOSED-METRICS.md](PROPOSED-METRICS.md) and are not rendered, except those
-implemented in Glimpse with app adapters pending. Their panels stay empty or say
-"Not collected" until an app sends them.
+[PROPOSED-METRICS.md](PROPOSED-METRICS.md) and are not rendered. The panel of a metric
+that Glimpse accepts but has not received stays empty or says "Not collected".

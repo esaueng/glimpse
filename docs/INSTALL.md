@@ -88,7 +88,7 @@ numbers with the same caution as in any web analytics.
 | `data-site` | Site key. Required. |
 | `data-hash` | Counts `#/route` changes as pages. |
 | `data-version="1.4.0"` | Your app's version. Sent only for opted-in visitors. |
-| `data-manual` | No automatic pageviews. Call `glimpse('pageview')` yourself. |
+| `data-manual` | No automatic pageviews. Call `glimpse('pageview')` yourself. The page's path is still sent with every event and with the time spent on the page. |
 | `data-local` | Also runs on localhost. The hostname must be registered too. |
 
 ### What is replaced in page paths
@@ -97,7 +97,7 @@ Only the path is kept, never the query string or fragment, apart from `utm_sourc
 `utm_medium`, `utm_campaign`, `ref` and `source`. A path segment that looks like an ID, a
 long token, a number of five or more digits, an IP address or an email address is stored
 as `:id`, also when it is percent-encoded. Glimpse cannot recognise a person's name in a path. If your URLs contain names,
-use `data-manual` on those pages.
+leave the snippet off those pages. `data-manual` is not enough, because it still sends the path.
 
 ## Content Security Policy
 
@@ -124,8 +124,10 @@ glimpse('Export finished', { format: 'step', seconds: 12 });
 - Properties are sent only for opted-in visitors, so it is safe to pass them always. At
   most 10, each a short text (120 characters), number or `true`/`false`. Keys start with a
   letter and use letters, digits, `_` and `-`.
-- Emails, IP addresses, tokens and long numbers in names, campaign fields and property text are
-  replaced before storage, percent-encoded ones included. In property text, every word that would be
+- Emails, IP addresses, codes of 32 or more characters, and numbers of six or more digits that stand apart from
+  letters and `_`, are replaced in names, campaign fields and property text before storage, percent-encoded ones
+  included. Other codes in names and campaign fields are stored as sent, such as `member_123456`, so do not use
+  personal codes in campaign links. In property text, every word that would be
   `:id` in a path becomes `[id]`: numbers of five or more digits, long codes and also single
   mixed-case words of 20 or more letters.
 - After `password`, `pwd`, `token`, `key`, `secret` or `auth`, a value written with `=` or `:` is always replaced
@@ -146,13 +148,13 @@ glimpse('Export finished', { format: 'step', seconds: 12 });
   `cookie` or `auth` are dropped (`accessKey`, `session_id`). `hotkey` is one word and is kept.
 - This is a safety net. Glimpse cannot recognise every secret, so do not send any.
 
-To record events before the script has loaded, add this above the snippet:
+To record events before the script has loaded, put this line in a script file of your own and load it above the snippet:
 
-```html
-<script>
-  window.glimpse = window.glimpse || function () { (glimpse.q = glimpse.q || []).push(arguments); };
-</script>
+```js
+window.glimpse = window.glimpse || function () { (glimpse.q = glimpse.q || []).push(arguments); };
 ```
+
+An inline `<script>` works too, but the [Content Security Policy above](#content-security-policy) blocks inline scripts.
 
 ## Detailed data: the opt-in control
 
@@ -174,34 +176,38 @@ asking. Glimpse does not supply the wording or decide whether it meets your lega
 <button type="button" id="share">Share detailed usage</button>
 <button type="button" id="stop" hidden>Stop sharing and delete my data</button>
 <p id="share-status" role="status"></p>
+<script type="module" src="/glimpse-choice.js"></script>
+```
 
-<script type="module">
-  // A module runs after deferred scripts, so window.glimpse is ready unless it was blocked.
-  const share = document.getElementById('share'),
-    stop = document.getElementById('stop'),
-    status = document.getElementById('share-status'),
-    api = window.glimpse?.optIn ? window.glimpse : null;
-  const show = () => {
-    const on = !!api && api.optedIn();
-    share.hidden = !api || on;
-    stop.hidden = !on;
-  };
-  share.onclick = () => {
-    status.textContent = api.optIn() ? 'Thank you. Sharing is on.' : 'Your browser asks sites not to track, so sharing stays off.';
-    show();
-  };
-  stop.onclick = async () => {
-    const deleted = await api.optOut();
-    status.textContent = deleted ? 'Sharing is off and your data was deleted.' : 'Sharing is off. Your stored data could not be deleted now; this will be tried again on your next visit.';
-    show();
-  };
+Put the script in a file on your site, here `/glimpse-choice.js`. The [Content Security Policy
+above](#content-security-policy) blocks inline scripts and `onclick` attributes.
+
+```js
+// A module runs after deferred scripts, so window.glimpse is ready unless it was blocked.
+const share = document.getElementById('share'),
+  stop = document.getElementById('stop'),
+  status = document.getElementById('share-status'),
+  api = window.glimpse?.optIn ? window.glimpse : null;
+const show = () => {
+  const on = !!api && api.optedIn();
+  share.hidden = !api || on;
+  stop.hidden = !on;
+};
+share.onclick = () => {
+  status.textContent = api.optIn() ? 'Thank you. Sharing is on.' : 'Your browser asks sites not to track, so sharing stays off.';
   show();
-</script>
+};
+stop.onclick = async () => {
+  const deleted = await api.optOut();
+  status.textContent = deleted ? 'Sharing is off and your data was deleted.' : 'Sharing is off. Your stored data could not be deleted now; this will be tried again on your next visit.';
+  show();
+};
+show();
 ```
 
 | Call | Result |
 | --- | --- |
-| `glimpse.optIn()` | Saves the choice and a random ID in `localStorage`. Detailed data starts with the next page or event, as a new visit. Returns `true`, or `false` when it could not: Global Privacy Control, Do Not Track, blocked storage or a page without HTTPS. |
+| `glimpse.optIn()` | Saves the choice and a random ID in `localStorage`. Detailed data starts with the next page or event, as a new visit. Returns `true`, or `false` when it could not: Global Privacy Control, Do Not Track, blocked storage or a page without HTTPS. It does not know whether Detailed collection is on for the app: if it is off, the choice is saved but the Worker drops the details. |
 | `glimpse.optedIn()` | `true` when a current opt-in is saved in this browser. |
 | `glimpse.optOut()` | Ends sharing at once, asks Glimpse to delete the data, then continues with basic data. The ID stays in `localStorage` until the deletion is confirmed. Returns a promise: `true` when nothing is left to delete, `false` when a deletion still has to be confirmed. |
 

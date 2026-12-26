@@ -1,9 +1,9 @@
 // Infrastructure metadata is independent of the consent-gated app analytics contract.
 import { DAY, isoDay, validDay } from "../dates";
 export { DAY, isoDay, validDay };
-// Deliberate safety pin: collection only proceeds when the token's account has this name.
-export const ACCOUNT_NAME = "Esau" as const;
-export const CONNECTION_SOURCE = `${ACCOUNT_NAME} connection`;
+export const CONNECTION_SOURCE = "Cloudflare connection";
+// The source's name before 26 December 2026. Its stored row would go stale and raise an alert.
+export const FORMER_CONNECTION_SOURCE = "Esau connection";
 // Data-free heartbeat written by the daily app-analytics retention cron.
 export const RETENTION_SOURCE = "Analytics retention";
 export type Visibility = "public" | "private" | "unknown";
@@ -71,7 +71,6 @@ export type Coverage = {
 };
 export type CloudflareData = {
   configured: boolean;
-  account: typeof ACCOUNT_NAME;
   apps: App[];
   resources: Resource[];
   usage: Usage[];
@@ -121,7 +120,6 @@ export function emptyData(
 ): CloudflareData {
   return {
     configured,
-    account: ACCOUNT_NAME,
     apps: [],
     resources: [],
     usage: [],
@@ -391,7 +389,7 @@ export function alerts(data: CloudflareData, now = new Date()): MonitorAlert[] {
   );
   const allocations = allocate(charges, data.usage, data.resources);
   for (const scope of [
-    { id: "account", name: ACCOUNT_NAME, budget: data.budget },
+    { id: "account", name: "The Cloudflare account", budget: data.budget },
     ...data.apps,
   ]) {
     if (!scope.budget) continue;
@@ -412,7 +410,7 @@ export function alerts(data: CloudflareData, now = new Date()): MonitorAlert[] {
   if (data.budget && projected !== null && projected > data.budget)
     output.push({
       id: `forecast:${period.start}`,
-      message: `${ACCOUNT_NAME} metered usage is projected to reach ${money(projected)}, above the ${money(data.budget)} budget.`,
+      message: `Metered usage of the Cloudflare account is projected to reach ${money(projected)}, above the ${money(data.budget)} budget.`,
       severity: "warning",
     });
   const daily = new Map<string, number>();

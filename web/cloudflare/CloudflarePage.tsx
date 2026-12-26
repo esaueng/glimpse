@@ -88,7 +88,7 @@ export function CloudflarePage({
 
 const NotConnected = ({ data }: { data: CloudflareData }) => (
   <section className="panel">
-    <h2>Connect the {data.account} Cloudflare account</h2>
+    <h2>Connect your Cloudflare account</h2>
     <p>
       Costs need the database migration, the account ID, a read-only API token and the scheduled collector. Analytics work without them.
     </p>
