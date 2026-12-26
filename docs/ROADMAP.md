@@ -71,7 +71,7 @@ tag, and the bypass if no app uses it. See [SETUP.md](SETUP.md#way-back).
 
 - [x] 1. Decide who approves, how long an earlier yes lasts, whether there is an ID, and where the package lives. 26 December 2026.
 - [x] 2. Approve the sentences and the text of OpenLattice3D's card, and that it asks after an export until someone answers. 26 December 2026.
-- [ ] 3. Note a restore point; apply `0012_app_events.sql` to Preview, then to Production. Preview: done on 26 December 2026.
+- [x] 3. Note a restore point; apply `0012_app_events.sql` to Preview, then to Production. 26 December 2026.
 - [ ] 4. Merge Glimpse. Check that OpenLattice3D's totals still arrive.
 - [ ] 5. Create the npm account and the scope `@esaueng`, publish version 0.1.0, and allow this repository to prepare the next ones.
 - [ ] 6. Merge OpenLattice3D's pull request. Check on the live site: nothing is sent before a yes; an earlier yes still counts; Global Privacy Control stops everything.

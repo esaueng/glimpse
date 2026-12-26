@@ -35,16 +35,16 @@ marked **Superseded**.
 
 ## One package for apps, rollout — 26 December 2026
 
-**Preview only**, authorized by the owner. Production, the merge and the npm package are still open. Times are UTC. Rules:
+**Production and Preview, the migration only**, each authorized by the owner. The merge and the npm package are still open. Times are UTC. Rules:
 [ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md).
 
 | Step | Result |
 | --- | --- |
-| Restore point | Noted for Preview at 18:21, before the migration |
-| Migration `0012` | Applied to Preview at 18:21 through the Cloudflare API from the pull request's branch, with an entry in `d1_migrations`. The file's SHA-256 was compared first |
-| State after | `app_files` exists and is empty. `approvals` holds the 36 values of OpenLattice3D: 15 for usage, 11 for diagnostics, 10 for performance. No other table changed its number of rows |
+| Restore points | Noted for both databases before the migration: Preview 18:21, Production 18:37 |
+| Migration `0012` | Applied through the Cloudflare API from the pull request's branch, before the merge: Preview 18:21, Production 18:37, with an entry in `d1_migrations`. The file's SHA-256 was compared first |
+| State after, both | `app_files` exists and is empty. `approvals` holds the 36 values of OpenLattice3D: 15 for usage, 11 for diagnostics, 10 for performance. No other table changed its number of rows; `daily_counts` on Production still has 1,630. Every value that OpenLattice3D has sent there so far is among the 36 |
 
-**Not checked:** a Preview Worker with this migration; its pages need the sign-in.
+**Not checked:** the new Worker with this migration, on Preview or Production; its pages need the sign-in.
 
 ## Totals and settings per site, rollout — 26 December 2026
 

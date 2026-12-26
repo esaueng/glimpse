@@ -136,7 +136,7 @@ Record the first real delivery in the [validation ledger](VALIDATION.md).
 lists that apps send) and `approvals` (what a person decided about each value). It enters the 36 values that OpenLattice3D
 already sends as approved. It changes no existing table and no total.
 
-**Status: applied to Preview on 26 December 2026, not yet to Production** ([record](VALIDATION.md#one-package-for-apps-rollout--26-december-2026)). The owner's steps, in this order:
+**Status: applied to Preview and Production on 26 December 2026** ([record](VALIDATION.md#one-package-for-apps-rollout--26-december-2026)). The owner's steps, in this order:
 
 1. Note a restore point and apply the migration to Preview, then to Production, from the pull request's branch and before the merge. The commands are the same as
    [below](#1-restore-point-and-migration); the list must name `0012_app_events.sql`.
