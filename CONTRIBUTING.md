@@ -5,7 +5,7 @@ privately, as [SECURITY.md](SECURITY.md) describes. Discuss a large change in an
 
 ## Local development
 
-Use Node.js 22.12 or newer.
+Use Node.js 22.13 or newer.
 
 ```sh
 npm ci
@@ -22,10 +22,12 @@ Glimpse collects little on purpose, so these changes need a privacy review befor
 
 - a new field, a longer retention period, or a value kept that is dropped today
 - a new event or value from the built-in apps ([`src/contract.ts`](src/contract.ts), [`src/expanded.ts`](src/expanded.ts))
-- anything in the web analytics contract ([`src/analytics/contract.ts`](src/analytics/contract.ts))
+- anything in the web analytics contract ([`src/analytics/contract.ts`](src/analytics/contract.ts)) or in what a site may
+  send ([`src/analytics/policy.ts`](src/analytics/policy.ts))
 
-Describe in the issue what is stored, for whom, for how long, and why less is not enough. More than basic data
-always needs the visitor's opt-in. A change to one of these updates [PRIVACY.md](docs/PRIVACY.md), the dashboard's Privacy page
+Describe in the issue what is stored, for whom, for how long, and why less is not enough. Web analytics keeps totals
+only: anything about a single visitor needs a new decision first. From the built-in apps, more than basic data always
+needs the visitor's opt-in. A change to one of these updates [PRIVACY.md](docs/PRIVACY.md), the dashboard's Privacy page
 and the tests together.
 
 ## Making changes

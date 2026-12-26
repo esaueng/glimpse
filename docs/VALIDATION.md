@@ -23,6 +23,8 @@ last broader check was on 16 October 2026.
   [roadmap open items](ROADMAP.md#open-rollout-and-verification-items).
 - **Deployed, not collecting:** web analytics ([22 December 2026](#web-analytics-rollout--22-december-2026)). No app has a
   hostname. A test visit was stored and erased. Its pages behind the sign-in and other browsers than Chromium are unchecked.
+- **Written, not deployed:** totals and settings per site ([ADR 0003](decisions/0003-totals-only.md), 26 December 2026). Migration `0011` and the
+  secret `VISITOR_SECRET` are set nowhere, and nothing of it was checked in Production or Preview. The records below describe the version before it.
 - **Still unverified:** account-permission expiry and withdrawal propagation,
   retention cron execution, hourly census delivery, anonymous Access behaviour
   past the zone bot challenge, and infrastructure log/backup retention.

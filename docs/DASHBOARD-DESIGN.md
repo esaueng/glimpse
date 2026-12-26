@@ -20,7 +20,7 @@ Overview), the app switcher, the page tabs and a settings button:
 | Group | Pages |
 |---|---|
 | `overview` | Overview |
-| `web` | Traffic, Events, Audience |
+| `web` | Traffic, Events |
 | `product` | Usage, Performance, Storage, Issues |
 | `costs` | Costs |
 | `settings` (behind the button) | Apps, Connections, Privacy, as tabs in the second row |
@@ -29,7 +29,7 @@ The current page is underlined and has `aria-current="page"`. The tab names the
 page and the switcher names the app, so pages repeat neither. The `h1` ("Usage,
 OpenFEA") is for screen readers and takes focus after a page change.
 
-The second row changes what the page shows. Left: filters, who is online and
+The second row changes what the page shows. Left: a page's filters, who is online and
 which visitors the page covers (`HeaderControls`). Right: the page's own actions
 (`HeaderActions`), the timeframe and Refresh. Settings pages have no timeframe
 and Costs has billing periods. The time of the last update is in Refresh's name
@@ -66,11 +66,10 @@ Everything needed to reopen a view is in the query string.
 
 | Parameter | Meaning |
 |---|---|
-| `view` | `home` (default), `traffic`, `events`, `audience`, `usage`, `performance`, `storage`, `issues`, `costs`, `apps`, `sources` (Connections), `privacy` |
+| `view` | `home` (default), `traffic`, `events`, `usage`, `performance`, `storage`, `issues`, `costs`, `apps`, `sources` (Connections), `privacy` |
 | `app` | `all` (default) or an app id |
 | `range`, or `from` and `to` | `today`, `yesterday`, `7d`, `14d`, `30d` (default), `90d`, `this-week`, `prev-week`, `this-month`, `prev-month`; or custom UTC dates |
-| `f` | Web visits: `field:value`, once per value. Several values of a field mean any of them; `field!:value` leaves it out. At most 8 fields and 30 values |
-| `event` | The event shown on Events; by default the one with the most visitors |
+| `event` | The event shown on Events; by default the most frequent one |
 | `sort` | The order of a page's main table: `column.asc` or `column.desc` |
 | `metric` | The measure in the chart (Overview, Traffic, Usage, Performance, Storage) |
 | `compare` | `off` hides the earlier period |
@@ -85,21 +84,17 @@ Everything needed to reopen a view is in the query string.
 - `sort` to `service` in the table describe one page's view: another page drops
   them, and another app keeps all but `apps` and `service`. New ones go in
   `VIEW_KEYS` (`web/ranges.ts`).
-- `event` is not a filter. "Show these visitors in Traffic" makes it one. On
-  Events a filter by a single event, from another page or an earlier link,
-  becomes the shown one; beside `event` in the link it stays a filter.
-- `f` stays while moving between Traffic, Events and Audience, apart from a
-  single event on Events, and is dropped elsewhere. Another app keeps only filters that mean the same there (a country,
-  not a page path).
+- `event` belongs to one app and to Events; another page or app drops it.
 - `cf_*` parameters stay on other pages; `cf_app` goes when another app is
   chosen. Parameters Glimpse does not own are kept.
-- An unusable timeframe, app or `f`, such as a filter by app under one app, is corrected and named in a notice above the
+- An unusable timeframe or app is corrected and named in a notice above the
   page. An app id is checked once the registry has loaded. An unknown page opens
   Overview and other unusable values fall back to their default, without a
   notice.
 - Earlier links still work. `view=overview` opens Usage, `diagnostics` Issues
   and `cloudflare` Costs. `app=openzcad&channel=stable` opens OpenZCAD Stable;
-  otherwise `channel` is ignored. `view=events&f=event:Signup` opens that event.
+  otherwise `channel` is ignored. `view=audience` opens Traffic. A link with
+  `f`, a filter of web visits, opens the page without it, and a notice says why.
   `cf_app` with an app's cost group opens Costs for that app.
 
 ## Timeframe, filters and order
@@ -111,22 +106,20 @@ menu with billing periods and custom dates of up to 400 days.
 
 `FilterBar` (`web/filters.tsx`) is the only filter control. "Filter" asks what,
 then which; both lists have a search field and move with the arrow keys. Values
-of web visits and issues show how many choosing them would leave. Each filtered
+of issues show how many choosing them would leave. Each filtered
 field is one chip that reopens its values; two or more bring Clear all.
 Different fields apply together.
 
 | Page | Fields |
 |---|---|
-| Traffic, Events, Audience | App (with all apps), source, channel, referrer, campaign, medium, page, entry page, exit page, event, country, device, browser, system; for opted-in visits only: language, region, screen, version |
 | Issues | App (with all apps), severity, category, service |
 | Costs | Cost group (with all apps), visibility, product, currency (with more than one) |
 
-- Fields take several values, except cost group and currency. "is not" exists
-  for web visits. A note says that an opted-in field leaves everyone else out.
-- On Traffic and Audience, pressing a row of a card switches it on or off, and a
-  second row joins the first. "View all", "Details" or, on a filtered card, "Add
-  another country" opens every row with search, order, tick boxes and is / is
-  not. Choices apply at once.
+- Fields take several values, except cost group and currency.
+- Traffic and Events have no filters: Glimpse keeps each list as totals of its
+  own, so nothing says which pages visitors from one country saw. Rows of a card
+  are read, not pressed. "View all" opens every row with search and order. Do not
+  offer a control that suggests a link between two lists.
 - Tables sort by their column headers (`web/table.tsx`), never by a separate
   control. Text starts at A, figures at the largest, and rows without a value
   come last both ways. Only a page's main table keeps its order in the URL.
@@ -134,20 +127,25 @@ Different fields apply together.
 ## App registry
 
 `GET /api/apps` supplies the switcher, names and colours. If it fails (most
-often because migration 0008 or 0009 is pending), the built-in apps still work
+often because migration 0008, 0009 or 0011 is pending), the built-in apps still work
 on Usage, Performance, Storage, Issues, Connections and Costs. The web analytics
 pages and Apps show the server's message, which names the fix, and a retry;
 Overview adds app health and Needs attention.
 
-## Two levels of data
+## Who a figure covers
 
-Every web analytics figure is either basic or detailed, and the page says which
-with a badge: "Basic · all visitors" or "Detailed · opted-in". Levels are never
-added together. Use `LevelBadge` from `web/ui.tsx`, once per panel or page, not
+Web analytics has no levels. Each app says for every field whether it is counted
+from everyone, only with a yes, or never; the presets are Visits, Ask first,
+Pages only and Nothing. What an app does not count has no tile and no card, and a
+line under the lists names it with a link to Apps. A sentence says when some
+figures cover only visitors who said yes. Measures "per visit" appear only where
+everything counted belongs to a counted visit.
+
+Usage, Performance, Storage and Issues have two levels, which are never added
+together: "Basic · all visitors" and "Detailed · opted-in", or "all users" and
+"opted-in users". Use `LevelBadge` from `web/ui.tsx`, once per panel or page, not
 on every number. It is a button that says what the level means and links to
-Privacy. A filter by an opted-in field turns the badge of Traffic and Events to
-Detailed. Usage, Performance, Storage and Issues use the same badges, or say
-"all users" and "opted-in users". The words come from `levels` in `web/ui.tsx`.
+Privacy. The words come from `levels` in `web/ui.tsx`.
 
 Those four pages, Overview and Connections run two parallel queries for the same
 app and dates, one `basic` and one `optional`. The web analytics pages use
@@ -164,8 +162,7 @@ app it shows only what applies to it: no N/A tiles, no panels about others.
   pageviews, online, API requests and health per app. Without any web visits it
   shows requests and errors instead. A row opens that app's Overview.
 - Overview, one app: its numbers and chart, Needs attention, a Health card for a
-  built-in app, and its top five sources and pages, which open Traffic filtered
-  to them.
+  built-in app, and its top five sources and pages, each with a link to Traffic.
 - Needs attention: critical, warning, then info, three at first. Each item names
   its evidence and opens the page that explains it: open inbox issues, error
   rate, slow responses, a one-day error spike (at least 5 errors and 3× the
@@ -176,16 +173,13 @@ app it shows only what applies to it: no N/A tiles, no panels about others.
   errors, 10% of timed requests at 1 s or more, or an open critical issue;
   failing at 5% server errors (`web/health.ts`). The Health card gives the
   reason.
-- Traffic: six headline numbers, four of which the chart can show; cards for
+- Traffic: up to six headline numbers (visitors, visits, pageviews, views per
+  visit, bounce rate, time in view), four of which the chart can show; cards for
   apps, sources, pages, countries, devices and events. With all apps, a path
   that several apps use counts as one page, and the page says so.
 - Events: totals in one line, a table of every event, and the chosen event
-  beside it, or below it on narrow pages. Properties stay visible while they are
-  stored, also after detailed collection was switched off.
-- Audience, opted-in people only: four headline numbers, how often people visit,
-  weekly retention, languages, regions, screens, versions, and the newest visits
-  step by step. A retention week that the range covers only in part has a dashed
-  outline and no tint.
+  beside it, or below it on narrow pages: the sentence visitors read, its days
+  and its listed values. Events are counted by the day, so one day has no chart.
 - Usage: a table and a chart line per app, or for one app a card of key figures,
   where pressing one charts it. OpenZCAD has a Basic group (all cloud accounts,
   signed-in accounts, workspace sessions) and a Detailed one. Below: account
@@ -215,19 +209,21 @@ app it shows only what applies to it: no N/A tiles, no panels about others.
   app: its estimated cost, share of the account, products and resources. Until
   the monitor is configured the page shows connection guidance. Edits go to
   `POST /api/cloudflare/settings` behind Access.
-- Apps: one line per app with hostname, what it collects and last visit, opening
-  in place to its install code, settings, key replacement and deletion. "Add
-  app" is in this page's header. It asks for a website address and a name, then
+- Apps: one line per app with hostname, what it sends and when a page was last
+  counted, opening in place to four parts: what it sends, with a review before
+  anything new is counted; install code, Content Security Policy and words for
+  visitors; what was not counted and why; settings, key replacement and deletion. "Add
+  app" is in this page's header. It asks for a website address, a name and a preset, then
   shows the snippet and checks for the first visit every 5 seconds while the tab
-  is visible, for at most 10 minutes. Deleting removes the app's visits and
-  events and requires typing its id. Built-in apps can be paused, not deleted.
+  is visible, for at most 10 minutes. Deleting removes the app's totals and
+  requires typing its id. A notice says when the secret `VISITOR_SECRET` is missing. Built-in apps can be paused, not deleted.
   In the demo this changes sample data in memory only.
 - Connections, always all apps over the past 30 days: what arrives, how, when it
   last did, and the page that shows it. The header button connects Workers
   Issues; the URL and secret are shown once with the setup steps. Below: the MCP
   URL and planned connections, never shown as data.
-- Privacy: what each level collects, how visitors are recognised, how long data
-  is kept, what is never stored and how to turn it off. Every factual commitment
+- Privacy: what can be counted, how a visitor is counted once, how long totals
+  are kept, what is never stored and how to turn it off. Every factual commitment
   is covered by a test in `test/shell.test.tsx`; change the page and the
   behaviour together.
 
@@ -240,10 +236,14 @@ app it shows only what applies to it: no N/A tiles, no panels about others.
   are in it or outside it.
 - A chart without anything to draw says what there is none of: "No server errors
   in this range" is not "No requests in this range".
-- An app without any visit shows its next step. A page waiting for a first visit
+- An app without any count shows its next step. A page waiting for a first visit
   loads by itself when one arrives.
 - An empty result under a filter says that nothing matches, never that data is
-  missing altogether. Events, Audience and Issues offer to clear the filters.
+  missing altogether, and Issues offers to clear the filters.
+- Lists stay away while a range holds fewer than 5 visits, or pageviews where
+  visits are not counted, because they would describe single people. The page says
+  so and still shows the totals. Under all apps the note names the apps left out.
+- "Other" in a list is what was too rare to keep by name. It cannot be opened.
 - A failed refresh keeps the prior results and says so. Without any, the message
   takes their place. A new app never shows the last one's numbers. A page that
   crashes offers Try again and Reload under a working header.

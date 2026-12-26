@@ -2,10 +2,12 @@
 
 - **Status:** Accepted as written (owner, 22 December 2026). Deployed the same day; nothing is
   collected until an app has a hostname, and each app needs its own review and notice first.
+  **Changed on 26 December 2026** by [ADR 0003](0003-totals-only.md): totals replace the visit records of point 4, and
+  the detailed level of points 3 and 6 is gone for now. The text below is the record of 22 December and is not updated.
 - **Date:** proposed and accepted 22 December 2026
 - **Changes:** the non-goals in [ROADMAP.md](../ROADMAP.md#non-goals) and the
   no-new-dimensions rule in [PRIVACY.md](../PRIVACY.md), for web analytics only.
-- **Privacy details:** [Web analytics](../PRIVACY.md#web-analytics-adr-0002).
+- **Privacy details:** [Web analytics](../PRIVACY.md#web-analytics).
 
 ## Context
 

@@ -98,7 +98,7 @@ button.set-row:hover {
 
 /* Apps */
 .apps {
-  --columns: minmax(0, 4fr) minmax(0, 5fr) 124px 158px 16px;
+  --columns: minmax(0, 4fr) minmax(0, 5fr) 152px 158px 16px;
 }
 .apps .swatch {
   flex: none;
@@ -204,34 +204,6 @@ button.set-row:hover {
 }
 
 /* Privacy */
-.compare {
-  table-layout: fixed;
-}
-.compare th,
-.compare td {
-  padding: 7px var(--s5) 7px 0;
-  vertical-align: top;
-  font-size: calc(13 * var(--text-px));
-}
-.compare thead th {
-  padding-top: 0;
-  color: var(--text);
-  font-weight: 600;
-}
-.compare tbody th {
-  border-bottom-color: var(--line-soft);
-  color: var(--muted);
-}
-.compare tbody tr:last-child > * {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-.compare tbody tr:hover {
-  background: none;
-}
-.compare th:first-child {
-  width: 160px;
-}
 .privacy p,
 .privacy li {
   font-size: calc(13 * var(--text-px));
@@ -282,7 +254,7 @@ button.set-row:hover {
     padding-inline: 8px;
   }
 }
-/* Small windows: a line of two halves, and the comparison one topic at a time. */
+/* Small windows: a line of two halves. */
 @container page (max-width: 760px) {
   .set-row {
     padding-block: 10px;
@@ -333,46 +305,6 @@ button.set-row:hover {
   .set-actions button {
     min-height: 44px;
     margin-block: -10px;
-  }
-  .compare,
-  .compare tbody,
-  .compare tr,
-  .compare tbody th {
-    display: block;
-  }
-  .compare thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .compare tbody tr {
-    padding: var(--s2) 0;
-    border-bottom: 1px solid var(--line-soft);
-  }
-  .compare tbody tr:last-child {
-    padding-bottom: 0;
-    border-bottom: 0;
-  }
-  .compare tbody th {
-    width: auto;
-    padding: 0 0 2px;
-    border: 0;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .compare td {
-    display: grid;
-    grid-template-columns: 68px minmax(0, 1fr);
-    padding: 2px 0;
-    border: 0;
-  }
-  .compare td::before {
-    content: attr(data-label);
-    font-size: calc(12 * var(--text-px));
-    line-height: 1.6;
-    color: var(--muted);
   }
 }
 /* Large text on a small screen: every part of a row gets its own line. */

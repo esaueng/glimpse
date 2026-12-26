@@ -1,40 +1,38 @@
 // Wording and number formats for the analytics pages. Pure, so they are tested directly.
-import { MAX_FILTER_VALUES, MAX_FILTERS, type AppConfig, type Comparison, type Dimension, type Filter } from "../../src/analytics/contract";
+import type { AppConfig, Comparison, Dimension, Report } from "../../src/analytics/contract";
 import { number } from "../data";
 
-/** Singular, sentence-case dimension names; used for tabs, chips and table headings. */
+/** Singular, sentence-case dimension names; used for tabs and table headings. */
 export const dimLabel: Record<Dimension, string> = {
   app: "App",
   channel: "Channel",
   source: "Source",
-  referrer: "Referrer",
-  medium: "Medium",
   campaign: "Campaign",
   page: "Page",
   entry: "Entry page",
-  exit: "Exit page",
   country: "Country",
   browser: "Browser",
   os: "System",
   device: "Device",
   event: "Event",
-  language: "Language",
-  screen: "Screen",
-  version: "Version",
-  region: "Region",
 };
+/**
+ * Whether a list counts arrivals. Without visits, a source or campaign is counted on the one page
+ * that someone came to with it: direct arrivals and further pages have no row.
+ */
+export const countsArrivals = (dim: Dimension, basis: Report["basis"]) =>
+  basis === "pageviews" && (dim === "source" || dim === "channel" || dim === "campaign");
 /** What BreakdownRow.count holds for a dimension. */
-export const countLabel = (dim: Dimension) => (dim === "page" ? "Pageviews" : dim === "event" ? "Total" : "Visits");
+export const countLabel = (dim: Dimension, basis: Report["basis"]) =>
+  countsArrivals(dim, basis) ? "Arrivals" : dim === "event" ? "Total" : dim === "page" ? "Pageviews" : dim === "entry" || basis === "visits" ? "Visits" : "Pageviews";
 
-const names = (type: "region" | "language") => {
+const regions = (() => {
   try {
-    return new Intl.DisplayNames(undefined, { type, fallback: "code" });
+    return new Intl.DisplayNames(undefined, { type: "region", fallback: "code" });
   } catch {
     return null;
   }
-};
-const regions = names("region"),
-  languages = names("language");
+})();
 /** "Germany" for DE; Cloudflare's T1 (Tor) and XX (unknown) are not ISO regions. */
 export function countryName(code: string): string {
   if (code === "T1") return "Tor network";
@@ -45,45 +43,9 @@ export function countryName(code: string): string {
     return code;
   }
 }
-export function languageName(tag: string): string {
-  try {
-    return languages?.of(tag) ?? tag;
-  } catch {
-    return tag;
-  }
-}
-/** Viewport classes, as the tracker cuts them. */
-const screens: Record<string, string> = {
-  xs: "Under 480 px",
-  sm: "480–767 px",
-  md: "768–1023 px",
-  lg: "1024–1439 px",
-  xl: "1440 px and wider",
-};
-/** The text shown for a stored value. The raw value stays in filters and URLs. */
-export function valueLabel(dim: Dimension, value: string, apps: AppConfig[] = []): string {
-  switch (dim) {
-    case "app":
-      return apps.find((a) => a.id === value)?.name ?? value;
-    case "country":
-      return countryName(value);
-    case "language":
-      return languageName(value);
-    case "screen":
-      return screens[value] ?? value;
-    case "region":
-      // ISO 3166-2, e.g. "US-CA": browsers name the country but not its subdivisions.
-      return /^[A-Z]{2}-/.test(value) ? `${countryName(value.slice(0, 2))} · ${value.slice(3)}` : value;
-    default:
-      return value;
-  }
-}
-
-/** A region label in two parts, so that the code stays when the country's name is cut short. */
-export function regionParts(label: string): [country: string, code: string] | null {
-  const at = label.lastIndexOf(" · ");
-  return at < 0 ? null : [label.slice(0, at), label.slice(at)];
-}
+/** The text shown for a stored value. */
+export const valueLabel = (dim: Dimension, value: string, apps: AppConfig[] = []): string =>
+  dim === "app" ? (apps.find((a) => a.id === value)?.name ?? value) : dim === "country" ? countryName(value) : value;
 
 /** "42s", "3m 05s", "1h 04m"; an em dash without visits. */
 export function duration(seconds: number | null): string {
@@ -100,7 +62,6 @@ export function share(part: number, whole: number): string {
   if (p > 0 && p < 0.05) return "<0.1%";
   return `${p >= 9.95 || p === 0 ? Math.round(p) : p.toFixed(1)}%`;
 }
-export const rate = (value: number | null | undefined) => (value === null || value === undefined ? "—" : share(value, 1));
 const fixed1 = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 export const oneDecimal = (n: number | null) => (n === null ? "—" : fixed1.format(n));
 /** A headline rate, always with one decimal so a small change is visible in it. */
@@ -154,34 +115,13 @@ export function pointTitle(iso: string): string {
 export const rangeLabel = (r: { from: string; to: string }) =>
   r.from === r.to ? day.format(at(r.from)) : `${day.format(at(r.from))} – ${day.format(at(r.to))}`;
 
-/** Whether a row is one of the values that visits are filtered to. */
-export const isFilteredTo = (filters: Filter[], dim: Dimension, value: string) =>
-  filters.some((f) => f.dim === dim && !f.not && f.values.includes(value));
-export const switched = (values: string[], value: string) => (values.includes(value) ? values.filter((v) => v !== value) : [...values, value]);
-/** The filters with exactly these values for one field. Without values the field's filter is gone. */
-export function withValues(filters: Filter[], dim: Dimension, values: string[], not = false): Filter[] {
-  const next: Filter = { dim, values, ...(not && { not: true as const }) };
-  if (!values.length) return filters.filter((f) => f.dim !== dim);
-  return filters.some((f) => f.dim === dim) ? filters.map((f) => (f.dim === dim ? next : f)) : [...filters, next];
-}
-/**
- * What pressing a row of a card does. It switches its value on or off; a second row of the same
- * list joins the first, so two countries are two presses. Where the filter says "is not", the row
- * takes over: pressing it asks to see it.
- */
-export function toggleFilter(filters: Filter[], dim: Dimension, value: string): Filter[] {
-  const now = filters.find((f) => f.dim === dim);
-  return withValues(filters, dim, now && !now.not ? switched(now.values, value) : [value]);
-}
-const valueCount = (filters: Filter[]) => filters.reduce((n, f) => n + f.values.length, 0);
-/** Whether a query can hold these filters. */
-export const fits = (filters: Filter[]) => filters.length <= MAX_FILTERS && valueCount(filters) <= MAX_FILTER_VALUES;
-/** Whether one more value of a field is more than a query can hold. */
-export const isFull = (filters: Filter[], dim: Dimension) =>
-  valueCount(filters) >= MAX_FILTER_VALUES ||
-  (filters.length >= MAX_FILTERS && !filters.some((f) => f.dim === dim));
 export const plural = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
 
 /** Which earlier dates a change is measured from. */
 export const comparedWith = ({ from, to, until }: Comparison) =>
   `Compared with ${rangeLabel({ from, to })}${until ? `, up to ${until} UTC` : ""}.`;
+
+/** "Shop", "Shop and Docs" or "Shop, Docs and Blog". */
+export const nameList = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? ""));
+/** How often per 100 visits; null without visits. */
+export const perHundred = (count: number, visits: number) => (visits ? (count / visits) * 100 : null);

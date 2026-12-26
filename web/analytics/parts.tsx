@@ -1,45 +1,28 @@
-// Pieces shared by the analytics pages: loading, filters, headline numbers, ranked lists.
+// Pieces shared by the analytics pages: loading, headline numbers, ranked lists, empty states.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BREAKDOWN_LIMIT,
   BREAKDOWN_MAX,
-  DETAILED_DIMENSIONS,
+  OTHER,
+  SMALL_GROUP,
   type AppConfig,
-  type Breakdown,
   type BreakdownRow,
   type Dimension,
-  type Filter,
   type Live,
   type Query,
+  type Report,
 } from "../../src/analytics/contract";
+import { FIELDS, sendsAnything, type Field, type Policy } from "../../src/analytics/policy";
 import { number } from "../data";
-import { useLoader, usePopover, useQueryParam, type HistoryMode, type Loader } from "../hooks";
+import { useLoader, useQueryParam, type Loader } from "../hooks";
 import { SortHeader, sortRows, useLocalSort } from "../table";
-import { AppSwatch, HeaderControls, LevelBadge } from "../ui";
+import { AppSwatch, HeaderControls } from "../ui";
 import { appState, firstVisit } from "./apps/status";
 import type { AnalyticsClient } from "./client";
-import { filterNote } from "./filtering";
-import {
-  change,
-  countLabel,
-  dimLabel,
-  isFilteredTo,
-  isFull,
-  plural,
-  rate,
-  regionParts,
-  sameFigure,
-  share,
-  switched,
-  toggleFilter,
-  valueLabel,
-  withValues,
-  type Change,
-} from "./format";
+import { change, countLabel, countsArrivals, dimLabel, nameList, plural, sameFigure, share, valueLabel, type Change } from "./format";
 import type { AnalyticsPageProps } from "./props";
 
 export const failure = (e: unknown) => (e instanceof Error ? e.message : "Analytics unavailable. Try Refresh.");
-export const isDetailed = (dim: Dimension) => (DETAILED_DIMENSIONS as readonly string[]).includes(dim);
 
 /** Passes a page's loading state to the shell's status line. */
 export function useStatus(
@@ -53,10 +36,7 @@ export function useStatus(
 }
 
 /** The query for a page's scope; the same object until something in it changes. */
-export function useQuery({ app, from, to, filters }: Pick<AnalyticsPageProps, "app" | "from" | "to" | "filters">): Query {
-  const key = JSON.stringify([app, from, to, filters]);
-  return useMemo(() => ({ app, from, to, filters }), [key]);
-}
+export const useQuery = ({ app, from, to }: Query): Query => useMemo(() => ({ app, from, to }), [app, from, to]);
 
 /** Whether charts draw the earlier period: one choice, kept in the URL. */
 export function useCompare(): Compare {
@@ -65,16 +45,16 @@ export function useCompare(): Compare {
 }
 export type Compare = { on: boolean; set: (on: boolean) => void };
 
-/** A box that says whether something is switched on; crossed where that leaves it out. */
-export const Tick = ({ on, not = false }: { on: boolean; not?: boolean }) => (
-  <svg className={["tick", on && "on", on && not && "not"].filter(Boolean).join(" ")} viewBox="0 0 16 16" aria-hidden="true">
+/** A box that says whether something is switched on. */
+export const Tick = ({ on }: { on: boolean }) => (
+  <svg className={on ? "tick on" : "tick"} viewBox="0 0 16 16" aria-hidden="true">
     <rect x="1.5" y="1.5" width="13" height="13" rx="3.5" />
-    {on && <path d={not ? "m5.2 5.2 5.6 5.6m0-5.6-5.6 5.6" : "m4.6 8.3 2.3 2.3 4.6-5"} />}
+    {on && <path d="m4.6 8.3 2.3 2.3 4.6-5" />}
   </svg>
 );
 
 export const LIVE_POLL = 30_000;
-/** Who is online, refreshed every 30 s while the tab is visible. Failures keep the last answer. */
+/** How many are here now, refreshed every 30 s while the tab is visible. Failures keep the last answer. */
 export function useLive(client: AnalyticsClient, app: string, revision: number): Live | null {
   const [state, setState] = useState<{ app: string; live: Live } | null>(null);
   useEffect(() => {
@@ -105,89 +85,97 @@ export function useLive(client: AnalyticsClient, app: string, revision: number):
   return state?.app === app ? state.live : null;
 }
 
-/** Loads again once somebody is online: the first visit then shows without asking. */
+/**
+ * Loads again while nothing was ever counted: at once when somebody is here, and with every answer
+ * about now where visitors are not counted, because that answer cannot tell. The first count then
+ * shows without asking.
+ */
 export function useFirstArrival(waiting: boolean, live: Live | null, load: () => void) {
   useEffect(() => {
-    if (waiting && live?.visitors) load();
+    if (waiting && live && live.visitors !== 0) load();
   }, [waiting, live]);
-}
-
-function LiveList({ title, rows, name, most = 3 }: { title: string; rows: Live["pages"]; name: (value: string) => string; most?: number }) {
-  return rows.length ? (
-    <section>
-      <h3>{title}</h3>
-      <ul>
-        {rows.slice(0, most).map((r) => (
-          <li key={r.value}>
-            <span title={name(r.value)}>{name(r.value)}</span>
-            <span className="numeric">{number(r.visitors)}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  ) : null;
 }
 
 /** Said wherever pages of several apps share a list: "/" is every app's home page. */
 export const SAME_PATHS = "The same path in different apps counts as one page. Choose an app to see only its own.";
 export const mixesApps = (apps: AppConfig[], app: string) => app === "all" && apps.filter((a) => a.lastSeen).length > 1;
 
-/** "12 online", with the pages they are on behind it. */
-export function LiveNow({ live, count, mixed = false }: { live: Live | null; count: number | null; /** Pages of several apps are added up. */ mixed?: boolean }) {
-  const [open, setOpen] = useState(false),
-    root = useRef<HTMLDivElement>(null),
-    trigger = useRef<HTMLButtonElement>(null),
-    id = useId();
-  const visitors = live?.visitors ?? count;
-  usePopover(open, root, (escape) => {
-    setOpen(false);
-    if (escape) trigger.current?.focus();
-  });
-  if (visitors === null) return <span className="an-live" />;
-  const text = (
-    <>
-      <i className={visitors ? "on" : undefined} aria-hidden="true" />
-      <span>
-        <strong>{number(visitors)}</strong> online
-      </span>
-    </>
-  );
-  // Nobody online: nothing to open.
-  if (!visitors || !live) return <span className="an-live">{text}</span>;
+/** "12 visitors in the last few minutes", in the header. Nothing where visitors are not counted. */
+export function LiveNow({ live, count }: { live: Live | null; /** From the report, until the first own answer. */ count: number | null }) {
+  const visitors = live ? live.visitors : count;
+  if (visitors === null) return null;
   return (
-    <div className="an-live-root" ref={root}>
-      <button
-        ref={trigger}
-        type="button"
-        className="an-live"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
-      >
-        {text}
-        <svg className="an-chevron" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </button>
-      {open && (
-        <div className="an-pop" id={id} role="region" aria-label="Online now">
-          <LiveList title="Pages" rows={live.pages} most={5} name={(v) => v} />
-          <LiveList title="Sources" rows={live.sources} name={(v) => v} />
-          <LiveList title="Countries" rows={live.countries} name={(v) => valueLabel("country", v)} />
-          <p className="muted small">Active in the last 5 minutes. Filters do not apply.{mixed && ` ${SAME_PATHS}`}</p>
-        </div>
-      )}
-    </div>
+    <HeaderControls>
+      <span className="an-live">
+        <i className={visitors ? "on" : undefined} aria-hidden="true" />
+        <span>
+          <strong>{number(visitors)}</strong> {visitors === 1 ? "visitor" : "visitors"} in the last few minutes
+        </span>
+      </span>
+    </HeaderControls>
   );
 }
 
-/** Beside the filters: who is online now, and which visitors the page covers. */
-export const PageInfo = ({ level, ...live }: Parameters<typeof LiveNow>[0] & { level?: "basic" | "detailed" }) => (
-  <HeaderControls>
-    <LiveNow {...live} />
-    {level && <LevelBadge level={level} />}
-  </HeaderControls>
-);
+// ---- What is counted --------------------------------------------------------------------
+
+/** The registered apps a page covers. */
+export const inScope = (apps: AppConfig[], app: string) => apps.filter((a) => app === "all" || a.id === app);
+/** The part of a policy behind a list. Events have rules of their own. */
+const fieldOf: Partial<Record<Dimension, Field>> = {
+  page: "page",
+  entry: "page",
+  source: "source",
+  channel: "source",
+  campaign: "campaign",
+  country: "country",
+  browser: "client",
+  os: "client",
+  device: "client",
+};
+/** Whether some app in scope counts what a list is about now. */
+export const collected = (scope: AppConfig[], dim: Dimension) => {
+  const field = fieldOf[dim];
+  return !field || !scope.length || scope.some((a) => a.policy.fields[field] !== "off");
+};
+/**
+ * Whether everything an app counts belongs to a counted visit. Where visits need a yes but pages or
+ * events do not, "per visit" would divide everyone's pages by some people's visits.
+ */
+export const allInVisits = ({ fields, events }: Policy) =>
+  fields.visitor === "all" ||
+  (fields.visitor === "ask" && !FIELDS.some((f) => fields[f] === "all") && !Object.values(events).some((e) => e.who === "all"));
+
+/** Which figures mean something in a scope. */
+export type Counts = {
+  /** Visits are known; otherwise there are only pageviews. */
+  visits: boolean;
+  /** Pageviews and events can be given per visit. */
+  perVisit: boolean;
+};
+export function countsOf({ basis, totals }: Pick<Report, "basis" | "totals">, apps: AppConfig[], app: string): Counts {
+  const scope = inScope(apps, app),
+    // Nothing at all in the range says nothing about what is counted, but the settings do.
+    visits = basis === "visits" || (!totals.pageviews && scope.some((a) => a.policy.fields.visitor !== "off"));
+  return { visits, perVisit: visits && scope.every((a) => a.lastSeen === null || allInVisits(a.policy)) };
+}
+/** Visits of earlier days are still in the range, so the lists count visits and leave out every day since. */
+const NO_LONGER =
+  "Visitors and visits are no longer counted here. The lists of sources, countries and devices cover only the days when they were; choose a later range for the rest.";
+/** What the figures leave out because of what the apps count, in a sentence or two, or "". */
+export function coverage({ visits }: Counts, apps: AppConfig[], app: string): string {
+  const scope = inScope(apps, app).filter((a) => a.lastSeen !== null),
+    names = (who: "ask" | "off") => scope.filter((a) => a.policy.fields.visitor === who).map((a) => a.name),
+    off = names("off"),
+    ask = names("ask");
+  if (!visits) return off.length === scope.length ? "Visitors and visits are not counted here." : "No visits were counted in this range, only pageviews.";
+  if (app !== "all") return off.length ? NO_LONGER : ask.length ? "Visitors and visits are counted only with a yes." : "";
+  return [
+    off.length > 0 && `${nameList(off)} ${off.length === 1 ? "counts" : "count"} pageviews but no visits.`,
+    ask.length > 0 && `${nameList(ask)} ${ask.length === 1 ? "counts" : "count"} visits only with a yes.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 // ---- Headline numbers -----------------------------------------------------------------
 
@@ -239,6 +227,8 @@ export function Metrics({
   label?: string;
   className?: string;
 }) {
+  // One measure alone is always the charted one, so there is nothing to choose.
+  const choice = items.filter((m) => m.charted).length > 1;
   return (
     <div className={`an-metrics of-${items.length} ${className}`.trim()} role="group" aria-label={label}>
       {items.map((m) => {
@@ -253,7 +243,7 @@ export function Metrics({
             )}
           </>
         );
-        return m.charted && onSelect ? (
+        return m.charted && onSelect && choice ? (
           <button key={m.id} type="button" className="an-metric" aria-pressed={selected === m.id} title={`Chart ${m.label.toLowerCase()}`} onClick={() => onSelect(m.id)}>
             {body}
           </button>
@@ -269,72 +259,58 @@ export function Metrics({
 
 // ---- Ranked lists ---------------------------------------------------------------------
 
-/** What a list ranks and shares by. Opted-in lists count visits, because their total is known. */
-export type Measure = "visitors" | "visits";
-const amount = (row: BreakdownRow, measure: Measure) => (measure === "visits" ? row.count : row.visitors);
-
+/** One list: a name, how often, and the share of the whole. The rows are there to be read, not pressed. */
 export function RankRows({
   dim,
   rows,
   total,
-  filters,
-  onFilter,
-  apps,
-  measure = "visitors",
-  children,
+  apps = [],
+  heading,
+  unit,
 }: {
   dim: Dimension;
-  rows: BreakdownRow[];
-  /** The measure for the whole selection, for the share. */
-  total: number;
-  filters: Filter[];
-  onFilter: (value: string) => void;
-  apps: AppConfig[];
-  measure?: Measure;
-  /** A last item, under the rows. */
-  children?: ReactNode;
+  rows: Pick<BreakdownRow, "value" | "count">[];
+  /** The measure for the whole range, for the share. Null where the rows are no part of a known whole. */
+  total: number | null;
+  apps?: AppConfig[];
+  heading: string;
+  /** What `count` counts, as a column heading. */
+  unit: string;
 }) {
-  const most = Math.max(1, ...rows.map((r) => amount(r, measure))),
-    full = isFull(filters, dim);
+  const most = Math.max(1, ...rows.map((r) => r.count));
   return (
-    <ol className="an-rows">
-      {rows.map((r) => {
-        const active = isFilteredTo(filters, dim, r.value),
-          n = amount(r, measure),
-          text = valueLabel(dim, r.value, apps),
-          region = dim === "region" ? regionParts(text) : null,
-          app = dim === "app" ? apps.find((a) => a.id === r.value) : undefined;
-        return (
-          <li key={r.value}>
-            <button
-              type="button"
-              className="an-row"
-              aria-pressed={active}
-              disabled={full && !active}
-              aria-label={`${text}: ${plural(n, measure.slice(0, -1))}, ${share(n, total)} of ${measure}. ${active ? "Remove filter" : "Filter by this"}`}
-              title={text}
-              onClick={() => onFilter(r.value)}
-            >
-              <span className="an-row-main">
-                <i className="an-bar" style={{ width: `${(n / most) * 100}%` }} />
+    <>
+      <div className="an-row an-row-head" aria-hidden="true">
+        <span>{heading}</span>
+        <span>{unit}</span>
+        {total !== null && <span>Share</span>}
+      </div>
+      <ol className="an-rows">
+        {rows.map((r) => {
+          const text = valueLabel(dim, r.value, apps),
+            app = dim === "app" ? apps.find((a) => a.id === r.value) : undefined;
+          return (
+            <li key={r.value} className="an-row">
+              <span className="an-row-main" title={text}>
+                <i className="an-bar" style={{ width: `${(r.count / most) * 100}%` }} />
                 {app && <AppSwatch app={app} />}
-                {region ? (
-                  <>
-                    <span className="an-row-label">{region[0]}</span>
-                    <span className="an-row-code">{region[1]}</span>
-                  </>
-                ) : (
-                  <span className="an-row-label">{text}</span>
-                )}
+                <span className="an-row-label">{text}</span>
               </span>
-              <span className="numeric">{number(n)}</span>
-              <span className="numeric muted">{share(n, total)}</span>
-            </button>
-          </li>
-        );
-      })}
-      {children && <li>{children}</li>}
-    </ol>
+              <span className="numeric">
+                <span className="sr-only">: </span>
+                {number(r.count)}
+                <span className="sr-only">
+                  {" "}
+                  {unit.toLowerCase()}
+                  {total !== null && ", "}
+                </span>
+              </span>
+              {total !== null && <span className="numeric muted">{share(r.count, total)}</span>}
+            </li>
+          );
+        })}
+      </ol>
+    </>
   );
 }
 
@@ -353,114 +329,74 @@ function Tabs({ tabs, dim, onPick, label }: { tabs: Tab[]; dim: Dimension; onPic
 }
 
 const emptyText: Partial<Record<Dimension, string>> = {
-  campaign: "No campaigns yet. Add ?utm_campaign=name to links you share.",
-  referrer: "No referring sites. These visits came directly.",
-  event: "No events yet. Send one with glimpse('Signup').",
-  version: "No versions yet. Set data-version on the script tag.",
+  source: "No referring sites were counted in this range.",
+  campaign: "No campaigns. Add ?utm_campaign=name to links you share.",
 };
+const RARE = `${OTHER} adds up what stayed under ${SMALL_GROUP} in a whole month. Which values those were is not kept.`;
+/** What to know about a list of arrivals; nothing for the others. */
+export const arrivalsNote = (dim: Dimension, basis: Report["basis"]) =>
+  countsArrivals(dim, basis) ? "Arrivals from another site or through a campaign link. Direct arrivals and further pages are not listed." : undefined;
+/** The whole that a row is a share of. Null for arrivals: nobody knows how many came directly. */
+export const wholeOf = (dim: Dimension, { totals, basis }: Pick<Report, "totals" | "basis">): number | null =>
+  countsArrivals(dim, basis) ? null : dim === "event" ? totals.events : dim === "page" ? totals.pageviews : dim === "entry" || basis === "visits" ? totals.visits : totals.pageviews;
 
 export function RankCard({
   title,
   tabs,
-  rows,
-  total,
-  query,
+  report,
   client,
-  filters,
-  setFilters,
   apps,
   action,
   note,
-  measure = "visitors",
 }: {
   title: string;
   tabs: Tab[];
-  rows: (dim: Dimension) => BreakdownRow[];
-  total: number;
-  /** What the rows and the total were counted under. */
-  query: Query;
+  report: Report;
   client: AnalyticsClient;
-  /** The filters as they are now: ahead of `query` while an answer is on its way. */
-  filters: Filter[];
-  setFilters: (filters: Filter[], mode?: HistoryMode) => void;
   apps: AppConfig[];
   /** Opposite "View all": a link to the page about this list. */
   action?: ReactNode;
   /** What to know before reading the list; also shown in its dialog. */
   note?: string;
-  measure?: Measure;
 }) {
   const [picked, setDim] = useState(tabs[0]!.dim),
     dim = tabs.some((t) => t.dim === picked) ? picked : tabs[0]!.dim,
     [open, setOpen] = useState(false),
     opener = useRef<HTMLButtonElement>(null),
-    own = filters.find((f) => f.dim === dim),
-    // The server ranks by visitors; a list of visits is put in its own order.
-    list = measure === "visits" ? [...rows(dim)].sort((a, b) => b.count - a.count) : rows(dim);
-  // A filtered list holds only what was chosen, so the way to the rest stands right below it.
-  const more = own && (
-    <button ref={opener} type="button" className="link-button an-add" onClick={() => setOpen(true)}>
-      {own.not ? "Leave out" : "Add"} another {dimLabel[dim].toLowerCase()}
-    </button>
-  );
+    // An app without visits is not one with zero of them; the note below the lists names it.
+    rows = (report.breakdowns[dim] ?? []).filter((r) => r.count > 0),
+    more = rows.length >= BREAKDOWN_LIMIT,
+    arrivals = arrivalsNote(dim, report.basis);
   return (
     <section className="panel an-card">
       <div className="an-card-head">
         <h2>{title}</h2>
         <Tabs tabs={tabs} dim={dim} onPick={setDim} label={`${title} by`} />
       </div>
-      {list.length ? (
-        <>
-          <div className="an-row an-row-head" aria-hidden="true">
-            <span>{dimLabel[dim]}</span>
-            <span>{measure === "visits" ? "Visits" : "Visitors"}</span>
-            <span>Share</span>
-          </div>
-          <RankRows
-            dim={dim}
-            rows={list}
-            total={total}
-            filters={filters}
-            onFilter={(value) => setFilters(toggleFilter(filters, dim, value))}
-            apps={apps}
-            measure={measure}
-          >
-            {more}
-          </RankRows>
-        </>
+      {rows.length ? (
+        <RankRows dim={dim} rows={rows} total={wholeOf(dim, report)} apps={apps} heading={dimLabel[dim]} unit={countLabel(dim, report.basis)} />
       ) : (
-        <div className="empty an-card-empty">
-          <p>{(!filters.length && emptyText[dim]) || "Nothing in this selection."}</p>
-          {more}
+        <p className="empty an-card-empty">{emptyText[dim] ?? "None in this range."}</p>
+      )}
+      {note && rows.length > 0 && <p className="an-note">{note}</p>}
+      {arrivals && rows.length > 0 && <p className="an-note">{arrivals}</p>}
+      {rows.some((r) => r.value === OTHER) && <p className="an-note">{RARE}</p>}
+      {(more || action) && (
+        <div className="an-card-foot">
+          {more && (
+            <button ref={opener} type="button" className="link-button" onClick={() => setOpen(true)}>
+              View all<span className="sr-only">: {title.toLowerCase()}</span>
+            </button>
+          )}
+          {action}
         </div>
       )}
-      {note && list.length > 0 && <p className="an-note">{note}</p>}
-      <div className="an-card-foot">
-        {list.length > 0 && !own && (
-          <button ref={opener} type="button" className="link-button" onClick={() => setOpen(true)}>
-            {/* A short list is already complete; behind it are only further measures. */}
-            {list.length < BREAKDOWN_LIMIT ? "Details" : "View all"}
-            <span className="sr-only">: {title.toLowerCase()}</span>
-          </button>
-        )}
-        {action}
-      </div>
       {open && (
         <DetailDialog
-          title={title}
-          tabs={tabs}
+          {...{ title, tabs, report, client, apps, note }}
           initial={dim}
-          total={total}
-          measure={measure}
-          note={note}
-          query={query}
-          client={client}
-          filters={filters}
-          setFilters={setFilters}
-          apps={apps}
           onClose={() => {
             setOpen(false);
-            // The button that opened it may have given way to another one.
             opener.current?.focus({ preventScroll: true });
           }}
         />
@@ -476,67 +412,27 @@ export const searchRows = (rows: BreakdownRow[], dim: Dimension, text: string, a
     ? rows.filter((r) => r.value.toLowerCase().includes(find) || valueLabel(dim, r.value, apps).toLowerCase().includes(find))
     : rows;
 };
-/**
- * The rows to choose from. Values in use that nothing in this selection has are listed too, with
- * their zero, so that they can be switched off. In a list that was cut they may just be further down.
- */
-export const choices = ({ dim, rows, truncated }: Breakdown, chosen: string[]): BreakdownRow[] =>
-  truncated
-    ? rows
-    : [
-        ...chosen
-          .filter((value) => !rows.some((r) => r.value === value))
-          .map((value) => ({ value, visitors: 0, count: 0, ...(dim !== "page" && dim !== "event" && { bounceRate: null }) })),
-        ...rows,
-      ];
-
-/**
- * Every row of a list with the list's own filter left out: what choosing another one would add.
- * Under that filter the card's total covers only the rows it chose, so theirs is asked for too.
- */
-export async function everyRow(
-  client: AnalyticsClient,
-  query: Query,
-  dim: Dimension,
-  { total, measure }: { total: number; measure: Measure },
-  signal?: AbortSignal,
-): Promise<{ data: Breakdown; total: number }> {
-  const open = { ...query, filters: withValues(query.filters, dim, []) },
-    filtered = open.filters.length < query.filters.length;
-  const [data, whole] = await Promise.all([client.breakdown(open, dim, BREAKDOWN_MAX, signal), filtered ? client.report(open, signal) : null]);
-  return { data, total: !whole ? total : measure === "visits" ? whole.detailedVisits : whole.totals.visitors };
-}
 
 export function DetailTable({
   dim,
   rows: unsorted,
   total,
-  measure = "visitors",
+  basis,
   apps,
-  filters,
-  onPick,
 }: {
   dim: Dimension;
   rows: BreakdownRow[];
-  total: number;
-  measure?: Measure;
+  total: number | null;
+  basis: Report["basis"];
   apps: AppConfig[];
-  filters: Filter[];
-  onPick: (value: string) => void;
 }) {
-  const own = filters.find((f) => f.dim === dim),
-    full = isFull(filters, dim),
-    bounce = dim !== "page" && dim !== "event",
-    byVisits = measure === "visits",
-    // The measure behind the share stands beside it and gives the first order, as on the card.
-    [first, last] = byVisits ? (["count", "visitors"] as const) : (["visitors", "count"] as const),
-    heading = { visitors: "Visitors", count: countLabel(dim) },
-    [sort, setSort] = useLocalSort({ key: first, dir: "desc" }),
+  const [sort, setSort] = useLocalSort({ key: "count", dir: "desc" }),
+    // Visitors are known only where a list counts visits.
+    visitors = basis === "visits" && unsorted.some((r) => r.visitors),
     rows = sortRows(unsorted, sort, {
       name: (r) => valueLabel(dim, r.value, apps),
-      visitors: (r) => r.visitors,
       count: (r) => r.count,
-      bounce: (r) => r.bounceRate,
+      visitors: (r) => r.visitors,
     }),
     column = { sort, onSort: setSort, numeric: true };
   return (
@@ -546,43 +442,35 @@ export function DetailTable({
           <SortHeader id="name" sort={sort} onSort={setSort}>
             {dimLabel[dim]}
           </SortHeader>
-          <SortHeader id={first} {...column}>
-            {heading[first]}
+          <SortHeader id="count" {...column}>
+            {countLabel(dim, basis)}
           </SortHeader>
-          <th scope="col" className="numeric">
-            {dim === "event" ? "Conversion" : "Share"}
-          </th>
-          <SortHeader id={last} {...column} className="an-optional">
-            {heading[last]}
-          </SortHeader>
-          {bounce && (
-            <SortHeader id="bounce" {...column} className="an-optional">
-              Bounce rate
+          {total !== null && (
+            <th scope="col" className="numeric">
+              Share
+            </th>
+          )}
+          {visitors && (
+            <SortHeader id="visitors" {...column} className="an-optional">
+              Visitors
             </SortHeader>
           )}
         </tr>
       </thead>
       <tbody>
         {rows.map((r) => {
-          const app = dim === "app" ? apps.find((a) => a.id === r.value) : undefined,
-            on = !!own?.values.includes(r.value),
-            out = on && !!own?.not,
-            locked = full && !on;
+          const app = dim === "app" ? apps.find((a) => a.id === r.value) : undefined;
           return (
-            // The whole row can be pressed; the button in it is for the keyboard and screen readers.
-            <tr key={r.value} className={[out ? "is-left-out" : on && "is-chosen", locked && "is-locked"].filter(Boolean).join(" ") || undefined} onClick={locked ? undefined : () => onPick(r.value)}>
-              <td>
-                <button type="button" className="an-cell-button" aria-pressed={on} disabled={locked}>
-                  <Tick on={on} not={out} />
+            <tr key={r.value}>
+              <th scope="row">
+                <span className="an-cell">
                   {app && <AppSwatch app={app} />}
-                  <span className="an-cell-label">{valueLabel(dim, r.value, apps)}</span>
-                  {out && <span className="an-out">Left out</span>}
-                </button>
-              </td>
-              <td className="numeric">{number(amount(r, measure))}</td>
-              <td className="numeric muted">{share(amount(r, measure), total)}</td>
-              <td className="numeric an-optional">{number(byVisits ? r.visitors : r.count)}</td>
-              {bounce && <td className="numeric an-optional">{rate(r.bounceRate)}</td>}
+                  {valueLabel(dim, r.value, apps)}
+                </span>
+              </th>
+              <td className="numeric">{number(r.count)}</td>
+              {total !== null && <td className="numeric muted">{share(r.count, total)}</td>}
+              {visitors && <td className="numeric an-optional">{r.visitors === undefined ? "—" : number(r.visitors)}</td>}
             </tr>
           );
         })}
@@ -591,68 +479,36 @@ export function DetailTable({
   );
 }
 
-/** Every row of a card, to look up and to choose several from. A choice applies at once. */
+/** Every row of a card, to look something up. */
 function DetailDialog({
   title,
   tabs,
   initial,
-  total,
-  measure,
-  note,
-  query,
+  report,
   client,
-  filters,
-  setFilters,
   apps,
+  note,
   onClose,
-}: {
-  title: string;
-  tabs: Tab[];
-  initial: Dimension;
-  total: number;
-  measure: Measure;
-  onClose: () => void;
-} & Pick<Parameters<typeof RankCard>[0], "note" | "query" | "client" | "filters" | "setFilters" | "apps">) {
+}: Pick<Parameters<typeof RankCard>[0], "title" | "tabs" | "report" | "client" | "apps" | "note"> & { initial: Dimension; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     search = useRef<HTMLInputElement>(null),
-    wrote = useRef<string | null>(null),
     [dim, setDim] = useState(initial),
     [text, setText] = useState(""),
-    // "is not" can be chosen before there is a value to leave out.
-    [leaving, setLeaving] = useState(false),
     id = useId();
-  const own = filters.find((f) => f.dim === dim),
-    chosen = own?.values ?? [],
-    not = own ? !!own.not : leaving,
-    // Choosing rows of this list does not change what is in it.
-    open = useQuery({ ...query, filters: withValues(query.filters, dim, []) });
-  const list = useLoader((signal) => everyRow(client, query, dim, { total, measure }, signal), [client, open, dim], { errorMessage: failure }),
-    loaded = list.data?.data.dim === dim ? list.data : null,
-    rows = loaded ? choices(loaded.data, chosen) : [],
+  const list = useLoader((signal) => client.breakdown(report.query, dim, BREAKDOWN_MAX, signal), [client, report.query, dim], { errorMessage: failure }),
+    loaded = list.data?.dim === dim ? list.data : null,
+    rows = loaded?.rows ?? [],
     found = searchRows(rows, dim, text, apps);
-  // Typing should search; on touch screens the keyboard would cover the list, so the heading takes
-  // focus there.
-  const start = () => (matchMedia("(pointer: coarse)").matches ? heading : search).current?.focus();
   useEffect(() => {
     // showModal traps focus, marks the page inert and closes on Escape. It focuses the first
-    // control, a tab or Close.
+    // control, a tab or Close. Typing should search; on touch screens the keyboard would cover the
+    // list, so the heading takes focus there.
     dialog.current?.showModal();
-    start();
+    (matchMedia("(pointer: coarse)").matches ? heading : search).current?.focus();
   }, []);
-  const close = useCallback(() => dialog.current?.close(), []);
-  // One opening is one step back in the browser, however many rows it changes. After such a step
-  // the entry is another one, which must not be overwritten.
-  const choose = (values: string[], leave = not) => {
-    setFilters(withValues(filters, dim, values, leave), wrote.current === location.search ? "replace" : "push");
-    wrote.current = location.search;
-  };
-  const turn = (leave: boolean) => {
-    setLeaving(leave);
-    if (own && leave !== not) choose(chosen, leave);
-  };
-  const name = dimLabel[dim],
-    footnote = not && (dim === "page" || dim === "event") ? filterNote(dim) : note;
+  const close = useCallback(() => dialog.current?.close(), []),
+    name = dimLabel[dim].toLowerCase();
   return (
     <dialog
       ref={dialog}
@@ -676,7 +532,6 @@ function DetailDialog({
             onPick={(next) => {
               setDim(next);
               setText("");
-              setLeaving(false);
             }}
           />
           <button type="button" className="icon-link an-close" onClick={close}>
@@ -686,27 +541,7 @@ function DetailDialog({
             <span className="sr-only">Close</span>
           </button>
         </div>
-        <div className="an-dialog-find">
-          <input
-            ref={search}
-            type="search"
-            value={text}
-            placeholder={`Search ${name.toLowerCase()}`}
-            aria-label={`Search ${name.toLowerCase()}`}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <span className="an-condition">
-            {name}
-            <span className="segmented" role="group" aria-label="Condition">
-              <button type="button" aria-pressed={!not} onClick={() => turn(false)}>
-                is
-              </button>
-              <button type="button" aria-pressed={not} onClick={() => turn(true)}>
-                is not
-              </button>
-            </span>
-          </span>
-        </div>
+        <input ref={search} type="search" value={text} placeholder={`Search ${name}`} aria-label={`Search ${name}`} onChange={(e) => setText(e.target.value)} />
         <div className="an-dialog-list" tabIndex={0} role="region" aria-label={`${title}: all rows`}>
           {list.error ? (
             <p className="error-message" role="alert">
@@ -717,58 +552,43 @@ function DetailDialog({
               Loading…
             </p>
           ) : found.length ? (
-            <DetailTable
-              dim={dim}
-              rows={found}
-              total={loaded.total}
-              measure={measure}
-              apps={apps}
-              filters={filters}
-              onPick={(value) => choose(switched(chosen, value))}
-            />
+            <DetailTable key={dim} dim={dim} rows={found} total={wholeOf(dim, { ...report, basis: loaded.basis })} basis={loaded.basis} apps={apps} />
           ) : (
-            <p className="empty">{text ? `Nothing matches “${text}”.` : "Nothing in this selection."}</p>
+            <p className="empty">{text ? `Nothing matches “${text}”.` : "None in this range."}</p>
           )}
         </div>
-        {footnote && <p className="muted small">{footnote}</p>}
-        <div className="an-dialog-foot">
-          <p role="status">
-            {chosen.length > 0 && (
-              <strong>
-                {number(chosen.length)} {not ? "left out" : "chosen"}
-              </strong>
-            )}{" "}
-            <span className="muted small">
-              {isFull(filters, dim)
-                ? "That is as many as filters can hold."
-                : loaded &&
-                  (text
-                    ? `${plural(found.length, "match", "matches")} in ${plural(rows.length, "row")}`
-                    : loaded.data.truncated
-                      ? `The first ${number(rows.length)} rows by visitors`
-                      : plural(rows.length, "row"))}
-            </span>
-          </p>
-          {chosen.length > 0 && (
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                choose([]);
-                start();
-              }}
-            >
-              Clear
-            </button>
-          )}
-          <button type="button" className="primary" onClick={close}>
-            Done
-          </button>
-        </div>
+        {note && <p className="muted small">{note}</p>}
+        {loaded && rows.length > 0 && arrivalsNote(dim, loaded.basis) && <p className="muted small">{arrivalsNote(dim, loaded.basis)}</p>}
+        <p className="muted small" role="status">
+          {loaded &&
+            (text
+              ? `${plural(found.length, "match", "matches")} in ${plural(rows.length, "row")}`
+              : loaded.truncated
+                ? `The first ${number(rows.length)} rows`
+                : plural(rows.length, "row"))}
+        </p>
       </div>
     </dialog>
   );
 }
+
+/** Sentences under the numbers; nothing where none applies. */
+export function Note({ parts }: { parts: (string | false | null | undefined)[] }) {
+  const text = parts.filter(Boolean).join(" ");
+  return text ? <p className="an-note">{text}</p> : null;
+}
+/** In place of the lists when so few came that a list would describe single people. */
+export const TooFew = ({ report: { totals, basis } }: { report: Pick<Report, "totals" | "basis"> }) =>
+  totals[basis] || totals.events ? (
+    <p className="an-few">
+      Fewer than {SMALL_GROUP} {basis} in this range, so only totals are shown: lists this short could point to one person.
+    </p>
+  ) : null;
+/** Which apps the lists of "all apps" leave out for that reason, or "". */
+export const leftOut = (apps: AppConfig[], tooSmall: string[]) =>
+  tooSmall.length
+    ? `${nameList(tooSmall.map((id) => valueLabel("app", id, apps)))} ${tooSmall.length === 1 ? "is" : "are"} not in the lists: fewer than ${SMALL_GROUP} visits or pageviews${tooSmall.length === 1 ? "" : " each"} in this range.`
+    : "";
 
 // ---- Empty states ---------------------------------------------------------------------
 
@@ -800,7 +620,7 @@ export function LoadError({ error, stale, retry }: { error: string; stale: boole
   );
 }
 
-/** For a scope that has never received a visit: what is missing, and where to do it. */
+/** For a scope where nothing was ever counted: what is missing, and where to do it. */
 export function SetUp({ apps, app, navigate }: Pick<AnalyticsPageProps, "apps" | "app" | "navigate">) {
   const one = apps.find((a) => a.id === app),
     open = (text: string) => (
@@ -831,6 +651,12 @@ export function SetUp({ apps, app, navigate }: Pick<AnalyticsPageProps, "apps" |
     return (
       <EmptyState title={`Collection is off for ${one.name}`} action={open("Open Apps")}>
         <p>Turn it on to start counting visits.</p>
+      </EmptyState>
+    );
+  if (!sendsAnything(one.policy))
+    return (
+      <EmptyState title={`${one.name} counts nothing yet`} action={open("Choose what to count")}>
+        <p>Everything is switched off for this app. Choose what its website may send.</p>
       </EmptyState>
     );
   return (

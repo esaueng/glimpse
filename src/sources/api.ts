@@ -82,15 +82,15 @@ export async function hook(request: Request, db: D1Database): Promise<Response> 
   return text("accepted", 202);
 }
 
-/** Same-origin JSON body of at most 4 KiB, or an error response. */
-export async function writeBody(request: Request): Promise<Record<string, unknown> | Response> {
+/** Same-origin JSON body of at most `limit` bytes, or an error response. */
+export async function writeBody(request: Request, limit = 4096): Promise<Record<string, unknown> | Response> {
   const url = new URL(request.url);
   if (
     request.headers.get("Origin") !== url.origin ||
     request.headers.get("Content-Type")?.split(";")[0] !== "application/json"
   )
     return text("Same-origin JSON required", 403);
-  const body = await readBody(request, 4096);
+  const body = await readBody(request, limit);
   if (body === null) return text("Too large", 413);
   try {
     const value: unknown = JSON.parse(body || "{}");

@@ -155,8 +155,8 @@ export default {
         return protect(new Response("Unavailable", { status: 503 }));
       }
     }
-    // The tracker script and its events come from visitors' browsers, so they also sit outside
-    // Access. track() sets its own headers: the script must load cross-origin and be cacheable.
+    // The tracker, its messages and the page that says what a site collects are for visitors, so
+    // they also sit outside Access. track() sets its own headers: the script must load cross-origin.
     if (url.pathname.startsWith(TRACK_PREFIX)) return track(request, env);
     const result = await access(request, env);
     if (result === "unavailable")
@@ -177,6 +177,11 @@ export default {
     )
       return protect(
         Response.json({ error: "Only a signed-in person can change what is collected." }, { status: 403 }),
+      );
+    // Programs read web analytics through MCP, which adds up small numbers. This API lists them.
+    if (result === "service" && inApi("/api/analytics"))
+      return protect(
+        Response.json({ error: "Service tokens read web analytics through /mcp, where small numbers are merged." }, { status: 403 }),
       );
     if (
       url.pathname === "/api/cloudflare" ||
@@ -203,7 +208,7 @@ export default {
       try {
         const missing = await missingMigrations(env.DB, "analytics");
         if (missing.length) return protect(migrationPending(missing));
-        return protect(await (inApi("/api/apps") ? appsApi : analyticsApi)(request, env.DB));
+        return protect(await (inApi("/api/apps") ? appsApi(request, env) : analyticsApi(request, env.DB)));
       } catch (error) {
         logFailure("Analytics request failed", error);
         return protect(Response.json({ error: "Analytics unavailable" }, { status: 503 }));

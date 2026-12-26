@@ -1,0 +1,590 @@
+{
+  "2026-12-20": {
+    "totals": {
+      "visitors": 127,
+      "visits": 163,
+      "pageviews": 472,
+      "events": 57,
+      "bounced": 33
+    },
+    "views": [
+      28,
+      8,
+      23,
+      12,
+      14,
+      30,
+      32,
+      14,
+      14,
+      17,
+      24,
+      20,
+      25,
+      12,
+      19,
+      17,
+      22,
+      29,
+      20,
+      15,
+      15,
+      32,
+      23,
+      7
+    ],
+    "started": [
+      9,
+      4,
+      8,
+      4,
+      6,
+      10,
+      11,
+      5,
+      6,
+      5,
+      9,
+      8,
+      8,
+      4,
+      9,
+      6,
+      7,
+      9,
+      6,
+      4,
+      5,
+      9,
+      7,
+      4
+    ],
+    "breakdowns": {
+      "page": {
+        "/": 154,
+        "/about": 33,
+        "/blog/launch": 38,
+        "/café": 29,
+        "/changelog": 24,
+        "/docs/api": 37,
+        "/docs/start": 45,
+        "/download": 21,
+        "/orders/:id": 27,
+        "/pricing": 64
+      },
+      "entry": {
+        "/": 53,
+        "/about": 8,
+        "/blog/launch": 12,
+        "/café": 10,
+        "/changelog": 5,
+        "/docs/api": 11,
+        "/docs/start": 22,
+        "/download": 8,
+        "/orders/:id": 8,
+        "/pricing": 26
+      },
+      "source": {
+        "Direct": [
+          80,
+          71
+        ],
+        "GitHub": [
+          20,
+          20
+        ],
+        "Google": [
+          18,
+          18
+        ],
+        "Hacker News": [
+          17,
+          17
+        ],
+        "forum.example.org": [
+          12,
+          12
+        ],
+        "newsletter": [
+          16,
+          16
+        ]
+      },
+      "channel": {
+        "Direct": [
+          80,
+          71
+        ],
+        "Email": [
+          16,
+          16
+        ],
+        "Organic search": [
+          18,
+          18
+        ],
+        "Organic social": [
+          17,
+          17
+        ],
+        "Referral": [
+          32,
+          31
+        ]
+      },
+      "campaign": {
+        "winter-launch": [
+          16,
+          16
+        ]
+      },
+      "country": {
+        "CH": [
+          25,
+          18
+        ],
+        "DE": [
+          23,
+          18
+        ],
+        "FR": [
+          24,
+          19
+        ],
+        "GB": [
+          23,
+          19
+        ],
+        "IN": [
+          22,
+          16
+        ],
+        "JP": [
+          22,
+          17
+        ],
+        "US": [
+          24,
+          20
+        ]
+      },
+      "browser": {
+        "Chrome": [
+          76,
+          55
+        ],
+        "Firefox": [
+          22,
+          20
+        ],
+        "Safari": [
+          65,
+          52
+        ]
+      },
+      "os": {
+        "Linux": [
+          22,
+          20
+        ],
+        "Windows": [
+          76,
+          55
+        ],
+        "iOS": [
+          16,
+          15
+        ],
+        "macOS": [
+          49,
+          37
+        ]
+      },
+      "device": {
+        "Desktop": [
+          147,
+          112
+        ],
+        "Mobile": [
+          16,
+          15
+        ]
+      },
+      "event": {
+        "download": 10,
+        "signup": 47
+      }
+    }
+  },
+  "2026-12-21": {
+    "totals": {
+      "visitors": 23,
+      "visits": 23,
+      "pageviews": 62,
+      "events": 8,
+      "bounced": 7
+    },
+    "views": [
+      0,
+      6,
+      8,
+      0,
+      3,
+      4,
+      1,
+      1,
+      1,
+      0,
+      5,
+      2,
+      3,
+      2,
+      1,
+      7,
+      2,
+      3,
+      0,
+      0,
+      0,
+      1,
+      5,
+      7
+    ],
+    "started": [
+      0,
+      2,
+      3,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      2,
+      1
+    ],
+    "breakdowns": {
+      "page": {
+        "/": 14,
+        "/about": 5,
+        "/blog/launch": 7,
+        "/café": 3,
+        "/changelog": 6,
+        "/docs/api": 9,
+        "/docs/start": 8,
+        "/download": 1,
+        "/orders/:id": 1,
+        "/pricing": 8
+      },
+      "entry": {
+        "/": 8,
+        "/about": 2,
+        "/blog/launch": 2,
+        "/changelog": 3,
+        "/docs/api": 2,
+        "/docs/start": 1,
+        "/pricing": 5
+      },
+      "source": {
+        "Direct": [
+          8,
+          8
+        ],
+        "GitHub": [
+          3,
+          3
+        ],
+        "Google": [
+          1,
+          1
+        ],
+        "Hacker News": [
+          3,
+          3
+        ],
+        "forum.example.org": [
+          3,
+          3
+        ],
+        "newsletter": [
+          5,
+          5
+        ]
+      },
+      "channel": {
+        "Direct": [
+          8,
+          8
+        ],
+        "Email": [
+          5,
+          5
+        ],
+        "Organic search": [
+          1,
+          1
+        ],
+        "Organic social": [
+          3,
+          3
+        ],
+        "Referral": [
+          6,
+          6
+        ]
+      },
+      "campaign": {
+        "winter-launch": [
+          5,
+          5
+        ]
+      },
+      "country": {
+        "CH": [
+          11,
+          11
+        ],
+        "FR": [
+          11,
+          11
+        ],
+        "GB": [
+          1,
+          1
+        ]
+      },
+      "browser": {
+        "Chrome": [
+          12,
+          12
+        ],
+        "Firefox": [
+          1,
+          1
+        ],
+        "Safari": [
+          10,
+          10
+        ]
+      },
+      "os": {
+        "Linux": [
+          1,
+          1
+        ],
+        "Windows": [
+          12,
+          12
+        ],
+        "iOS": [
+          3,
+          3
+        ],
+        "macOS": [
+          7,
+          7
+        ]
+      },
+      "device": {
+        "Desktop": [
+          20,
+          20
+        ],
+        "Mobile": [
+          3,
+          3
+        ]
+      },
+      "event": {
+        "download": 3,
+        "signup": 5
+      }
+    }
+  },
+  "both": {
+    "totals": {
+      "visitors": 150,
+      "visits": 186,
+      "pageviews": 534,
+      "events": 65,
+      "bounced": 40
+    },
+    "views": [
+      472,
+      62
+    ],
+    "started": [
+      163,
+      23
+    ],
+    "breakdowns": {
+      "page": {
+        "/": 168,
+        "/about": 38,
+        "/blog/launch": 45,
+        "/café": 32,
+        "/changelog": 30,
+        "/docs/api": 46,
+        "/docs/start": 53,
+        "/download": 22,
+        "/orders/:id": 28,
+        "/pricing": 72
+      },
+      "entry": {
+        "/": 61,
+        "/about": 10,
+        "/blog/launch": 14,
+        "/café": 10,
+        "/changelog": 8,
+        "/docs/api": 13,
+        "/docs/start": 23,
+        "/download": 8,
+        "/orders/:id": 8,
+        "/pricing": 31
+      },
+      "source": {
+        "Direct": [
+          88,
+          79
+        ],
+        "GitHub": [
+          23,
+          23
+        ],
+        "Google": [
+          19,
+          19
+        ],
+        "Hacker News": [
+          20,
+          20
+        ],
+        "forum.example.org": [
+          15,
+          15
+        ],
+        "newsletter": [
+          21,
+          21
+        ]
+      },
+      "channel": {
+        "Direct": [
+          88,
+          79
+        ],
+        "Email": [
+          21,
+          21
+        ],
+        "Organic search": [
+          19,
+          19
+        ],
+        "Organic social": [
+          20,
+          20
+        ],
+        "Referral": [
+          38,
+          37
+        ]
+      },
+      "campaign": {
+        "winter-launch": [
+          21,
+          21
+        ]
+      },
+      "country": {
+        "CH": [
+          36,
+          29
+        ],
+        "DE": [
+          23,
+          18
+        ],
+        "FR": [
+          35,
+          30
+        ],
+        "GB": [
+          24,
+          20
+        ],
+        "IN": [
+          22,
+          16
+        ],
+        "JP": [
+          22,
+          17
+        ],
+        "US": [
+          24,
+          20
+        ]
+      },
+      "browser": {
+        "Chrome": [
+          88,
+          67
+        ],
+        "Firefox": [
+          23,
+          21
+        ],
+        "Safari": [
+          75,
+          62
+        ]
+      },
+      "os": {
+        "Linux": [
+          23,
+          21
+        ],
+        "Windows": [
+          88,
+          67
+        ],
+        "iOS": [
+          19,
+          18
+        ],
+        "macOS": [
+          56,
+          44
+        ]
+      },
+      "device": {
+        "Desktop": [
+          167,
+          132
+        ],
+        "Mobile": [
+          19,
+          18
+        ]
+      },
+      "event": {
+        "download": 13,
+        "signup": 52
+      }
+    }
+  }
+}

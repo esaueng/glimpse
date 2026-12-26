@@ -1,4 +1,4 @@
-import { APP_ID, filterParams, parseFilters, type Dimension, type Filter } from "../src/analytics/contract";
+import { APP_ID } from "../src/analytics/contract";
 import { dateRange } from "../src/contract";
 // Timeframe presets over UTC days. Glimpse stores daily aggregates, so the
 // smallest window is one UTC day and the largest is 90 days.
@@ -132,7 +132,10 @@ export function customRangeError(from: string, to: string, now = new Date()) {
 }
 
 export type Scope = { app: string; from: string; to: string; preset?: Preset };
-/** Query keys the dashboard owns; everything else (utm_*, cf_*) is preserved. */
+/**
+ * Query keys the dashboard owns; everything else (utm_*, cf_*) is preserved. Some are only read from
+ * earlier links and never written: level, channel and f.
+ */
 const OWN_KEYS = ["app", "range", "from", "to", "level", "view", "channel", "event", "f"];
 /** How one page is being looked at (useQueryParam). They mean nothing on another page. */
 export const VIEW_KEYS = ["sort", "q", "metric", "compare", "status", "category", "severity", "service", "apps"];
@@ -196,31 +199,11 @@ export const validScope = (scope: Scope, now = new Date()) =>
   APP_ID.test(scope.app) &&
   dateRange(new URLSearchParams({ from: scope.from, to: scope.to }), now) !== null;
 
-/** Filters from `f=` parameters. What cannot be used is dropped and described. */
-export function readFilters(search: string, app = "all"): { filters: Filter[]; notice: string } {
-  const read = parseFilters(new URLSearchParams(search).getAll("f")),
-    // Under one app there is nothing left to choose among apps.
-    filters = read.filters.filter((f) => app === "all" || f.dim !== "app"),
-    count = (list: Filter[]) => list.reduce((n, f) => n + f.values.length, 0),
-    dropped = read.dropped + count(read.filters) - count(filters);
-  return {
-    filters,
-    notice: dropped
-      ? `${dropped === 1 ? "One filter" : `${dropped} filters`} in the link could not be used and ${dropped === 1 ? "was" : "were"} ignored.`
-      : "",
-  };
-}
-const APP_SPECIFIC: Dimension[] = ["app", "page", "entry", "exit", "event", "version"];
-/** Filters that still mean something after switching app: a page or event belongs to one app. */
-export const portableFilters = (filters: Filter[]) =>
-  filters.filter((f) => !APP_SPECIFIC.includes(f.dim));
-
 /** Canonical query for a scope and view, keeping keys the dashboard does not own. */
 export function scopeSearch(
   scope: Scope,
   view: string,
   current = "",
-  filters: Filter[] = [],
   /** The event being looked at on the Events page. */
   event: string | null = null,
 ): string {
@@ -232,7 +215,6 @@ export function scopeSearch(
   }
   query.set("view", view);
   if (event !== null) query.set("event", event);
-  for (const f of filters) for (const value of filterParams(f)) query.append("f", value);
   for (const [key, value] of new URLSearchParams(current))
     if (!OWN_KEYS.includes(key)) query.append(key, value);
   return `?${query}`;

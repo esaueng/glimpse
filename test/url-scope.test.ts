@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_FILTER_VALUES, MAX_FILTERS, type Filter } from "../src/analytics/contract";
-import {
-  customRangeError,
-  portableFilters,
-  readFilters,
-  readScope,
-  scopeSearch,
-  timeframeLabel,
-  validScope,
-} from "../web/ranges";
+import { customRangeError, readScope, scopeSearch, timeframeLabel, validScope } from "../web/ranges";
 import { bucketLabel, eventLabel } from "../web/labels";
 import { bytes, signed } from "../web/data";
 import { readReport, sampleReport } from "../web/ReportInspector";
@@ -69,8 +60,12 @@ describe("scope from the URL", () => {
   });
   it("writes the event being looked at and drops an old one", () => {
     const scope = { app: "docs", from: "a", to: "b", preset: "7d" } as const;
-    expect(scopeSearch(scope, "events", "?event=Old&utm_source=x", [], "Sign up")).toBe("?app=docs&range=7d&view=events&event=Sign+up&utm_source=x");
-    expect(scopeSearch(scope, "traffic", "?event=Old")).toBe("?app=docs&range=7d&view=traffic");
+    expect(scopeSearch(scope, "events", "?event=old&utm_source=x", "sign-up")).toBe("?app=docs&range=7d&view=events&event=sign-up&utm_source=x");
+    expect(scopeSearch(scope, "traffic", "?event=old")).toBe("?app=docs&range=7d&view=traffic");
+  });
+  it("never writes the filters of earlier links again", () => {
+    const scope = { app: "docs", from: "a", to: "b", preset: "7d" } as const;
+    expect(scopeSearch(scope, "traffic", "?f=country:DE&f=page!:/&utm_source=x")).toBe("?app=docs&range=7d&view=traffic&utm_source=x");
   });
   it("round-trips every scope it writes", () => {
     for (const search of ["?app=openfea&range=7d", "?app=openzcad&from=2026-08-01&to=2026-10-19"]) {
@@ -78,62 +73,6 @@ describe("scope from the URL", () => {
       expect(validScope(scope, now)).toBe(true);
       expect(readScope(scopeSearch(scope, "overview"), now)).toEqual({ scope, notice: "" });
     }
-  });
-});
-describe("filters in the URL", () => {
-  it("reads valid filters, splitting at the first colon", () => {
-    expect(readFilters("?f=country:DE&f=page:/a:b&app=x")).toEqual({
-      filters: [
-        { dim: "country", values: ["DE"] },
-        { dim: "page", values: ["/a:b"] },
-      ],
-      notice: "",
-    });
-  });
-  it("joins values of one dimension, and reads what is left out", () => {
-    expect(readFilters("?f=country:DE&f=browser!:Safari&f=country:FR")).toEqual({
-      filters: [
-        { dim: "country", values: ["DE", "FR"] },
-        { dim: "browser", values: ["Safari"], not: true },
-      ],
-      notice: "",
-    });
-  });
-  it("drops unknown, empty, contradictory and surplus filters and says so", () => {
-    const read = readFilters("?f=country:DE&f=shoe:44&f=page:&f=country!:FR");
-    expect(read.filters).toEqual([{ dim: "country", values: ["DE"] }]);
-    expect(read.notice).toMatch(/^3 filters .* were ignored/);
-    const many = ["channel", "source", "referrer", "medium", "campaign", "page", "entry", "exit", "country"]
-      .map((dim) => `f=${dim}:x`)
-      .join("&");
-    expect(readFilters(`?${many}`).filters).toHaveLength(MAX_FILTERS);
-    expect(readFilters(`?${many}`).notice).toMatch(/^One filter .* was ignored/);
-    const values = Array.from({ length: MAX_FILTER_VALUES + 2 }, (_, i) => `f=page:/${i}`).join("&");
-    expect(readFilters(`?${values}`).filters[0]!.values).toHaveLength(MAX_FILTER_VALUES);
-    expect(readFilters(`?${values}`).notice).toMatch(/^2 filters/);
-  });
-  it("reads back exactly what it writes", () => {
-    const filters: Filter[] = [
-      { dim: "page", values: ["/a:b", "/c d", "/!"] },
-      { dim: "country", values: ["DE"], not: true },
-    ];
-    expect(readFilters(scopeSearch({ app: "docs", from: "a", to: "b", preset: "7d" }, "traffic", "", filters))).toEqual({ filters, notice: "" });
-  });
-  it("writes only the filters it is given and never keeps old ones", () => {
-    const scope = { app: "docs", from: "a", to: "b", preset: "7d" } as const;
-    expect(scopeSearch(scope, "traffic", "?f=country:DE&utm_source=x", [{ dim: "page", values: ["/a b"] }])).toBe(
-      "?app=docs&range=7d&view=traffic&f=page%3A%2Fa+b&utm_source=x",
-    );
-    expect(scopeSearch(scope, "costs", "?f=country:DE")).toBe("?app=docs&range=7d&view=costs");
-  });
-  it("keeps only filters that make sense in another app", () => {
-    expect(
-      portableFilters([
-        { dim: "page", values: ["/"] },
-        { dim: "country", values: ["DE"] },
-        { dim: "event", values: ["signup"] },
-      ]),
-    ).toEqual([{ dim: "country", values: ["DE"] }]);
   });
 });
 describe("timeframe names", () => {

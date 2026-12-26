@@ -1,2 +1,3 @@
 import { defineConfig } from "vite";
-export default defineConfig({ build: { outDir: "dist" } });
+import { tracker } from "./scripts/tracker-plugin.mjs";
+export default defineConfig({ plugins: [tracker()], build: { outDir: "dist" } });

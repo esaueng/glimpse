@@ -7,11 +7,11 @@ This page covers four things with different rules:
 | Service-binding metrics of OpenZCAD (Beta and Stable), OpenFEA and OpenLattice3D | [Two distinct purposes](#two-distinct-purposes) to [ADR 0001 review](#review-openlattice3d-targeted-subset-adr-0001) | Reviewed; dates below |
 | Issue inbox and agent access | [Workers Issues review](#review-issue-inbox-workers-issues-webhook) | Recorded 15 November 2026 |
 | Cloudflare infrastructure monitor | Rest of this introduction, and [CLOUDFLARE.md](CLOUDFLARE.md) | Review pending |
-| Web analytics for any app | [Web analytics (ADR 0002)](#web-analytics-adr-0002) | Approved with ADR 0002, 22 December 2026. Each app still needs its own review |
+| Web analytics for any site | [Web analytics](#web-analytics) | Decided with ADR 0002 (22 December 2026) and ADR 0003 (26 December 2026). Each site still needs its own review |
 
 **Scope of the absolute statements.** Sentences such as "no identifier is generated", "there is no raw
 event store" or "no unique count" describe the **service-binding metrics** and remain binding for them. They do not
-describe web analytics, which stores visits and events under its own rules.
+describe web analytics, which counts visitors within a day under its own rules.
 
 The application-analytics statements below apply to the existing app counters,
 consent-gated aggregates and local reports. The separate, owner-authorized
@@ -32,7 +32,7 @@ Reviewed 15 October 2026. This records a technical approach and its limits; it i
 
 ## Two distinct purposes
 
-*Service-binding metrics only. Web analytics uses the words basic and detailed differently; see [its section](#web-analytics-adr-0002).*
+*Service-binding metrics only. Web analytics has no basic and optional levels; see [its section](#web-analytics).*
 
 **Basic statistics** count API requests, server failures (HTTP 5xx), and response time buckets inside each app Worker. They observe work the server already performs. Static asset requests and health probes are excluded. Hosted OpenZCAD also reports [basic adoption aggregates](#openzcad-adoption-aggregates). Browser-local exports and solves cannot be counted this way: the dashboard marks these as opt-in only in Basic mode.
 
@@ -50,9 +50,10 @@ Read in the three apps' public code on 26 December 2026. Which version of each a
 | OpenFEA | The four additional diagnostic codes |
 | OpenLattice3D | The [targeted subset](#review-openlattice3d-targeted-subset-adr-0001), under `granted-v2` and a notice that lists it |
 
-**Sent but refused.** OpenZCAD's code also sends an event named `kernel_refused`: the failed operation, a kernel code and
-surface types. Its notice does not mention this, and Glimpse has not reviewed it. Glimpse refuses
-the event and stores nothing from it. OpenZCAD should stop sending it until its notice describes it. Glimpse also refuses CAD operation
+**Sent but refused.** OpenZCAD also sent an event named `kernel_refused`: the failed operation, a kernel code and
+surface types. Its notice did not mention this, and Glimpse had not reviewed it. OpenZCAD Beta no longer sends it since OpenZCAD
+pull request 3365, merged on 26 December 2026. OpenZCAD Stable stops when that release is promoted. Glimpse refuses
+the event and has stored nothing from it. It can come back only with a review here, a notice that names it and a new consent. Glimpse also refuses CAD operation
 kinds that are newer than its list.
 
 ## Strict data boundary
@@ -86,7 +87,7 @@ Backend counting reduces terminal-access and personal-data exposure, but routing
 ## Transport and operational limits
 
 *Written for the service-binding metrics. Its last rule, no new kinds of data without a fresh design and consent
-review, is why web analytics has [its own section](#web-analytics-adr-0002).*
+review, is why web analytics has [its own section](#web-analytics).*
 
 A network service necessarily receives source IP and transport headers at the app/edge. The optional client omits credentials and referrer; the relay constructs a fresh RPC containing only the allowed metric. Glimpse disables request logs/traces and stores none of that metadata. Existing app/Cloudflare/Access security logs and database backups are separate systems and may retain metadata; inspect their settings, access and retention before enabling collection. Do not promise “no IP processing anywhere.” Do not add raw telemetry body logging, session joins, URL capture, GeoIP, custom dimensions, error messages/stacks, or consent receipt identifiers without a fresh design and consent review.
 
@@ -344,170 +345,147 @@ never a client or person. It adds no storage. Text that agents read may be sent 
 model provider that runs the agent, so the scrubbing rules above also limit what
 leaves Glimpse that way.
 
-## Web analytics (ADR 0002)
+## Web analytics
 
-**Approved by the owner, 22 December 2026,** by accepting
-[ADR 0002](decisions/0002-general-purpose-analytics.md) as written. The code is deployed, but nothing is collected until an
-app has a hostname; see the [rollout checklist](ROADMAP.md#web-analytics-rollout). The approval covers the
-design, not any app: each needs [its own review and notice](#before-collection-starts-2). This is a technical
-review, not legal advice.
+**Decided by the owner:** [ADR 0002](decisions/0002-general-purpose-analytics.md) on 22 December 2026, and
+[ADR 0003](decisions/0003-totals-only.md) on 26 December 2026, which replaced visit records with totals and gave every site its
+own settings. This section describes the code with migration `0011`. Whether that runs in production is in the
+[rollout checklist](ROADMAP.md#web-analytics-rollout). The decisions cover the design, not any site: each needs
+[its own review and notice](#before-collection-starts-2). This is a technical review, not legal advice.
 
-Unlike the service-binding metrics above, web analytics stores one row per visit and per event,
-recognises a visitor within a UTC day, and with an opt-in recognises a browser over time.
+In one sentence: Glimpse adds each page view to daily totals and keeps no record of a visit. To count a visitor once,
+it uses a nameless code that is deleted after the day ends.
 
-### What each level stores
+### What a site can count
 
-| | Basic: every visitor | Detailed: only after opt-in |
+Each line is set on the Apps page to **Everyone**, **With a yes** (only visitors who said yes) or **Never**.
+
+| Item | What is kept | Never kept |
 | --- | --- | --- |
-| Condition | The app is collecting and the page's hostname is registered | Also: the app's detailed switch is on, and the event carries an opt-in at the current consent version |
-| Visit | App, UTC day, start and last activity (to the second), number of pageviews and events, first and last page | Also the random ID, language, screen class (five widths), app version, region (ISO 3166-2, such as `CH-ZH`) |
-| Source | Channel, source name, referring hostname, `utm_medium`, `utm_campaign` | Same |
-| Visitor | Country, browser, system and device class, without versions; a daily hash of IP address and user agent | Same, but the daily hash is made from the random ID instead |
-| Event | Name, page path, UTC day and hour | Also the exact time, up to 10 properties and the random ID |
-| In the browser | Nothing | One `localStorage` entry: the random ID, the consent version and the time of the choice. After an opt-out, the ID and the time of the opt-out until the deletion is confirmed |
+| Page | The path, such as `/pricing`, with IDs replaced; how often it was viewed and how often a visit began there | The rest of the address |
+| Referring site | Its main domain or a known name, and a channel such as "Organic search" | The page there, and personal subdomains: `jane.example.net` becomes `example.net` |
+| Campaign | `utm_campaign`; `utm_source` (or else `ref` or `source`) and `utm_medium` decide the source and the channel, in place of the referring site | Other query parameters |
+| Country | Two letters, from Cloudflare's lookup of the IP address | Region, city, address |
+| Browser, system and device | Three coarse names, such as Firefox, Linux, Desktop | Versions and the browser string |
+| Time in view | Seconds, added up for the whole site | Which page, which visit |
+| Visitors and visits | Numbers per hour, and which of the visits went beyond the first page | Anything about one visitor after the day |
+| Declared events | A name you declared and at most one value from your list, with a sentence for visitors | Free text and properties: a name or value that is not on the list is refused |
 
-The detailed switch is off for a new app unless the owner turns it on. The Worker drops detailed
-fields when either condition fails, and a database `CHECK` refuses a basic row that holds one.
-Opting in starts a new visit with the next page or event. The basic visit before it stays basic and
-is not linked to the ID.
+When any of these except time in view and declared events is counted, the number of page views per hour is counted too.
 
-**Never stored:** IP addresses, user-agent strings, full URLs, query strings other than the campaign
-fields (`utm_source`, `utm_medium`, `utm_campaign`, `ref`, `source`), fragments, page titles or form
-input. With `data-hash`, the route in the fragment counts as part of the path.
+New sites start with **Visits**: every item from everyone. The other presets are **Ask first** (every item only with a yes),
+**Pages only** (pages and referring sites, without visitors) and **Nothing**. The built-in apps start with Nothing.
 
-**Replaced before storage:** path segments that look like an ID, long token, long number, IP address
-or email address become `:id`. In property text, every word that would be `:id` in a path is replaced as
-well, and properties named like a credential are dropped. Percent-encoded values are recognised too.
-
-**Event names and campaign fields are scrubbed less.** Email and IP addresses, UUIDs, JWTs, long hexadecimal IDs, other
-codes of 32 or more characters, and numbers of six or more digits that stand apart from letters and `_` are replaced. Other codes are
-stored as sent, for every visitor: `utm_campaign=member_123456` and `utm_source=V1StGXR8_Z5jdHi6B` stay as they are,
-although both would be `:id` in a path. Do
-not put a code that belongs to one person in a campaign link. `ref` and `source` values that look like an ID are
-ignored. The referring hostname is stored whole, so a personal subdomain such as `jane.example.net` is kept; IP
-addresses are not.
-
-**Secrets.** A value assigned with `=` or `:` to a word such as `password`, `token` or `key` is always replaced; after a
-space, the next word is replaced only when it looks like a secret, so that "Password reset" stays readable.
-Any other secret after a space is therefore stored as sent, for every visitor: plain words and passphrases ("password
-letmein"), many codes made only of letters, short or grouped numbers ("password 14-02-1987"), and a word joined to a number by
-punctuation ("password Summer-2024"). [INSTALL.md](INSTALL.md#custom-events) lists the patterns. The issue inbox is
-stricter and replaces any word there.
+- **Left out:** pages that match a rule such as `/admin/*` send nothing at all. Pages that match a grouping rule such as `/u/*`
+  are counted under the rule itself. Both happen in the browser and again in the Worker.
+- **Switched off means not used.** The browser leaves out what the site does not count, and the Worker applies the same code again.
+  Country, browser and visitor come from the request itself, so there the Worker ignores what it is not allowed to use. The IP address and the browser string
+  are still used in memory for the rate limits, and the browser string to leave out robots.
+- **Settings are public.** The script contains the site's rules and event names, and the public page keeps removed ones in its history. Do not write a secret address in a rule.
 
 ### Data flow
 
-1. The page loads `/t/script.js` from Glimpse. It is the same file for everyone and sets no cookie.
-2. For each pageview or event the browser sends the site key, event name, page address (path
-   and campaign fields only), the referring origin and, after opt-in, the details to `/t/event`.
-   Every four minutes while a page is visible and in use, and when it is left, the browser sends the same with the name
-   `engagement` and without the referring origin. This says that the page was in use, not what the person did, and moves
-   only the visit's last activity.
-   No cookies or credentials are sent. As with every request, Cloudflare and the Worker also
-   receive the IP address, user agent and `Origin`.
-3. The Worker drops the event when a privacy signal is set, the hostname is not registered, the app
-   is paused or the sender is a bot. Otherwise it takes the country (and after opt-in the
-   region) from Cloudflare's lookup of the IP address, reduces the user agent to three
-   coarse names, computes the daily hashes and writes to D1. One hash covers only the network (IPv4
-   address or IPv6 /64); it serves the rate limit and is not stored. The IP address and user agent
-   exist only in memory. Worker logs and traces are off; error messages name only the
-   failed step and the kind of error.
-4. Dashboard reads need Cloudflare Access. [Agents over MCP](MCP.md) get basic, aggregated data
-   only: no journeys, properties or opted-in dimensions. What an agent reads may be sent to its model provider.
+1. The page loads `/t/<site key>.js` from Glimpse: the script with this site's settings inside. It sets no cookie.
+2. The script sends the site key and the allowed items to `/t/event`: a page view when the page becomes visible, seconds in view
+   when it is left and every four minutes in between, and declared events. If the visitor said yes, the number of the notice they said yes to goes with it.
+   A first yes, given on a page whose view was already sent, sends that view once more if something other than time in view or events waited for it. It is marked as a repeat: only
+   what waited for the yes is added, so nothing is counted twice. If a visit begins with a yes on a later page, the message says that the visitor was already on the site, so that
+   the visit is not taken for a direct one. No cookies or
+   credentials are sent. As with every request, Cloudflare and the Worker also receive the IP address, the browser string and `Origin`.
+3. The Worker drops the message when a privacy signal is set, the hostname is not registered, the site is paused, the sender is
+   a robot or the policy does not allow it. Otherwise it takes the country from Cloudflare, reduces the browser string to three coarse names,
+   makes the nameless code and adds to the totals. Two more codes serve only the rate limits and are never
+   written to the database: one of the network (an IPv4 address or IPv6 /64), made for every message without a privacy signal, and one of site, IP address and browser string, made for
+   every message that passes the hostname, pause and robot checks. Both are made also where visitors are not counted or have not said yes. IP address and browser string exist only in memory. Worker logs and traces are off; error messages name only the failed step and the kind of error.
+4. Dashboard reads need Cloudflare Access. [Agents over MCP](MCP.md) read the same totals, with rows under 5 merged, and an Access service token can read web analytics only that way. What an agent reads may be sent to its model provider.
 
-Data stays separate per app. The hash and the random ID differ between apps, so visits
-cannot be joined across apps by them.
+Totals and codes are separate for every site. Nothing joins a visitor across sites.
 
-### Hash and salt
+### The nameless code
 
-The daily visitor value is an HMAC-SHA-256 of app, IP address and user agent, cut to 128 bits.
-Its key is a random 256-bit salt created for each UTC day. The first event of the next UTC day
-deletes it, or else the daily job at 03:31 UTC.
+The code is an HMAC-SHA-256 of site, IP address and browser string, cut to 128 bits. Its key is made from a random 256-bit salt of that UTC day
+**and** the secret `VISITOR_SECRET` of the Worker.
 
-- While the salt exists, the value is a pseudonym, not anonymous: someone with the
-  database could test IP addresses and user agents against it.
-- Afterwards it can no longer be recomputed or linked to another day, except by restoring the salt from a
-  [backup](#limits-and-legal-caveats) while one exists. Rows still group one visitor's activity
-  within that day.
-- People with the same IP address and user agent count as one visitor and share a basic visit. If one of
-  them opts in, a separate visit starts, so nobody else's pages are tied to the ID or deleted with it.
-- Opted-in rows carry an HMAC of app and random ID under the same salt, never the basic hash. No stored value
-  leads from an ID to basic rows. Close times and the same country and browser can still
-  suggest that two visits belong together, most of all in a small app.
+- **Stored with it:** the day, the site, the five-minute slot it was last seen in, how many visits it made that day (a visit ends after 30 to 35 minutes), whether the visit went
+  beyond its first page, and whether a yes was counted. Not what was viewed.
+- **Deleted:** codes and salts of earlier days go with the hourly job at 17 minutes past the hour, and again with the daily job at 03:31 UTC. The jobs do not run on Preview.
+- **While it exists it is a pseudonym, not anonymous.** Someone with the database *and* the secret could test addresses and browser strings
+  against it. The database alone is not enough, and neither is the secret alone.
+- **Afterwards** it can no longer be recomputed or linked to another day, except by restoring the salt from a [backup](#limits-and-legal-caveats) and also having the secret.
+- **Accuracy:** people with the same address and browser count as one visitor. Someone whose address changes during the day counts again.
+- **Without the secret,** or when a request has no address, pages are counted without the visitor. The Apps page says so.
 
 ### Retention
 
 | Data | Kept |
 | --- | --- |
-| Basic visits and events | 180 UTC days, today included |
-| Detailed fields (random ID, language, screen, version, region, exact event times, properties) | 90 UTC days, today included. Then they are erased and the visit stays as a basic visit until day 180 |
-| Salt | Its own UTC day, until the deletion described above |
-| Mark of an erased ID (SHA-256 of app and ID) | One day, until the next daily job |
-| Apps and their settings, with the UTC day of each app's first visit | Until the app is deleted. That day stays when the visit itself expires or is erased; it says nothing about who visited |
+| Daily totals | 25 months. The hour is kept only for page views, visitors, visits and seconds in view |
+| Rare values | A page, source, campaign, country or browser that stayed under 5 in a whole month is merged into "Other" about 30 days after the month ends |
+| Nameless codes and salts | Their own UTC day, until the hourly deletion described above |
+| Refused messages | A number per site, day and reason, and the last hostname that used a site key without being registered, with the day. Both for 30 days. Nothing else of what was refused |
+| Settings of a site | Every version, because the older ones are its public history. Until the site is deleted |
+| Visit records from before ADR 0003 | Nothing writes them any more. What is left goes after at most 180 days |
 
-The daily job does this, and reads leave out expired visits and expired details even when the job is late. The job
-does not run on Preview.
+Deleting a site deletes all of its totals. When an item is switched off, the owner can also delete its totals, in the same step or later. Deleting visitors and visits also empties the past lists of
+referring sites, campaigns, countries, browsers and entry pages wherever they counted visits.
 
-### Withdrawal and erasure
+### The visitor's choice
 
-- `glimpse.optOut()` ends detailed collection in that browser at once, then deletes from the live
-  database every visit and event stored for that ID. Later events are basic. A short-lived hash of
-  the erased ID stops events still on their way from being stored.
-- The browser keeps the ID until the deletion is confirmed, and uses it only to ask again, on every
-  page with the script and every `optOut()` call. After 90 days, when the database no longer holds the ID, the next
-  visit removes the entry whatever the answer. That page still asks, in case the device's clock was wrong.
-- It works with a privacy signal on, while the app is paused and after its hostname was removed. Knowing the
-  random ID and the current site key is the only authorization. The answer is a failure when the key is unknown.
-- **Not reachable by an opt-out:** visits before the opt-in; what remains as basic after 90 days, because the ID has gone; and rows whose ID the
-  browser has lost, through cleared browser data, a replaced site key, or a failed request that storage could not keep.
-- Basic data cannot be erased for one person, because Glimpse has no way to find it.
-- Deleting an app deletes its visits and events. Built-in apps can be paused but not deleted.
+- **Off switch.** Every site with the script has one: the address of any page with `#glimpse` at the end opens it. Off holds for that website address, whatever site key
+  its script has, until the visitor switches it on again or clears the browser's data for that site. It works while a site is paused.
+- **Yes and no.** If something needs a yes, the script asks "May we count your visit?" with two equally prominent buttons, or the site asks with
+  [its own banner](INSTALL.md#ask-first). An answer lasts six months. A yes covers what its notice asked for: when something new needs a yes, the visitor is asked again.
+  A yes or a no belongs to the site key, so visitors are asked again after the owner replaces it.
+- **Storage.** The browser keeps nothing before a choice. After one it keeps one `localStorage` entry: that counting is off, for the whole website address, or the
+  answer for one site key with the number of the notice and its end. An answer for an earlier key can stay beside it until the visitor switches counting off or clears the
+  data. An entry is not an ID and is sent nowhere, apart from the number of the notice a yes was given to.
+- **Global Privacy Control and Do Not Track** count as off, whatever was chosen. The script sends nothing, and the Worker refuses messages with `Sec-GPC: 1` or
+  `DNT: 1` before reading them. The browser still loads the script.
+- **No deletion for one person.** Totals do not say which part came from whom. Codes go within the hour after the day ends.
 
-### Global Privacy Control and Do Not Track
+### Changes to what a site counts
 
-Both stop both levels. The script sends nothing, apart from a deletion request that is still unconfirmed, and refuses an opt-in; the Worker also drops
-events with `Sec-GPC: 1` or `DNT: 1` before reading them. The browser still loads the script. A
-withdrawal is always honoured.
+Counting less applies within a minute. Counting more from everyone starts at the next 00:00 UTC, and the public page announces it with its date. If nothing was ever counted, it starts at once.
+Only a signed-in person can change it, never a service token.
+
+Each site has a public page at `/t/<site key>` that says what it counts, what it does not, how long, and what changed when. The Apps page also offers a text for the site's own privacy page.
+Both are made from the settings in force. They describe what Glimpse does, not what else the site does, and are no legal advice.
+
+### What Glimpse cannot recognise
+
+A path segment that looks like an ID, long token, number of five or more digits, IP address or email address becomes `:id`, percent-encoded
+ones included. The browser already replaces the obvious ones, and the Worker checks every path thoroughly before counting. **A name in a path or a campaign is not recognised**, nor a short ID. Leave such pages out or group them.
+
+In campaign labels, words that hold such an ID, an address, a handle such as `@jane` or a short random code are left out. Other words are kept as sent. Do not put
+anything that belongs to one person in a campaign link.
 
 ### Limits and legal caveats
 
-- **Backups.** D1 Time Travel can restore a database to an earlier point, including deleted visits
-  and salts, for 30 days on this account's Workers Paid plan (7 days on Workers Free). Until they pass, "deleted" means
-  deleted from the live database.
+- **Backups.** D1 Time Travel can restore a database to an earlier point, including deleted totals, codes and salts, for 30 days on this account's Workers Paid plan (7 days on
+  Workers Free). Until then, "deleted" means deleted from the live database. `VISITOR_SECRET` is not in the database.
 - **Cloudflare's own records.** Glimpse writes no request logs and exports none, but Cloudflare handles every request.
   On this zone's Free plan its security views keep requests, including IP addresses, for up to 31 days. Access keeps
   sign-in logs for 24 hours; `/t` has no sign-in. These are the periods Cloudflare publishes, read on 22 December 2026
-  ([D1](https://developers.cloudflare.com/d1/reference/time-travel/),
+  ([D1](https://developers.cloudflare.com/d1/reference/time-travel/), read again on 26 December;
   [security views](https://developers.cloudflare.com/waf/analytics/security-events/),
   [Access](https://developers.cloudflare.com/cloudflare-one/insights/logs/)).
-- **Personal data.** Computing the hash processes an IP address and user agent. Under the GDPR that is
-  processing of personal data even though neither is stored. The random ID and everything tied to it are
-  pseudonymous personal data. A lawful basis, a notice and an answer to access and objection requests
-  are needed.
-- **Consent for basic data.** Basic analytics stores nothing in the browser, but it does run a script and
-  read browser details, and it is not consent-based. Whether that needs consent differs by
-  country; see [above](#consent-law-is-broader-than-cookies). No exemption is claimed here.
-- **Consent for detailed data.** Glimpse cannot check how an app asked. Each app needs
-  its own notice and a free, unticked choice that is as easy to withdraw as to give. The notice
-  must cover what is collected, for how long, and that a basic visit remains after 90 days.
-- **Small numbers.** Exact start times, a rare country and an unusual page can single out a visit
-  in a small app. The database also keeps the order of events within a basic visit. There is no
-  minimum count. Dashboard access is limited to the owner and agents the owner connects.
-- **What sites send.** Glimpse cannot recognise a name in a path, event name, campaign or property,
-  nor every secret: after a space, one that matches none of the listed patterns is stored as sent, such as a plain word, a
-  letter-only code, a short or grouped number, or a word joined to a number by punctuation. Sites must not put personal
-  data or secrets there.
-- **Accuracy.** A basic visitor whose IP address changes during the day, for example on a mobile network, a VPN or a relay,
-  counts as another visitor and visit. Anyone can imitate a browser and send events with the public site key. Ad blockers and privacy
-  signals reduce the counts. Opted-in visitors are not a sample of everyone.
+- **Personal data.** Making the code processes an IP address and a browser string. Under the GDPR that is
+  processing of personal data even though neither is stored, and the code is pseudonymous personal data while it exists. A lawful basis and a notice are needed.
+- **Consent.** The script stores nothing before a choice, but it does run in the browser and read a few details there. Whether that needs consent differs by
+  country; see [above](#consent-law-is-broader-than-cookies). No exemption is claimed here. **Ask first** is the careful choice for visitors in the EU, the UK or Switzerland.
+- **What a yes means.** Glimpse cannot check how a site's own banner asked. A choice must be free, not preselected and as easy to withdraw as to give.
+- **Small numbers.** Breakdowns appear from 5 visits in the range, for each site on its own (5 page views where visits are not counted). The dashboard then also shows rows
+  under 5, and totals always show. In a small site a rare country on one day can still point to one person for someone who knows them. Dashboard access is limited to the owner and agents the owner connects.
+- **Accuracy.** Anyone can imitate a browser and send messages with the public site key. Rate limits and a daily limit bound the damage. The daily limit covers page views and events and is checked about
+  once a minute, so it can be exceeded a little. Reports of time in view have an allowance of the same size, which each running copy of the Worker counts for itself, so it is approximate. Ad blockers, privacy signals and people who switch counting off lower the numbers. People who say yes are not a sample of everyone.
 
 ### Before collection starts
 
-1. Done 22 December 2026: the owner accepted ADR 0002 as written.
-2. For each app: intended countries and audience (including children), lawful basis, notice and, for
-   detailed data, the opt-in control.
-3. OpenZCAD, OpenFEA and OpenLattice3D promise their users stricter limits today, such as no visitor
-   identifier. Their notices must change **before** the script is added. An existing choice in those apps
+1. Done 22 December 2026 (ADR 0002) and 26 December 2026 (ADR 0003): the owner decided the design.
+2. For each site: intended countries and audience (including children), lawful basis, what is counted and from whom, and the notice.
+3. OpenZCAD, OpenFEA and OpenLattice3D promise their users stricter limits today, and their notices say nothing about website visits. They therefore start with
+   **Nothing**. Their notices must change **before** the script is added. An existing choice in those apps
    (`granted-v1`, `granted-v2` or OpenLattice3D's own) covers only the service-binding metrics and must never
-   call `glimpse.optIn()`.
+   call `glimpse.allow()`.
 4. Done 22 December 2026: the D1 Time Travel period and Cloudflare's log retention are written down
    [above](#limits-and-legal-caveats). Notices should name them.

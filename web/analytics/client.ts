@@ -3,27 +3,32 @@
 import type {
   AppConfig,
   AppPatch,
-  Audience,
   Breakdown,
   Dimension,
+  EventReport,
   Live,
   NewApp,
   Overview,
+  PolicyChange,
   Query,
   Report,
+  Setup,
 } from "../../src/analytics/contract";
 
 export type AnalyticsClient = {
   /** Origin that serves the tracker, for the install snippet. */
   origin: string;
   apps(signal?: AbortSignal): Promise<AppConfig[]>;
+  setup(signal?: AbortSignal): Promise<Setup>;
   createApp(app: NewApp): Promise<AppConfig>;
   updateApp(id: string, patch: AppPatch): Promise<AppConfig>;
+  /** Saves what the site sends. Rejects when someone else saved in between. */
+  savePolicy(id: string, change: PolicyChange): Promise<AppConfig>;
   rotateKey(id: string): Promise<AppConfig>;
   deleteApp(id: string): Promise<void>;
   overview(range: { from: string; to: string }, signal?: AbortSignal): Promise<Overview>;
   report(query: Query, signal?: AbortSignal): Promise<Report>;
   breakdown(query: Query, dim: Dimension, limit: number, signal?: AbortSignal): Promise<Breakdown>;
-  audience(query: Query, signal?: AbortSignal): Promise<Audience>;
+  event(query: Query, name: string, signal?: AbortSignal): Promise<EventReport>;
   live(app: string, signal?: AbortSignal): Promise<Live>;
 };

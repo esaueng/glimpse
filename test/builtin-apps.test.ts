@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { BUILTIN_APPS, dateRange, productOf, type BuiltinApp, type Level } from "../src/contract";
 import { SITE_KEY, type AppConfig } from "../src/analytics/contract";
+import { presetPolicy } from "../src/analytics/policy";
 import { applyMigration, applyMigrations, MIGRATION_FILES, migrationSql } from "./d1-migrations";
 
 const CHANNELS = "0007_openzcad_channels.sql",
@@ -259,6 +260,20 @@ describe("migration 0010", () => {
   });
 });
 
+describe("migration 0011", () => {
+  it("lets the built-in apps send nothing and other apps the Visits preset, in a form the code reads", async () => {
+    const db = await database(MIGRATION_FILES.filter((f) => f < "0011"));
+    await db.prepare("INSERT INTO apps(id,name,site_key,hosts,color,created_at,first_day) VALUES('shop','Shop','gl_00000000000000aa','[]','teal','2026-01-01T00:00:00Z','2026-02-01')").run();
+    await applyMigration(db, "0011_counts.sql");
+    const { listApps } = await import("../src/analytics/registry"),
+      apps = await listApps(db);
+    expect(apps.map((a) => [a.id, a.policy, a.policyVersion, a.pending, a.counted])).toEqual([
+      ...["openfea", "openlattice3d", "openzcad", "openzcad-stable"].map((id) => [id, presetPolicy("none"), 1, null, false]),
+      ["shop", presetPolicy("visits"), 1, null, false],
+    ]);
+  });
+});
+
 describe("the registry entry of Stable", () => {
   const origin = "https://glimpse.test";
   const client = async (db: Db) => {
@@ -266,15 +281,15 @@ describe("the registry entry of Stable", () => {
     const answer = async (response: Response) => ({ status: response.status, body: (await response.json()) as Record<string, unknown> });
     return {
       get: async (path: string) => answer(await analyticsApi(new Request(`${origin}/api/analytics/${path}`), db)),
-      apps: async () => ((await (await appsApi(new Request(`${origin}/api/apps`), db)).json()) as { apps: AppConfig[] }).apps,
+      apps: async () => ((await (await appsApi(new Request(`${origin}/api/apps`), { DB: db })).json()) as { apps: AppConfig[] }).apps,
       post: async (path: string, body: unknown) =>
-        answer(await appsApi(new Request(`${origin}/api/apps${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) }), db)),
+        answer(await appsApi(new Request(`${origin}/api/apps${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) }), { DB: db })),
     };
   };
-  const READS = ["report?app=", "audience?app=", "live?app=", "breakdown?dim=page&app="];
+  const READS = ["report?app=", "event?name=signup&app=", "live?app=", "breakdown?dim=page&app="];
 
   it("is named as pending until 0010 is applied, while every other app works", async () => {
-    const db = await database(before(STABLE_APP)),
+    const db = await database(without(STABLE_APP)),
       { get, apps, post } = await client(db);
     expect((await apps()).map((a) => a.id)).toEqual(["openfea", "openlattice3d", "openzcad"]);
     for (const path of READS) {
@@ -291,12 +306,15 @@ describe("the registry entry of Stable", () => {
     await applyMigration(db, STABLE_APP);
     for (const path of READS) expect((await get(`${path}openzcad-stable`)).status, path).toBe(200);
     expect((await get("overview?from=" + today)).body.apps).toHaveLength(4);
-    expect(await post("/openzcad-stable", { action: "update", hosts: ["stable.example.com"] })).toMatchObject({ status: 200, body: { hosts: ["stable.example.com"], builtin: true } });
+    // Its entry came after the policies, so it has none, which collects nothing.
+    const updated = await post("/openzcad-stable", { action: "update", hosts: ["stable.example.com"] });
+    expect(updated).toMatchObject({ status: 200, body: { hosts: ["stable.example.com"], builtin: true, policy: presetPolicy("none"), policyVersion: 0, pending: null } });
+    expect(await post("/openzcad-stable", { action: "policy", policy: presetPolicy("pages"), version: 0 })).toMatchObject({ status: 200, body: { policy: presetPolicy("pages"), policyVersion: 1, pending: null } });
     expect((await post("/openzcad-stable", { action: "delete", confirm: "openzcad-stable" })).status).toBe(409);
   });
 
   it("never goes to an app that somebody adds, before or after 0010", async () => {
-    for (const files of [before(STABLE_APP), MIGRATION_FILES]) {
+    for (const files of [without(STABLE_APP), MIGRATION_FILES]) {
       const { post } = await client(await database(files));
       for (const name of ["OpenZCAD Stable", "openzcad-stable"]) expect((await post("", { name, hosts: [] })).body).toMatchObject({ name, builtin: false, id: expect.stringMatching(/^openzcad-stable-[23]$/) });
       expect((await post("", { name: "OpenZCAD", hosts: [] })).body.id).toBe("openzcad-2");

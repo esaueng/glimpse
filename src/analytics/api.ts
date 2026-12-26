@@ -1,15 +1,13 @@
-// GET /api/analytics/{report,breakdown,overview,live,audience}. Behind Access and the
-// migration guard in src/index.ts; shapes and semantics are in ./contract.ts.
+// GET /api/analytics/{report,breakdown,event,overview,live}. Behind Access and the migration
+// guard in src/index.ts; shapes and semantics are in ./contract.ts.
 import { migrationPending, missingForApp } from "../migrations";
-import { APP_ID, BREAKDOWN_MAX, DIMENSIONS, MAX_FILTERS, MAX_FILTER_VALUES, MAX_RANGE_DAYS, parseQuery, type Dimension } from "./contract";
-import { readAudience, readBreakdown, readLive, readOverview, readReport } from "./query";
+import { APP_ID, BREAKDOWN_MAX, DIMENSIONS, MAX_RANGE_DAYS, parseQuery, type Dimension } from "./contract";
+import { EVENT_NAME } from "./policy";
+import { readBreakdown, readEvent, readLive, readOverview, readReport } from "./query";
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
-const invalid = () =>
-  fail(
-    400,
-    `Choose a valid app, a UTC date range of at most ${MAX_RANGE_DAYS} days that does not end in the future, and filters such as f=country:DE or f=country!:DE: up to ${MAX_FILTERS} dimensions and ${MAX_FILTER_VALUES} values.`,
-  );
+/** What each report takes besides app, from and to. */
+const EXTRA: Record<string, readonly string[]> = { report: [], breakdown: ["dim", "limit"], event: ["name"], overview: [], live: [] };
 async function unknown(db: D1Database, app: string) {
   const missing = await missingForApp(db, app);
   return missing.length ? migrationPending(missing) : fail(404, "Unknown app");
@@ -20,7 +18,7 @@ export async function analyticsApi(request: Request, db: D1Database, now = new D
   const url = new URL(request.url),
     params = url.searchParams,
     name = url.pathname.replace(/^\/api\/analytics\/?/, "");
-  if (!["report", "breakdown", "overview", "live", "audience"].includes(name)) return fail(404, "Not found");
+  if (!Object.hasOwn(EXTRA, name)) return fail(404, "Not found");
   if (request.method !== "GET" && request.method !== "HEAD")
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: "GET, HEAD" } });
 
@@ -31,17 +29,25 @@ export async function analyticsApi(request: Request, db: D1Database, now = new D
       return fail(400, "Live visitors take one parameter: app.");
     return found(await readLive(db, app, now), app);
   }
-  const query = parseQuery(params, name === "breakdown" ? ["dim", "limit"] : [], now);
-  if (!query) return invalid();
+  // An old link or script may still filter. Ignoring that would answer with the wrong numbers.
+  if (params.has("f")) return fail(400, "Filters are not available: only totals are kept, and nothing links one list to another.");
+  const query = parseQuery(params, EXTRA[name], now);
+  if (!query)
+    return fail(
+      400,
+      `Choose a valid app and a UTC date range of at most ${MAX_RANGE_DAYS} days that does not end in the future. Allowed here: ${["app", "from", "to", ...EXTRA[name]!].join(", ")}, each once.`,
+    );
   switch (name) {
     case "report":
       return found(await readReport(db, query, now), query.app);
-    case "audience":
-      return found(await readAudience(db, query, now), query.app);
     case "overview":
-      if (query.app !== "all" || query.filters.length)
-        return fail(400, "The overview covers every app and takes only from and to.");
+      if (query.app !== "all") return fail(400, "The overview covers every app and takes only from and to.");
       return found(await readOverview(db, query, now), query.app);
+    case "event": {
+      const event = params.get("name") ?? "";
+      if (!EVENT_NAME.test(event)) return fail(400, "name must be the name of an event, such as sign-up, without its value.");
+      return found(await readEvent(db, query, event, now), query.app);
+    }
     default: {
       const dim = params.get("dim") as Dimension,
         raw = params.get("limit") ?? String(DEFAULT_ROWS),

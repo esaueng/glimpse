@@ -1,11 +1,15 @@
-// The install snippet with a live check that flips when the first visit arrives.
+// What to put on the site: the script, the policy that has to allow it, words for visitors, and a
+// live check that flips when the first page is counted.
 import { useEffect, useState } from "react";
-import type { AppConfig } from "../../../src/analytics/contract";
+import { noticePath, type AppConfig } from "../../../src/analytics/contract";
+import { privacyText } from "../../../src/analytics/notice";
+import { asked } from "../../../src/analytics/policy";
 import { Copy } from "../../ui";
 import type { AnalyticsClient } from "../client";
 import { listHosts } from "./hosts";
-import { installSnippet, optInScript, optInSnippet } from "./snippet";
+import { bannerButtons, bannerScript, cspLine, installSnippet, switchLink } from "./snippet";
 import { appState, lastSeen } from "./status";
+import { moment } from "./words";
 
 const EVERY = 5_000,
   GIVE_UP = 10 * 60_000;
@@ -18,7 +22,7 @@ export function useFirstVisit(
 ): { waiting: boolean; restart: () => void } {
   const [round, setRound] = useState(0),
     [expired, setExpired] = useState(false),
-    needed = !app.lastSeen && app.hosts.length > 0 && app.collecting;
+    needed = appState(app) === "waiting";
   useEffect(() => {
     if (!needed) return;
     setExpired(false);
@@ -49,6 +53,27 @@ export function useFirstVisit(
   return { waiting: needed && !expired, restart: () => setRound((n) => n + 1) };
 }
 
+/** The last hour is all that is known, so this names the hour and never the minute. */
+function Status({ app, waiting }: { app: AppConfig; waiting: boolean }) {
+  const state = appState(app),
+    last = app.lastSeen && ` Last counted page: ${lastSeen(app).toLowerCase()}.`,
+    [tone, text] = {
+      live: ["live", "Receiving."],
+      receiving: ["live", "Receiving."],
+      quiet: ["quiet", "No recent visits."],
+      paused: ["paused", `Paused, so nothing is counted. Turn on Collecting to ${app.lastSeen ? "go on" : "start"}.`],
+      off: ["paused", "This site is set to count no pages. Choose what it sends first."],
+      unset: ["paused", "Enter a hostname first."],
+      waiting: waiting ? ["waiting", "Waiting for the first visit…"] : ["", "No visit yet."],
+    }[state] as [string, string];
+  return (
+    <span className={`source-state ${tone}`}>
+      <i aria-hidden="true" /> {text}
+      {last}
+    </span>
+  );
+}
+
 export function Install({
   client,
   app,
@@ -63,46 +88,27 @@ export function Install({
   demo: boolean;
 }) {
   const { waiting, restart } = useFirstVisit(client, app, onApps),
-    state = appState(app),
-    last = lastSeen(app).toLowerCase();
+    { origin } = client,
+    page = `${origin}${noticePath(app.siteKey)}`,
+    pending = app.pending,
+    questions = Object.keys({ ...asked(app.policy), ...(pending && asked(pending.policy)) }).length > 0;
   return (
     <div className="install">
       <div className="install-step">
         <p>
           Paste this into the <code>&lt;head&gt;</code> of every page on {listHosts(app.hosts)}.
         </p>
-        <Copy block value={installSnippet(client.origin, app)} label="install snippet" />
+        <Copy block value={installSnippet(origin, app)} label="install code" />
       </div>
       <div className="install-status" role="status">
-        {state === "paused" ? (
-          <span className="source-state paused">
-            <i aria-hidden="true" /> Paused, so new visits are not stored.
-            {app.lastSeen && ` Last one: ${last}.`} Turn on Collect visits to {app.lastSeen ? "go on" : "start"}.
-          </span>
-        ) : state === "quiet" ? (
-          <span className="source-state">
-            <i aria-hidden="true" /> No recent visits. Last one: {last}.
-          </span>
-        ) : app.lastSeen ? (
-          <span className="source-state live">
-            <i aria-hidden="true" /> Receiving visits. Last one: {last}.
-          </span>
-        ) : waiting ? (
-          <span className="source-state waiting">
-            <i aria-hidden="true" /> Waiting for the first visit…
-          </span>
-        ) : (
-          <span className="source-state">
-            <i aria-hidden="true" /> No visit yet.
-          </span>
-        )}
+        <Status app={app} waiting={waiting} />
         {app.lastSeen ? (
           <button type="button" className="link-button" onClick={onTraffic}>
             Open traffic
           </button>
         ) : (
           !waiting &&
-          app.collecting && (
+          appState(app) === "waiting" && (
             <button type="button" className="link-button" onClick={restart}>
               Check again
             </button>
@@ -113,24 +119,69 @@ export function Install({
         <p className="muted small">
           {demo
             ? "This is a demo, so no visit will arrive here."
-            : "Open your site in another tab to test it. An ad blocker, Do Not Track or Global Privacy Control in your browser will stop your own visit from counting."}
+            : `Open your site in another tab to test it${questions ? " and say yes when it asks" : ""}. An ad blocker, Do Not Track or Global Privacy Control in your browser will stop your own visit from counting.`}
         </p>
       )}
-      <details className="more">
-        <summary>Let visitors opt in to detailed data (optional)</summary>
-        <div className="install-step">
-          <p className="muted small">
-            Add these buttons to your consent banner or settings page, with your own wording. Nothing
-            detailed is sent before someone chooses it, and opting out deletes what was stored.
-            {!app.detailed && " You also need to turn on Detailed collection for this app."}
-          </p>
-          <Copy block value={optInSnippet} label="opt-in buttons" />
-          <p className="muted small">
-            Then add this to one of your site’s own script files, loaded after the buttons.
-          </p>
-          <Copy block value={optInScript} label="opt-in script" />
-        </div>
-      </details>
+      <div className="install-step">
+        <h4>If your site has a Content Security Policy</h4>
+        <p className="muted small">Add this address to both lists. Nothing else is needed: the script uses no inline code or styles.</p>
+        <Copy block value={cspLine(origin)} label="Content Security Policy" />
+      </div>
+      <div className="install-step">
+        <h4>Tell your visitors</h4>
+        <p className="muted small">
+          For your privacy page, made from this app’s settings. Read it before you use it, and copy it again when you change what the
+          site sends.
+        </p>
+        <Copy block value={privacyText(app, origin)} label="privacy text" />
+        {pending && (
+          <>
+            <p className="muted small">What to say from {moment(pending.starts)}:</p>
+            <Copy block value={privacyText({ ...app, policy: pending.policy }, origin)} label="privacy text after the planned change" />
+          </>
+        )}
+        <p>
+          The same is always up to date on{" "}
+          {demo ? (
+            <>
+              the app’s public page, <code>{page}</code>
+            </>
+          ) : (
+            <a href={page} target="_blank" rel="noreferrer">
+              the public page of {app.name}
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
+          .
+        </p>
+      </div>
+      <div className="install-step">
+        <h4>The visitor’s switch</h4>
+        <p className="muted small">
+          Any page of your site with <code>#glimpse</code> at the end of its address opens it. It turns counting off or on in that
+          browser. For a link on your own pages:
+        </p>
+        <Copy block value={switchLink} label="link to the switch" />
+      </div>
+      {questions && (
+        <details className="more">
+          <summary>Use your own banner instead of the built-in question</summary>
+          <div className="install-step">
+            <p className="muted small">
+              With <code>data-ask="manual"</code> Glimpse shows no question of its own. Nothing that needs a yes is counted until your
+              banner calls <code>glimpse.allow()</code>. Use this code in place of the one above.
+            </p>
+            <Copy block value={installSnippet(origin, app, true)} label="install code for your own banner" />
+            <p className="muted small">Give both buttons the same weight, with your own wording.</p>
+            <Copy block value={bannerButtons} label="banner buttons" />
+            <p className="muted small">
+              Then add this to one of your site’s own script files, loaded after the buttons. <code>glimpse.refuse()</code> stores the
+              no. Show your banner only when <code>glimpse.choice()</code> returns <code>"ask"</code>.
+            </p>
+            <Copy block value={bannerScript} label="banner script" />
+          </div>
+        </details>
+      )}
     </div>
   );
 }

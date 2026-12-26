@@ -4,7 +4,8 @@
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AppConfig, Filter } from "../src/analytics/contract";
+import { RETENTION_MONTHS, SITE_KEY, type AppConfig } from "../src/analytics/contract";
+import { presetPolicy } from "../src/analytics/policy";
 import { nameFromHost, parseHosts } from "../web/analytics/apps/hosts";
 import { installSnippet } from "../web/analytics/apps/snippet";
 import { appHint, appState } from "../web/analytics/apps/status";
@@ -14,7 +15,7 @@ import { matchApps } from "../web/shell/AppSwitcher";
 import {
   applies,
   builtinApps,
-  carriedFilters,
+  NO_FILTERS,
   pageOf,
   pages,
   readPlace,
@@ -34,10 +35,15 @@ const app = (over: Partial<AppConfig> = {}): AppConfig => ({
   hosts: ["docs.example.com"],
   color: "amber",
   collecting: true,
-  detailed: false,
   builtin: false,
   createdAt: "2026-12-01T00:00:00Z",
-  lastSeen: "2026-12-22T11:59:00Z",
+  lastSeen: "2026-12-22T12:00:00Z",
+  policy: presetPolicy("visits"),
+  policyVersion: 1,
+  pending: null,
+  counted: true,
+  refusals: [],
+  refusedHost: null,
   ...over,
 });
 const client = { origin: "https://glimpse.example.com" } as AnalyticsClient;
@@ -48,6 +54,8 @@ describe("page map and URL", () => {
     expect(readPlace("?view=overview", now).view).toBe("usage");
     expect(readPlace("?view=diagnostics", now).view).toBe("issues");
     expect(readPlace("?view=cloudflare", now).view).toBe("costs");
+    // Audience showed single visitors; what is left of it is on Traffic.
+    expect(readPlace("?view=audience&app=docs&range=7d", now)).toMatchObject({ view: "traffic", range: { app: "docs", preset: "7d" }, notice: "" });
     expect(readPlace("?view=nope", now).view).toBe("home");
     expect(readPlace("", now)).toMatchObject({ view: "home", range: { app: "all", preset: "30d" }, notice: "" });
     expect(readPlace("?app=openzcad&channel=stable&view=performance", now).range.app).toBe("openzcad-stable");
@@ -55,39 +63,18 @@ describe("page map and URL", () => {
   it("keeps the chosen app on the overview", () => {
     expect(readPlace("?app=openfea&range=7d&view=home", now).range).toMatchObject({ app: "openfea", preset: "7d" });
   });
-  it("reads filters on analytics pages only", () => {
-    expect(readPlace("?view=events&f=country:DE", now).filters).toEqual([{ dim: "country", values: ["DE"] }]);
-    expect(readPlace("?view=usage&f=country:DE", now)).toMatchObject({ filters: [], notice: "" });
-    expect(readPlace("?view=traffic&f=bad", now).notice).toMatch(/ignored/);
-    // One app cannot be filtered by app; that is said rather than applied out of sight.
-    expect(readPlace("?view=traffic&app=openfea&f=app:openzcad&f=country:DE", now)).toMatchObject({
-      filters: [{ dim: "country", values: ["DE"] }],
-      notice: expect.stringMatching(/ignored/),
-    });
-    expect(readPlace("?view=traffic&f=app:openzcad", now)).toMatchObject({ filters: [{ dim: "app", values: ["openzcad"] }], notice: "" });
+  it("opens a link that had filters without them, and says so once", () => {
+    for (const view of ["traffic", "events", "audience"])
+      expect(readPlace(`?view=${view}&f=country:DE&f=page!:/`, now).notice).toBe(NO_FILTERS);
+    // Other pages never had these filters, so there is nothing to explain.
+    for (const view of ["home", "usage", "costs", "issues"]) expect(readPlace(`?view=${view}&f=country:DE`, now).notice).toBe("");
+    expect(readPlace("?view=traffic&range=999d&f=country:DE", now).notice).toMatch(/^The timeframe .* This link had filters\./);
   });
-  it("reads the event being looked at, which is not a filter", () => {
-    expect(readPlace("?view=events&event=Sign%20up&f=country:DE", now)).toMatchObject({ event: "Sign up", filters: [{ dim: "country", values: ["DE"] }] });
-    // Links from before this, and a filter carried over from Traffic, open the same event.
-    expect(readPlace("?view=events&f=event:Signup", now)).toMatchObject({ event: "Signup", filters: [] });
-    expect(readPlace("?view=traffic&f=event:Signup", now)).toMatchObject({ event: null, filters: [{ dim: "event", values: ["Signup"] }] });
-    expect(readPlace("?view=traffic&event=Signup", now).event).toBeNull();
-    // Beside an event a filter by one is a filter, so the page's own links open as they were left.
-    expect(readPlace("?view=events&event=Export&f=event:Signup", now)).toMatchObject({ event: "Export", filters: [{ dim: "event", values: ["Signup"] }] });
-    // One event can be looked at; leaving one out, or several, is a filter there too.
-    expect(readPlace("?view=events&f=event!:Signup", now)).toMatchObject({ event: null, filters: [{ dim: "event", not: true }] });
-    expect(readPlace("?view=events&f=event:Signup&f=event:Export", now)).toMatchObject({ event: null, filters: [{ dim: "event", values: ["Signup", "Export"] }] });
-  });
-  it("carries filters across analytics pages and drops them elsewhere", () => {
-    const filters: Filter[] = [
-        { dim: "country", values: ["DE"] },
-        { dim: "page", values: ["/"] },
-      ],
-      from = readPlace("?view=traffic&app=docs", now);
-    expect(carriedFilters(filters, from, "events", "docs")).toEqual(filters);
-    expect(carriedFilters(filters, from, "traffic", "shop")).toEqual([filters[0]]);
-    expect(carriedFilters(filters, from, "home", "all")).toEqual([]);
-    expect(carriedFilters(filters, from, "issues", "docs")).toEqual([]);
+  it("reads the event being looked at, on Events only", () => {
+    expect(readPlace("?view=events&event=sign-up", now)).toMatchObject({ event: "sign-up", notice: "" });
+    expect(readPlace("?view=traffic&event=signup", now).event).toBeNull();
+    // Names from before were free text. No event is called that now.
+    expect(readPlace("?view=events&event=Sign%20up", now).event).toBeNull();
   });
 });
 
@@ -119,6 +106,9 @@ describe("choosing an app", () => {
 });
 
 describe("built-in apps", () => {
+  it("stands in for the registry without claiming that anything is sent", () => {
+    for (const a of builtinApps) expect(a).toMatchObject({ builtin: true, hosts: [], lastSeen: null, policy: presetPolicy("none") });
+  });
   it("lists OpenZCAD Beta and Stable as two apps", () => {
     expect(builtinApps.map((a) => a.name)).toEqual(["OpenZCAD Beta", "OpenZCAD Stable", "OpenFEA", "OpenLattice3D"]);
     expect(new Set(builtinApps.map((a) => a.color)).size).toBe(4);
@@ -178,9 +168,10 @@ describe("Dashboard", () => {
       if (id !== "apps") expect(out).not.toContain("Add app");
     }
   });
-  it("offers filters on the web analytics pages", () => {
-    for (const { id, group } of pages)
-      (group === "web" ? expect(open(`?view=${id}`)) : expect(open(`?view=${id}`)).not).toContain('aria-label="Filters"');
+  it("has no filters on web analytics pages, and says why an old link lost them", () => {
+    for (const view of ["home", "traffic", "events", "audience"]) expect(open(`?view=${view}`)).not.toContain('aria-label="Filters"');
+    expect(open("?view=traffic&f=country:DE")).toContain(NO_FILTERS);
+    expect(open("?view=traffic")).not.toContain("This link had filters");
   });
   it("offers a timeframe only on pages that use one", () => {
     for (const view of ["home", "traffic", "events", "audience", "usage"])
@@ -214,14 +205,18 @@ describe("notices", () => {
 
 describe("app status", () => {
   const at = now.getTime();
-  it("tells receiving, waiting, paused and unconfigured apps apart", () => {
+  it("tells receiving, waiting, paused, silent and unconfigured apps apart", () => {
     expect(appState(app(), at)).toBe("live");
     expect(appState(app({ lastSeen: "2026-12-22T09:00:00Z" }), at)).toBe("receiving");
     expect(appState(app({ lastSeen: "2026-12-10T09:00:00Z" }), at)).toBe("quiet");
     expect(appState(app({ lastSeen: null }), at)).toBe("waiting");
     expect(appState(app({ collecting: false }), at)).toBe("paused");
     expect(appState(app({ hosts: [], lastSeen: null }), at)).toBe("unset");
-    expect(appHint(app(), at)).toBe("Live");
+    // Nothing can arrive from an app that sends nothing, so it is not waiting.
+    expect(appState(app({ policy: presetPolicy("none"), lastSeen: null }), at)).toBe("off");
+  });
+  it("claims no more than the hour, which is all that is kept", () => {
+    expect(appHint(app(), at)).toBe("This hour");
     expect(appHint(app({ lastSeen: "2026-12-22T09:00:00Z" }), at)).toBe("3 h ago");
     expect(appHint(app({ lastSeen: null }), at)).toBe("Waiting");
   });
@@ -248,15 +243,13 @@ describe("adding an app", () => {
     expect(nameFromHost("www.my-shop.com")).toBe("My shop");
     expect(nameFromHost("docs.example.com")).toBe("Docs");
   });
-  it("installs with the script path and attribute the tracker reads", async () => {
-    const { readFile } = await import("node:fs/promises"),
-      script = await readFile(new URL("../public/t/script.js", import.meta.url), "utf8"),
-      snippet = installSnippet("https://glimpse.example.com", app());
-    expect(snippet).toBe(
-      '<script defer src="https://glimpse.example.com/t/script.js" data-site="gl_0123456789abcdef"></script>',
-    );
-    expect(script).toContain("script[data-site]");
-    for (const call of ["optIn", "optOut"]) expect(script).toContain(`glimpse.${call} =`);
+  it("installs one script made for the app, loaded without cookies", () => {
+    const snippet = installSnippet("https://glimpse.example.com", app()),
+      key = /src="https:\/\/glimpse\.example\.com\/t\/(.*)\.js"/.exec(snippet)![1]!;
+    expect(key).toBe(app().siteKey);
+    expect(key).toMatch(SITE_KEY);
+    expect(snippet).toContain('crossorigin="anonymous"');
+    expect(snippet).not.toContain("data-ask");
   });
 });
 
@@ -266,10 +259,11 @@ describe("Privacy page", () => {
     .replace(/\s+/g, " ");
   it("keeps every commitment", () => {
     for (const fact of [
-      "180 days",
-      "90 days",
+      "no record of a visit",
+      `${RETENTION_MONTHS} months`,
       "IP addresses and user-agent strings",
-      "Global Privacy Control and Do Not Track stop both levels",
+      "deleted in the first hour after midnight UTC",
+      "Global Privacy Control and Do Not Track stop counting altogether",
       "expires after 30 days",
       "visitor IDs, session IDs or individual histories",
       "never uploaded or added to service statistics",

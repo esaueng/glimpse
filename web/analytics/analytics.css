@@ -21,10 +21,7 @@
   font-size: calc(12 * var(--text-px));
 }
 
-/* Who is online, beside the filters */
-.an-live-root {
-  position: relative;
-}
+/* How many are here now, first in the header row */
 .an-live {
   display: inline-flex;
   align-items: center;
@@ -38,15 +35,6 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
-}
-button.an-live {
-  margin: 0 -8px;
-  padding: 0 8px;
-  border-radius: 8px;
-}
-button.an-live:hover,
-button.an-live[aria-expanded="true"] {
-  background: var(--hover);
 }
 .an-live strong {
   color: var(--text);
@@ -62,58 +50,6 @@ button.an-live[aria-expanded="true"] {
 .an-live i.on {
   border-color: var(--ok);
   background: var(--ok);
-}
-.an-chevron {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.an-pop {
-  position: absolute;
-  z-index: 10;
-  top: calc(100% + 6px);
-  left: -8px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 300px;
-  max-height: min(520px, calc(100dvh - var(--head) - 24px));
-  overflow-y: auto;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--pop-shadow);
-  animation: pop 120ms var(--ease);
-}
-.an-pop h3 {
-  margin-bottom: 4px;
-  font-size: calc(12 * var(--text-px));
-  font-weight: 500;
-  color: var(--faint);
-}
-.an-pop ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.an-pop li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 3px 0;
-  font-size: calc(13 * var(--text-px));
-}
-.an-pop li span:first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* Headline numbers and the chart they drive share one panel. */
 .an-main {
@@ -207,9 +143,6 @@ button.an-metric:hover {
 .an-metrics.line .an-metric-value {
   font-size: calc(15 * var(--text-px));
   letter-spacing: 0;
-}
-.an-summary {
-  padding: 14px 18px;
 }
 
 /* Chart */
@@ -459,21 +392,16 @@ button.an-metric:hover {
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 16px;
 }
-/* Two wide lists (sources, pages), then three; with "all apps" six equal ones. */
+/* Two wide lists (sources, pages), then the short ones; without an odd one left alone. */
 .an-cards > * {
   grid-column: span 2;
 }
-.an-cards:not(.three, .four) > :nth-child(-n + 2) {
+.an-cards:is(.of-2, .of-4) > *,
+.an-cards.of-5 > :nth-child(-n + 2) {
   grid-column: span 3;
 }
-.an-cards.four {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-.an-cards.four > * {
-  grid-column: span 1;
-}
-.an-cards.four .an-row {
-  grid-template-columns: minmax(0, 1fr) 3.2rem 3.2rem;
+.an-cards.of-1 > * {
+  grid-column: 1 / -1;
 }
 .an-card {
   container: an-card / inline-size;
@@ -525,21 +453,13 @@ button.an-metric:hover {
   padding: 0;
   list-style: none;
 }
-/* Room for a full list, so switching tabs or filtering does not move what follows. */
+/* Room for a full list, so switching tabs does not move what follows. */
 .an-card > .an-rows,
 .an-card-empty {
   min-height: calc(9 * 34px);
 }
-.an-card > .an-rows.plain,
-.an-cards.four > .an-card > .an-rows {
+.ov-list > .an-rows {
   min-height: 0;
-}
-.an-add {
-  min-height: 32px;
-  padding: 0 8px;
-}
-.an-card-empty .an-add {
-  padding: 0;
 }
 .an-row {
   display: grid;
@@ -561,11 +481,9 @@ button.an-metric:hover {
 .an-row > :not(:first-child) {
   text-align: right;
 }
-button.an-row:hover {
-  background: transparent;
-}
-button.an-row:active:not(:disabled) {
-  transform: none;
+/* A list without shares has nothing beside its numbers. */
+.an-row > :nth-child(2):last-child {
+  grid-column: 2 / -1;
 }
 .an-row-head {
   min-height: 24px;
@@ -596,14 +514,6 @@ button.an-row:active:not(:disabled) {
   transition: background-color var(--fast) var(--ease);
   forced-color-adjust: none;
 }
-button.an-row:hover .an-bar {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-}
-button.an-row:hover :is(.an-row-label, .an-row-code) {
-  text-decoration: underline;
-  text-decoration-color: var(--control);
-  text-underline-offset: 3px;
-}
 .an-row-label {
   position: relative;
   min-width: 0;
@@ -611,23 +521,12 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The code of a region stays whole; the country before it is cut instead. */
-.an-row-code {
-  position: relative;
-  flex: none;
-  margin-left: -8px;
-  white-space: pre;
-}
 .an-row-main .swatch {
   position: relative;
   flex: none;
 }
-.an-row[aria-pressed="true"] :is(.an-row-label, .an-row-code),
 .is-chosen .an-cell-button {
   font-weight: 600;
-}
-.an-row[aria-pressed="true"] .an-bar {
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .an-card > .an-note {
   padding-top: 8px;
@@ -643,6 +542,10 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
 .an-note {
   font-size: calc(12 * var(--text-px));
   color: var(--faint);
+}
+.an-few {
+  padding: 2px 0;
+  color: var(--muted);
 }
 
 /* Dialog */
@@ -682,29 +585,6 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   stroke-width: 2;
   stroke-linecap: round;
 }
-.an-dialog-find,
-.an-dialog-foot,
-.an-condition {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-.an-dialog-find input {
-  flex: 1 1 14rem;
-}
-.an-condition {
-  gap: 8px;
-  font-size: calc(13 * var(--text-px));
-  color: var(--muted);
-}
-.an-dialog-foot p {
-  flex: 1 1 8rem;
-}
-.an-dialog-foot strong {
-  margin-right: 4px;
-  font-weight: 600;
-}
 .an-dialog .an-card-head > .an-close:nth-child(2) {
   margin-left: auto;
 }
@@ -713,7 +593,7 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   min-height: 0;
   overflow: auto;
 }
-/* Tables whose rows are switches. */
+/* Tables in a dialog and of events. */
 .an-table th {
   position: sticky;
   top: 0;
@@ -729,15 +609,13 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
 .an-table td:first-child {
   width: 60%;
 }
-.an-table tbody tr {
+.an-event-list tbody tr:has(button) {
   cursor: pointer;
 }
-.an-table tbody tr:is(.is-chosen, .is-left-out) {
+.an-table tbody tr.is-chosen {
   background: var(--selected);
 }
-.an-table tbody tr.is-locked {
-  cursor: default;
-}
+.an-cell,
 .an-cell-button {
   position: relative;
   display: flex;
@@ -765,22 +643,18 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
 .an-table :is(th, td):last-child {
   padding-right: 8px;
 }
-/* Crossed, struck through and named: a value the filter leaves out is not one it asks for. */
-.tick.not rect {
-  fill: var(--warn);
-  stroke: var(--warn);
+/* A row's name is its heading, but looks like the cells beside it. */
+.an-table tbody th {
+  position: static;
+  width: 60%;
+  padding: 0;
+  border-bottom-color: var(--line-soft);
+  background: transparent;
+  font-size: inherit;
 }
-.is-left-out .an-cell-label {
-  color: var(--muted);
-  text-decoration: line-through;
+.an-table tbody tr:last-child th {
+  border-bottom: 0;
 }
-.an-out {
-  margin-left: auto;
-  font-size: calc(12 * var(--text-px));
-  color: var(--warn);
-  white-space: nowrap;
-}
-
 /* Empty states */
 .an-empty {
   align-items: flex-start;
@@ -855,20 +729,11 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
 }
 
 /* Events */
-.an-event > .an-card-head > .link-button {
-  white-space: normal;
-  text-align: left;
-}
 .an-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
   gap: 16px;
-}
-/* Four rows of bars beside a table with a column for every week. */
-.an-split.uneven {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: stretch;
 }
 .an-event {
   gap: 12px;
@@ -882,7 +747,7 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   padding: 8px 0 0;
 }
 .an-event-wait {
-  /* The space the numbers and chart take, so the properties below stay put. */
+  /* The space the numbers and chart take, so the values below stay put. */
   min-height: 304px;
   color: var(--muted);
 }
@@ -900,211 +765,16 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   width: 100%;
   max-width: 0;
 }
+.an-event-list th {
+  white-space: nowrap;
+}
 .an-event-list :is(th, td):last-child {
   padding-right: 0;
 }
-.an-props {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.an-values {
+  container: an-card / inline-size;
   padding-top: 16px;
   border-top: 1px solid var(--line-soft);
-}
-.an-prop-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
-  gap: 16px 24px;
-}
-.an-prop-grid > section {
-  container: an-card / inline-size;
-}
-.an-prop-grid .an-row,
-.an-rows.plain .an-row {
-  grid-template-columns: minmax(0, 1fr) 3.4rem 3.2rem;
-}
-
-/* Audience */
-.an-retention-scroll {
-  overflow-x: auto;
-}
-.an-retention {
-  font-variant-numeric: tabular-nums;
-}
-.an-retention th,
-.an-retention td {
-  padding: 1px;
-  border: 0;
-  white-space: nowrap;
-}
-.an-retention thead th {
-  padding-bottom: 6px;
-}
-.an-retention tbody tr {
-  height: 34px;
-}
-.an-retention thead th:first-child {
-  padding-right: 12px;
-}
-.an-retention th[scope="row"] {
-  padding-right: 12px;
-  font-weight: 400;
-  color: var(--text);
-}
-.an-retention td:nth-child(2) {
-  padding-right: 12px;
-  color: var(--muted);
-}
-.an-retention th.numeric {
-  text-align: center;
-}
-.an-retention th.numeric:nth-child(2) {
-  padding-right: 12px;
-  text-align: right;
-}
-.an-retention tbody tr:hover {
-  background: transparent;
-}
-/* A week the range covers in part is not comparable with whole ones. */
-.an-retention .cell.so-far span {
-  padding: 5px 1px;
-  border: 1px dashed var(--line);
-  background: none;
-  color: var(--muted);
-}
-/* One hue, stronger with the share; at most 45% so the number keeps its contrast. */
-.an-retention .cell span {
-  display: block;
-  min-width: 40px;
-  padding: 6px 2px;
-  border-radius: 4px;
-  text-align: center;
-  background: color-mix(in srgb, var(--accent) calc(6% + var(--heat) * 39%), transparent);
-}
-.an-journeys-head,
-.an-journeys summary {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1.2fr) minmax(0, 1.5fr) minmax(0, 1.4fr) 8rem;
-  align-items: center;
-  gap: 4px 16px;
-}
-.an-journeys-head {
-  font-size: calc(12 * var(--text-px));
-  color: var(--faint);
-}
-.an-journeys-head > :first-child {
-  grid-column: 2;
-}
-.an-journeys-head > .numeric {
-  justify-self: end;
-}
-.an-journeys {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.an-journeys > li + li {
-  border-top: 1px solid var(--line-soft);
-}
-.an-journeys summary {
-  min-height: 40px;
-  margin: 0 -8px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  font-size: calc(13 * var(--text-px));
-  cursor: pointer;
-  list-style: none;
-}
-.an-journeys summary::-webkit-details-marker {
-  display: none;
-}
-.an-journeys summary:hover {
-  background: var(--hover);
-}
-.an-journeys time {
-  text-align: right;
-}
-.an-journeys summary .an-chevron {
-  transition: transform var(--fast) var(--ease);
-}
-.an-journeys details[open] summary .an-chevron {
-  transform: rotate(90deg);
-}
-.an-journey-who {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 12px;
-  min-width: 0;
-}
-.an-journey-path,
-.an-journey-from {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.an-journey {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 4px 0 16px 32px;
-}
-.an-journey ol {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.an-journey li {
-  position: relative;
-  display: grid;
-  grid-template-columns: 4rem minmax(0, 1fr);
-  gap: 24px;
-  padding: 4px 0;
-  font-size: calc(13 * var(--text-px));
-}
-.an-journey li > .numeric {
-  text-align: right;
-}
-/* The path between steps, with a filled dot for events. */
-.an-journey li::before,
-.an-journey li::after {
-  content: "";
-  position: absolute;
-  left: calc(4rem + 12px);
-}
-.an-journey li::before {
-  top: 0;
-  bottom: 0;
-  border-left: 1px solid var(--line);
-}
-.an-journey li:first-child::before {
-  top: 14px;
-}
-.an-journey li:last-child::before {
-  bottom: calc(100% - 14px);
-}
-.an-journey li::after {
-  top: 10px;
-  width: 7px;
-  height: 7px;
-  margin-left: -3px;
-  border: 1.5px solid var(--control);
-  border-radius: 50%;
-  background: var(--surface);
-}
-.an-journey li.event::after {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-.an-step {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.an-step strong {
-  font-weight: 600;
 }
 
 /* Widths are in rem, so larger text gets the layout of a narrower page (1rem is 14px by default). */
@@ -1124,18 +794,13 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   }
 }
 @container an (max-width: 70rem) {
-  .an-cards > *,
-  .an-cards:not(.three, .four) > :nth-child(-n + 2) {
+  .an-cards > * {
     grid-column: span 3;
   }
-  .an-cards.four {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .an-cards:not(.three, .four) > :last-child {
+  .an-cards:is(.of-3, .of-5) > :last-child {
     grid-column: 1 / -1;
   }
-  .an-cards:not(.three, .four) > :last-child > .an-rows,
-  .an-cards:not(.three, .four) > :last-child > .an-card-empty {
+  .an-cards:is(.of-3, .of-5) > :last-child > :is(.an-rows, .an-card-empty) {
     min-height: 0;
   }
 }
@@ -1144,8 +809,7 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
     grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .an-split,
-  .an-split.uneven {
+  .an-split {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -1187,18 +851,10 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   .an-event-list td:first-child {
     max-width: none;
   }
-  .an-row,
-  .an-cards.four .an-row,
-  .an-rows.plain .an-row,
-  .an-prop-grid .an-row {
+  .an-row {
     grid-template-columns: minmax(6rem, 1fr) auto;
   }
   .an-row > :nth-child(3) {
-    display: none;
-  }
-}
-@container an-card (max-width: 26rem) {
-  .an-narrow-off {
     display: none;
   }
 }
@@ -1209,10 +865,9 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   .an-chart {
     padding: 20px 16px 12px;
   }
-  .an-cards > *,
-  .an-cards.four > *,
-  .an-cards:not(.three, .four) > :nth-child(-n + 2) {
-    grid-column: 1 / -1;
+  .an-cards {
+    display: flex;
+    flex-direction: column;
   }
   .an-card > .an-rows,
   .an-card-empty {
@@ -1223,25 +878,6 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   }
   .an-optional {
     display: none;
-  }
-  .an-journeys-head {
-    display: flex;
-    flex-wrap: wrap;
-  }
-  .an-journeys summary {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    padding: 10px 8px;
-  }
-  .an-journey-what,
-  .an-journey-from {
-    grid-column: 2 / -1;
-  }
-  .an-journeys summary time {
-    grid-row: 1;
-    grid-column: 3;
-  }
-  .an-journey {
-    padding-left: 0;
   }
 }
 @media (max-width: 760px) {
@@ -1264,34 +900,17 @@ button.an-row:hover :is(.an-row-label, .an-row-code) {
   .an-optional {
     display: none;
   }
-  /* As wide as the header it opens from, wherever the button in it has wrapped to. */
-  .an-live-root {
-    position: static;
-  }
-  .an-pop {
-    top: 100%;
-    right: var(--page-x);
-    left: var(--page-x);
-    width: auto;
-  }
 }
 @media (max-width: 760px), (pointer: coarse) {
-  .an-row,
   .an-tabs button,
   .an-cell-button,
   .an-key-switch,
-  button.an-live,
   .an-event-list input,
-  .an-journeys summary,
   .an .link-button {
     min-height: 44px;
   }
   .an .link-button.inline {
     min-height: 0;
-  }
-  .an-row-head,
-  li.an-row {
-    min-height: 32px;
   }
   .an-card > .an-rows,
   .an-card-empty {

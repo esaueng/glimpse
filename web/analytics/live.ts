@@ -1,5 +1,5 @@
 // Client for the app registry and analytics API behind Cloudflare Access.
-import { queryParams, type AppAction, type AppConfig, type Dimension } from "../../src/analytics/contract";
+import { queryParams, type AppAction, type AppConfig, type Dimension, type Setup } from "../../src/analytics/contract";
 import { responseError } from "../api";
 import type { AnalyticsClient } from "./client";
 
@@ -33,8 +33,10 @@ export const liveAnalytics: AnalyticsClient = {
     return location.origin;
   },
   apps: async (signal) => (await read<{ apps: AppConfig[] }>("/api/apps", signal)).apps,
+  setup: async (signal) => (await read<{ setup: Setup }>("/api/apps", signal)).setup,
   createApp: async (app) => (await write("/api/apps", app)).json(),
   updateApp: (id, patch) => act(id, { action: "update", ...patch }),
+  savePolicy: (id, change) => act(id, { action: "policy", ...change }),
   rotateKey: (id) => act(id, { action: "rotate-key" }),
   deleteApp: async (id) => {
     await write(`/api/apps/${encodeURIComponent(id)}`, { action: "delete", confirm: id } satisfies AppAction);
@@ -47,6 +49,10 @@ export const liveAnalytics: AnalyticsClient = {
     params.set("limit", String(limit));
     return read(`/api/analytics/breakdown?${params}`, signal);
   },
-  audience: (query, signal) => read(`/api/analytics/audience?${queryParams(query)}`, signal),
+  event: (query, name, signal) => {
+    const params = queryParams(query);
+    params.set("name", name);
+    return read(`/api/analytics/event?${params}`, signal);
+  },
   live: (app, signal) => read(`/api/analytics/live?${new URLSearchParams({ app })}`, signal),
 };

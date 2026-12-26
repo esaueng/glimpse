@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppConfig } from "../../../src/analytics/contract";
+import type { Preset } from "../../../src/analytics/policy";
 import { Panel } from "../../ui";
 import type { AnalyticsClient } from "../client";
+import { ChoiceCards } from "./Choices";
 import { listHosts, nameFromHost, parseHosts } from "./hosts";
+import { CAREFUL, presetWords } from "./words";
+
+const presets = (["visits", "ask", "pages"] as const).map((id) => ({ id, ...presetWords[id] }));
 
 export function AddApp({
   client,
@@ -15,6 +20,7 @@ export function AddApp({
 }) {
   const [site, setSite] = useState(""),
     [typedName, setName] = useState<string | null>(null),
+    [preset, setPreset] = useState<Preset>("visits"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     first = useRef<HTMLInputElement>(null);
@@ -42,7 +48,7 @@ export function AddApp({
           setBusy(true);
           setError("");
           try {
-            onAdded(await client.createApp({ name: name.trim(), hosts }));
+            onAdded(await client.createApp({ name: name.trim(), hosts, preset }));
           } catch (e) {
             setError(e instanceof Error ? e.message : "The app was not added. Try again.");
             setBusy(false);
@@ -89,6 +95,8 @@ export function AddApp({
               ? `Collects visits from ${listHosts(hosts)} only.`
               : "Paste any address from the site.")}
         </p>
+        <ChoiceCards label="What it sends" choices={presets} value={preset} onChange={setPreset} />
+        <p className="muted small">{CAREFUL} You can change this at any time, field by field.</p>
         <div className="actions">
           <button type="submit" className="primary" aria-disabled={busy || undefined}>
             {busy ? "Adding…" : "Add app"}
