@@ -214,7 +214,7 @@ Rollback by disabling the app flags first. The expanded schema accepts old app v
 
 `Glimpse previews` is a separate Access application scoped to **glimpse → A Worker's preview URLs**, including new branches. It reuses the existing `Internal admin tools - Cloudflare` policy, without editing that shared policy: exact owner identity AND Cloudflare login. Cloudflare is the sole available identity provider; all-provider acceptance and Cloudflare One Client authentication remain off. It has its own AUD, configured only under `previews.vars`. Production tokens are rejected by the Preview Worker and Preview tokens by production. Production `workers_dev` stays disabled; `preview_urls` is enabled after the Preview Access policy exists. Do not reuse the production AUD or database for branch previews.
 
-On 22 December 2026 the migration ledger showed `0001`–`0009` applied to both Production and the dedicated Preview database ([record](VALIDATION.md#web-analytics-rollout--22-december-2026)). A separate migration configuration prevents the Preview command from accidentally targeting production, following [Cloudflare's D1 Preview guidance](https://developers.cloudflare.com/workers/previews/resources/#d1-migrations):
+On 26 December 2026 the migration ledger showed `0001`–`0010` applied to both Production and the dedicated Preview database ([record](VALIDATION.md#openzcad-beta-and-stable-rollout--26-december-2026)). A separate migration configuration prevents the Preview command from accidentally targeting production, following [Cloudflare's D1 Preview guidance](https://developers.cloudflare.com/workers/previews/resources/#d1-migrations):
 
 ```sh
 npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
@@ -279,7 +279,8 @@ browser release that sends them.
 ### Stable's own entry: 0010
 
 `0010_openzcad_stable_app.sql` changes rows, not tables. It registers OpenZCAD Stable, without a hostname, so it
-starts no collection. It names the existing entry OpenZCAD Beta, unless somebody renamed it, and moves issues of
+starts no collection. It was applied to Preview and Production on 26 December 2026
+([record](VALIDATION.md#openzcad-beta-and-stable-rollout--26-december-2026)). It names the existing entry OpenZCAD Beta, unless somebody renamed it, and moves issues of
 Workers called `openzcad-stable` or starting with `openzcad-stable-` or `openzcad-stable_` from Beta to Stable. If
 an app with the id `openzcad-stable` was already added by hand, it keeps its name, hostnames, key and visits and becomes
 built-in. The migration is optional for the pending-migration guard, so deploy the Worker first:
