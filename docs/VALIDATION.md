@@ -33,6 +33,19 @@ Test counts, flag values and "not deployed" statements in the history below
 describe their own date. Where a later entry changed them, the statement is
 marked **Superseded**.
 
+## One package for apps, rollout — 26 December 2026
+
+**Preview only**, authorized by the owner. Production, the merge and the npm package are still open. Times are UTC. Rules:
+[ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md).
+
+| Step | Result |
+| --- | --- |
+| Restore point | Noted for Preview at 18:21, before the migration |
+| Migration `0012` | Applied to Preview at 18:21 through the Cloudflare API from the pull request's branch, with an entry in `d1_migrations`. The file's SHA-256 was compared first |
+| State after | `app_files` exists and is empty. `approvals` holds the 36 values of OpenLattice3D: 15 for usage, 11 for diagnostics, 10 for performance. No other table changed its number of rows |
+
+**Not checked:** a Preview Worker with this migration; its pages need the sign-in.
+
 ## Totals and settings per site, rollout — 26 December 2026
 
 **Production and Preview**, each step authorized by the owner. Times are UTC. Rules: [ADR 0003](decisions/0003-totals-only.md).
@@ -41,7 +54,7 @@ marked **Superseded**.
 | --- | --- |
 | Restore points | Noted for both databases before the migration: Preview 06:09, Production 06:39 |
 | Migration `0011` | Applied through the Cloudflare API from the pull request's branch, before the merge: Preview 06:09, Production 06:39, with an entry in `d1_migrations`. The file's SHA-256 was compared first |
-| State after, both | `counts`, `seen`, `policies`, `refusals` and `merged` exist. The four built-in apps have a policy that counts nothing. The service data was unchanged: 1,630 rows on Production and 228 on Preview |
+| State after, both | `counts`, `seen`, `policies`, `refusals` and `merged` exist. The four built-in apps have a policy that counts nothing. The service data was unchanged. Production has 1,630 rows in `daily_counts` and 228 in `daily_counts_stable`; both tables are empty on Preview. (Corrected later the same day: this said that the 228 rows were on Preview) |
 | `VISITOR_SECRET` | Set for Production and for Previews, with different random values. The version that ran before the merge is `c2784229`; it is the way back |
 | Deployment | #60, merged as `e03d612`; live as Worker version `2acfe863`. All checks of that commit passed. Bindings, secrets and both cron triggers are kept |
 | Signed out | `/` and `/api/apps` ask for the sign-in; `/t/<site key>.js` 200 with 12,220 bytes; the old `/t/script.js` and the public page of an app without a hostname 404, both as intended |
