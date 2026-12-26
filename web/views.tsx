@@ -208,9 +208,8 @@ export function Usage({ data, app }: { data: Loaded; app: string }) {
       labels: CELLS.map((bucket) => cellLabels[bucket]),
       values: bucketCounts(rows, "lattice_cells", CELLS),
       tone: "accent" as Tone,
-      // Accepted by Glimpse; OpenLattice3D sends cell counts only after its adapter ships.
       empty:
-        "No lattice sizes in this range. OpenLattice3D sends them only after its analytics update.",
+        "No lattice sizes in this range. OpenLattice3D sends them only after opt-in.",
     },
   ]
     .map((c) => ({ ...c, na: notApplicable(app, owners(c.key)) }))

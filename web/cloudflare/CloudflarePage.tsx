@@ -272,9 +272,9 @@ export function CloudflarePage({
       {loading && !data && <Skeleton label="Loading Cloudflare monitor…" />}
       {!loading && data && !data.configured && (
         <section className="panel">
-          <h2>Connect Esau’s Cloudflare account</h2>
+          <h2>Connect your Cloudflare account</h2>
           <p>
-            The monitor needs its database migration, an Esau account ID, a
+            The monitor needs its database migration, your account ID, a
             read-only API token, and collector activation. Existing application
             analytics are independent.
           </p>
@@ -532,7 +532,7 @@ export function CloudflarePage({
                 }}
               >
                 <label>
-                  Esau budget · USD / billing period
+                  Account budget · USD / billing period
                   <input
                     type="number"
                     min="0.01"

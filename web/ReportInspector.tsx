@@ -4,8 +4,12 @@ import { appName, number } from "./data";
 import { bucketLabel, eventLabel } from "./labels";
 import { TableScroll } from "./charts";
 const MAX_BYTES = 65536;
+const skippedText = (n: number) =>
+  `${number(n)} row${n === 1 ? "" : "s"} left out: this version of Glimpse does not know the event or value.`;
 /** Parse report text, describing empty input, JSON syntax and schema problems separately. */
-export function readReport(text: string): { report: Report } | { error: string } {
+export function readReport(
+  text: string,
+): { report: Report; skipped: number } | { error: string } {
   if (!text.trim()) return { error: "Paste or choose a report first; this one is empty." };
   if (new TextEncoder().encode(text).byteLength > MAX_BYTES)
     return { error: "Report rejected: maximum size is 64 KiB." };
@@ -17,13 +21,12 @@ export function readReport(text: string): { report: Report } | { error: string }
       error: `Report rejected: this is not valid JSON${e instanceof SyntaxError && e.message ? ` (${e.message})` : ""}. Check that the whole file was pasted.`,
     };
   }
-  const report = parseReport(value);
-  return report
-    ? { report }
-    : {
-        error:
-          "Report rejected: the JSON is valid but is not a Glimpse v2 report. Reports contain only schema, app and allowlisted aggregate counts.",
-      };
+  return (
+    parseReport(value) ?? {
+      error:
+        "Report rejected: the JSON is valid but is not a Glimpse v2 report. Reports contain only schema, app and allowlisted aggregate counts.",
+    }
+  );
 }
 /**
  * Fictional report for the demo's "Load sample report" button. With the OpenLattice3D filter it
@@ -63,6 +66,7 @@ export function ReportInspector({
 }) {
   const input = useRef<HTMLInputElement>(null),
     [report, setReport] = useState<Report | null>(null),
+    [skipped, setSkipped] = useState(0),
     [error, setError] = useState(""),
     [paste, setPaste] = useState(false),
     [text, setText] = useState(""),
@@ -80,10 +84,11 @@ export function ReportInspector({
     }
     const value = result.report;
     setReport(value);
+    setSkipped(result.skipped);
     setText("");
     setPaste(false);
     setAnnouncement(
-      `Loaded ${appName(value.app)} report with ${number(value.rows.length)} count${value.rows.length === 1 ? "" : "s"}.`,
+      `Loaded ${appName(value.app)} report with ${number(value.rows.length)} count${value.rows.length === 1 ? "" : "s"}.${result.skipped ? ` ${skippedText(result.skipped)}` : ""}`,
     );
   }
   async function inspect(file: File | undefined) {
@@ -209,6 +214,7 @@ export function ReportInspector({
               Clear report
             </button>
           </div>
+          {skipped > 0 && <p className="panel-note">{skippedText(skipped)}</p>}
           <TableScroll label="Local diagnostic report">
             <table>
               <thead>
@@ -229,7 +235,7 @@ export function ReportInspector({
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={3}>Report contains no diagnostic counts.</td>
+                    <td colSpan={3}>{skipped ? "No counts to show." : "Report contains no diagnostic counts."}</td>
                   </tr>
                 )}
               </tbody>

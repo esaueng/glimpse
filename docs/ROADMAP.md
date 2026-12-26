@@ -97,10 +97,11 @@ automated sessions.
 | 6 | Privacy review of the Cloudflare monitor | Review the infrastructure-monitor section of [PRIVACY.md](PRIVACY.md): 400-day `cf_*` retention and the dashboard write path for budgets and app mappings (`POST /api/cloudflare/settings`) | Review recorded with a date; PRIVACY.md updated if anything changes | unassigned | No |
 | 7 | Hourly census delivery | Read OpenZCAD's `daily_census` row for the current day twice, a few hours apart, on several days | The stored `generation` advances between reads within a day, and each UTC day has a row while any account permission exists | unassigned | Yes: production D1 read |
 | 8 | Dashboard and demo deployment after #21, #22 and #26 | Confirm the private Worker version built from current main; run `npm run deploy:demo` under authorization; repeat the demo checks in [SETUP.md](SETUP.md#public-synthetic-demo) | Private dashboard shows five pages including Cloudflare; `/demo` serves the current build with `connect-src 'none'`; live paths still require Access | unassigned | Yes: production deployment |
-| 9 | New diagnostic codes and account-activity counts (feature candidates 1 and 2) | Privacy review [approved 13 Nov 2026](PRIVACY.md#review-additional-diagnostic-codes-and-account-activity). Next: OpenZCAD and OpenFEA adapter PRs; apply `0005_census_activity.sql` to Preview and Production; after a snapshot, open Usage → Cloud growth → Account activity | Adapters merged (OpenZCAD's account-permission wording checked); `0005` in both migration ledgers; `/api/stats` (opt-in) has no `pendingMigrations`; activity shows numbers or "Withheld (fewer than 5)", never a count below 5 | unassigned | Yes: app PRs, migrations |
-| 10 | OpenLattice3D targeted subset (feature candidate 3, [ADR 0001](decisions/0001-openlattice3d-v2-parity.md) Option B) | Glimpse side merged on this branch. Next, in the OpenLattice3D repository: a new consent version and updated notice for the broader scope, the adapter at its failure sites, export and save paths and generation step, and the local report download; confirm the event list against its actual failure sites. Deploy Glimpse first. Then open Issues, Performance and Usage with the OpenLattice3D filter | OpenLattice3D adapter merged with its consent-version bump and notice, legacy grants not carried over, DNT/GPC and withdrawal tested; [PRIVACY.md review](PRIVACY.md#review-openlattice3d-targeted-subset-adr-0001) preconditions met; opted-in OpenLattice3D diagnostics, export times, project sizes, categories and cell-count ranges visible; no other v2 event accepted from it | unassigned | Yes: app PR and deployment |
+| 9 | New diagnostic codes and account-activity counts (feature candidates 1 and 2) | Privacy review [approved 13 Nov 2026](PRIVACY.md#review-additional-diagnostic-codes-and-account-activity). The apps' code sends both (read 26 December 2026; [details](PRIVACY.md#what-the-apps-send-today)). `0005_census_activity.sql` is applied to Preview and Production. Next: confirm the running app versions; after a snapshot, open Usage → Cloud growth → Account activity | Diagnostic codes received from both apps; `0005` in both migration ledgers; `/api/stats` (opt-in) has no `pendingMigrations`; activity shows numbers or "Withheld (fewer than 5)", never a count below 5 | unassigned | Yes: production reads |
+| 10 | OpenLattice3D targeted subset (feature candidate 3, [ADR 0001](decisions/0001-openlattice3d-v2-parity.md) Option B) | Merged in Glimpse. OpenLattice3D's code has the new consent version, notice, adapter and report download (read 26 December 2026). Next: confirm the running version, then open Issues, Performance and Usage with the OpenLattice3D filter | Legacy grants not carried over, DNT/GPC and withdrawal tested; [PRIVACY.md review](PRIVACY.md#review-openlattice3d-targeted-subset-adr-0001) preconditions met; opted-in OpenLattice3D diagnostics, export times, project sizes, categories and cell-count ranges visible; no other v2 event accepted from it | unassigned | Yes: production reads |
 | 11 | Issue inbox and Workers Issues webhook | ~~Apply `0006_issues.sql` to Preview and Production; add the `/hooks` Access application; WAF exception; connect Workers Issues; Real-Time Issue policy~~ (done); confirm the first real issue arrives ([setup](SETUP.md#issue-inbox-and-workers-issues-migration-0006)) | `0006` in both migration ledgers; `/hooks/x` gives 401 without a login page while `/` and `/api/issues` still require Access; "test received", then a real issue in the inbox. Record the first real payload's key paths and adjust the adapter if needed | unassigned | Yes: migration, Access policy |
 | 12 | Agent access (MCP) | ~~Turn on Access **Managed OAuth** for the Glimpse application~~ (done); connect Claude Code with `claude mcp add --transport http glimpse https://glimpse.esau.app/mcp`; optionally create a service token and Service Auth policy for automations ([MCP](MCP.md)) | `initialize` and `get_health` succeed through Access from a client; a request without Access gets 401; a service-token call is accepted, or the JWT check is adjusted for service tokens and re-reviewed | unassigned | Yes: Access settings |
+| 13 | `kernel_refused` from OpenZCAD | In the OpenZCAD repository, stop sending the event until its notice describes it and Glimpse has reviewed it. Glimpse refuses it today and stores nothing ([details](PRIVACY.md#what-the-apps-send-today)) | OpenZCAD no longer sends it, or a recorded review, a notice and a consent version cover it | unassigned | Yes: app PR |
 
 ### Merged in November 2026, deployment not recorded
 
@@ -128,14 +129,14 @@ recorded in the ledger:
 - The OpenLattice3D targeted v2 subset (feature candidate 3, ADR 0001 Option B):
   nine diagnostic codes, export time, saved project size, five feature
   categories and the new `lattice_cells` ranges, in live counts and local
-  reports. No migration. OpenLattice3D sends nothing new until its adapter and
-  consent change ship; see open item 10.
+  reports. No migration. OpenLattice3D's adapter and consent change came later; see
+  open item 10.
 - Four more diagnostic codes and optional OpenZCAD account-activity counts
   (feature candidates 1 and 2), with migration `0005_census_activity.sql`.
   `0005` is an *optional* migration for the guard: deploying before it is
   applied keeps `/api/stats` serving (it lists `0005` in `pendingMigrations`),
-  and snapshots are stored without activity counts. No app sends the new values
-  yet; see open item 9.
+  and snapshots are stored without activity counts. The apps' adapters came later;
+  see open item 9.
 
 ## Hygiene backlog
 
@@ -151,22 +152,22 @@ recorded in the ledger:
 ## Feature candidates
 
 Details and privacy notes for each are in
-[PROPOSED-METRICS.md](PROPOSED-METRICS.md). None is collected. Every candidate
+[PROPOSED-METRICS.md](PROPOSED-METRICS.md). Priorities 1 to 3 are implemented here and in the apps' code
+(read 26 December 2026); the others are not collected. Every candidate
 needs a privacy review before work starts; for priorities 1 and 2 the review is
 written into [PRIVACY.md](PRIVACY.md#review-additional-diagnostic-codes-and-account-activity)
 and was approved by the owner on 13 November 2026; for priority 3 the owner chose
 ADR 0001 Option B the same day, with its
-[review](PRIVACY.md#review-openlattice3d-targeted-subset-adr-0001). Only the
-Glimpse side is prepared.
+[review](PRIVACY.md#review-openlattice3d-targeted-subset-adr-0001).
 
 These are candidates for the service-binding metrics. Web analytics answers some of the deferred ones
 for apps that use the script; see [PROPOSED-METRICS.md](PROPOSED-METRICS.md#what-web-analytics-changes).
 
 | Priority | Candidate | Status | Privacy review | Repositories | Migration |
 | --- | --- | --- | --- | --- | --- |
-| 1 | More diagnostic codes (`error_unresponsive`, `error_gpu_lost`, `error_out_of_memory`, `error_worker`) | Implemented in Glimpse on this branch (allowlist, labels, Issues page, reports, demo, tests); not deployed. App adapters not started | Approved 13 Nov 2026. Fixed enum values only; lowest risk | glimpse (`src/expanded.ts`), OpenZCAD, OpenFEA | No: values live in the code allowlist |
-| 2 | Snapshot active accounts (7 and 30 days) and idle accounts (90 days or more) | Implemented in Glimpse on this branch (optional contract fields, k-threshold K = 5, `/api/stats`, Overview, demo, tests); not deployed. OpenZCAD adapter not started | Approved 13 Nov 2026 as drafted: K = 5, no rounding. OpenZCAD account-permission wording to be checked in the adapter PR | glimpse (census schema), OpenZCAD | Yes: `0005_census_activity.sql`, optional for the guard; no application recorded |
-| 3 | OpenLattice3D v2 targeted subset | [ADR 0001](decisions/0001-openlattice3d-v2-parity.md) accepted 13 Nov 2026: Option B. Implemented in Glimpse on this branch (allowlist, `lattice_cells` ranges, reports, Issues/Overview/Storage panels, demo, tests); not deployed. OpenLattice3D adapter and consent-version change pending (open item 10) | [Accepted 13 Nov 2026](PRIVACY.md#review-openlattice3d-targeted-subset-adr-0001) with the ADR choice | glimpse (`src/expanded.ts`), OpenLattice3D | No |
+| 1 | More diagnostic codes (`error_unresponsive`, `error_gpu_lost`, `error_out_of_memory`, `error_worker`) | Implemented in Glimpse (allowlist, labels, Issues page, reports, demo, tests) and in the code of all three apps | Approved 13 Nov 2026. Fixed enum values only; lowest risk | glimpse (`src/expanded.ts`), OpenZCAD, OpenFEA | No: values live in the code allowlist |
+| 2 | Snapshot active accounts (7 and 30 days) and idle accounts (90 days or more) | Implemented in Glimpse (optional contract fields, k-threshold K = 5, `/api/stats`, Overview, demo, tests) and in OpenZCAD's code | Approved 13 Nov 2026 as drafted: K = 5, no rounding. OpenZCAD's account permission version 3 names save activity | glimpse (census schema), OpenZCAD | Yes: `0005_census_activity.sql`, optional for the guard; applied 13 Nov 2026 |
+| 3 | OpenLattice3D v2 targeted subset | [ADR 0001](decisions/0001-openlattice3d-v2-parity.md) accepted 13 Nov 2026: Option B. Implemented in Glimpse (allowlist, `lattice_cells` ranges, reports, Issues/Overview/Storage panels, demo, tests) and in OpenLattice3D's code, with a new consent version (open item 10) | [Accepted 13 Nov 2026](PRIVACY.md#review-openlattice3d-targeted-subset-adr-0001) with the ADR choice | glimpse (`src/expanded.ts`), OpenLattice3D | No |
 | Deferred | Active installs, new installs, time since last open, session length, platform | Blocked | Blocked: each conflicts with current [PRIVACY.md](PRIVACY.md) promises or consent text, which must be revised first. Time since last open is a returning-visitor metric; platform is a fingerprinting dimension on small populations | glimpse, all apps | Possibly |
 | Later | Accounts by storage used, revisions per project, model size (OpenFEA half), export formats | Not started | Not started. Snapshot ranges need the same k-threshold; import formats and WebGPU use are already partly covered by existing metrics | glimpse, OpenZCAD, OpenFEA | Snapshot fields: yes |
 | Deferred | App-version dimension | Blocked | Blocked on contract redesign: `record({ level, event, bucket })` has exactly three keys and no room for a dimension | glimpse, all apps | Yes |

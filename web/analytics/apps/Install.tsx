@@ -4,7 +4,7 @@ import type { AppConfig } from "../../../src/analytics/contract";
 import { Copy } from "../../ui";
 import type { AnalyticsClient } from "../client";
 import { listHosts } from "./hosts";
-import { installSnippet, optInSnippet } from "./snippet";
+import { installSnippet, optInScript, optInSnippet } from "./snippet";
 import { appState, lastSeen } from "./status";
 
 const EVERY = 5_000,
@@ -124,7 +124,11 @@ export function Install({
             detailed is sent before someone chooses it, and opting out deletes what was stored.
             {!app.detailed && " You also need to turn on Detailed collection for this app."}
           </p>
-          <Copy block value={optInSnippet} label="opt-in snippet" />
+          <Copy block value={optInSnippet} label="opt-in buttons" />
+          <p className="muted small">
+            Then add this to one of your site’s own script files, loaded after the buttons.
+          </p>
+          <Copy block value={optInScript} label="opt-in script" />
         </div>
       </details>
     </div>

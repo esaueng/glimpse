@@ -32,6 +32,21 @@ describe("readReport", () => {
     expect("report" in result && result.report.app).toBe("openfea");
   });
 
+  it("says how many rows it left out", () => {
+    const result = readReport(
+      JSON.stringify({
+        schema: 2,
+        app: "openfea",
+        rows: [
+          { event: "error_mesh", bucket: "none", count: 7 },
+          { event: "from_a_newer_app", bucket: "none", count: 1 },
+        ],
+      }),
+    );
+    expect(result).toMatchObject({ skipped: 1 });
+    expect("report" in result && result.report.rows).toHaveLength(1);
+  });
+
   it("describes empty input", () => {
     for (const text of ["", "   \n\t"]) {
       const result = readReport(text);

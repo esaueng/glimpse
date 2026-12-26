@@ -11,7 +11,9 @@ const keySets = new Map<string, JWTVerifyGetKey>();
 export class KeysUnavailable extends Error {
   override name = "KeysUnavailable";
 }
-export type Access = "allowed" | "denied" | "unavailable";
+// "allowed" is a signed-in person. "service" is an Access service token (an agent or script),
+// which has an empty subject.
+export type Access = "allowed" | "service" | "denied" | "unavailable";
 // Tolerates small clock differences between Access and the Worker for exp/iat/nbf.
 export const CLOCK_TOLERANCE_SECONDS = 60;
 function keySet(issuer: string): JWTVerifyGetKey {
@@ -55,14 +57,14 @@ export async function access(
   try {
     // The RS256 allowlist is checked before any key lookup, so HS256/none tokens never
     // reach the key set.
-    await jwtVerify(token, keySet(env.ACCESS_ISSUER), {
+    const { payload } = await jwtVerify(token, keySet(env.ACCESS_ISSUER), {
       issuer: env.ACCESS_ISSUER,
       audience: env.ACCESS_AUD,
       algorithms: ["RS256"],
       requiredClaims: ["exp", "iat", "sub"],
       clockTolerance: CLOCK_TOLERANCE_SECONDS,
     });
-    return "allowed";
+    return payload.sub?.trim() ? "allowed" : "service";
   } catch (error) {
     if (error instanceof KeysUnavailable) {
       logFailure("Access keys unavailable", error.cause);
@@ -70,10 +72,4 @@ export async function access(
     }
     return "denied";
   }
-}
-export async function authorized(
-  request: Request,
-  env: Pick<Env, "ACCESS_ISSUER" | "ACCESS_AUD">,
-): Promise<boolean> {
-  return (await access(request, env)) === "allowed";
 }

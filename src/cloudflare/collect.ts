@@ -11,10 +11,10 @@ import {
   type Row,
 } from "./client";
 import {
-  ACCOUNT_NAME,
   billingPeriods,
   CONNECTION_SOURCE,
   DAY,
+  FORMER_CONNECTION_SOURCE,
   isoDay,
   micros,
   normalizeCharges,
@@ -439,13 +439,14 @@ export async function collect(
         env.CF_API_TOKEN!,
         transport,
       );
+      await db.prepare("DELETE FROM cf_coverage WHERE source=?").bind(FORMER_CONNECTION_SOURCE).run();
       const identity = await attempt(
         db,
         CONNECTION_SOURCE,
         timestamp,
         async () => {
           const account = await client.accountRequest("");
-          if (!isRecord(account.result) || account.result.name !== ACCOUNT_NAME)
+          if (!isRecord(account.result) || account.result.id !== env.CF_ACCOUNT_ID)
             throw new Error("Account mismatch");
         },
         // A connection is never "unsupported": every identity failure must alert.

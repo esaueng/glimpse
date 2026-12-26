@@ -29,7 +29,7 @@ const rows: [string, ReactNode, ReactNode][] = [
   ],
   [
     "Erasing",
-    "Once the salt is deleted, a visit can no longer be linked to a person",
+    "Not possible for one person, because Glimpse has no way to find their visits. The daily salt is deleted, but a database backup can bring it back for up to 30 days",
     <>
       Opting out (<code>glimpse.optOut()</code>) deletes everything stored for that ID. After{" "}
       {DETAILED_RETENTION_DAYS} days the ID is gone, so what is left of older visits cannot be found
@@ -95,6 +95,10 @@ export function PrivacyPage() {
             IDs and names are not recognised, so keep them out of your addresses.
           </p>
           <p className="panel-note">
+            Event names and campaign fields are checked less strictly, and the referring site is stored with its
+            full hostname. Do not use personal codes in campaign links.
+          </p>
+          <p className="panel-note">
             The IP address and user agent are used in memory to make the daily hash, then discarded.
           </p>
         </Panel>
@@ -102,7 +106,7 @@ export function PrivacyPage() {
           <ul className="plain-list">
             <li>Global Privacy Control and Do Not Track stop both levels</li>
             <li>Visitors can opt out of detailed collection at any time</li>
-            <li>You can pause an app, or turn off its detailed level, in Apps</li>
+            <li>You can pause an app, or turn off its detailed level, in Apps. This does not affect the metrics below</li>
             <li>Deleting an app deletes all of its visits and events</li>
           </ul>
         </Panel>
@@ -120,7 +124,7 @@ export function PrivacyPage() {
             ],
             [
               "After opt-in",
-              "Allowlisted feature categories, CAD operation kinds, workflow steps, diagnostic codes, size and part-count ranges, coarse timing distributions and OpenFEA solver outcomes. OpenZCAD cloud totals need a separate account permission that expires after 30 days.",
+              "Allowlisted feature categories, CAD operation kinds, workflow steps, diagnostic codes, size, part-count and lattice-cell ranges, coarse timing distributions and OpenFEA solver outcomes. OpenZCAD cloud totals and account activity counts need a separate account permission that expires after 30 days.",
             ],
             [
               "Never included",
@@ -128,7 +132,7 @@ export function PrivacyPage() {
             ],
             [
               "Withdrawing",
-              "In OpenZCAD Settings → Privacy or OpenFEA Storage. Account statistics are revoked separately in OpenZCAD Settings → Privacy. This stops future collection in that scope; totals already added up cannot be traced back to remove one person. Do Not Track and Global Privacy Control stop browser sending, while the account permission lasts until withdrawn or expired.",
+              "In the app: OpenZCAD Settings → Privacy, OpenFEA Storage, or OpenLattice3D’s analytics setting. Account statistics are revoked separately in OpenZCAD Settings → Privacy. This stops future collection in that scope; totals already added up cannot be traced back to remove one person. Do Not Track and Global Privacy Control stop browser sending, while the account permission lasts until withdrawn or expired.",
             ],
             ["Kept for", "90 UTC days."],
             [

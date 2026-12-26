@@ -119,6 +119,32 @@ describe("MCP transport", () => {
     const res = await post({ jsonrpc: "2.0", id: 1, method: "ping" }, { "Cf-Access-Jwt-Assertion": serviceToken });
     expect(res.status).toBe(200);
   });
+  it("lets a service token read what is collected but not change it", async () => {
+    const headers = { "Cf-Access-Jwt-Assertion": serviceToken, Origin: origin, "Content-Type": "application/json" },
+      send = (path: string, body: unknown, as = headers) =>
+        mf.dispatchFetch(`${origin}${path}`, { method: "POST", headers: as, body: JSON.stringify(body) });
+    const { apps } = (await (await mf.dispatchFetch(`${origin}/api/apps`, { headers })).json()) as { apps: unknown[] };
+    expect(apps).toHaveLength(3);
+    expect((await mf.dispatchFetch(`${origin}/api/sources`, { headers })).status).toBe(200);
+    for (const [path, body] of [
+      ["/api/apps", { name: "Mine", hosts: ["mine.example"] }],
+      ["/api/apps/", { name: "Mine", hosts: ["mine.example"] }],
+      ["/api/apps/openzcad", { action: "update", detailed: true }],
+      ["/api/apps/openzcad", { action: "rotate-key" }],
+      ["/api/sources", { kind: "cloudflare-issues", name: "Mine" }],
+    ] as const) {
+      const response = await send(path, body);
+      expect(response.status, path).toBe(403);
+      expect(await response.json()).toEqual({ error: "Only a signed-in person can change what is collected." });
+    }
+    expect(await (await mf.dispatchFetch(`${origin}/api/apps`, { headers })).json()).toEqual({ apps });
+    // A person can create and delete an app.
+    const person = { ...headers, "Cf-Access-Jwt-Assertion": token },
+      created = await send("/api/apps", { name: "Mine", hosts: [] }, person);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect((await send(`/api/apps/${id}`, { action: "delete", confirm: id }, person)).ok).toBe(true);
+  });
   it("negotiates the protocol and answers notifications with 202", async () => {
     const init = await rpc("initialize", {
       protocolVersion: "2025-06-18",

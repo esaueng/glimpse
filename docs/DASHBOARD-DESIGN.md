@@ -198,7 +198,7 @@ one `basic` and one `optional`. The web analytics pages use `AnalyticsClient`
   upload and download size observations (OpenLattice3D: saved only, with an N/A
   row for transfers and cloud saves); cloud saves under 1 s; daily snapshot
   history in a scrolling table.
-- Costs: Esau infrastructure usage and costs, separate from application
+- Costs: Cloudflare infrastructure usage and costs, separate from application
   analytics and read from the private `cf_*` tables (see
   [CLOUDFLARE.md](CLOUDFLARE.md)). A stat strip of metered or allocated usage
   cost, fixed subscriptions, projected metered cost and account budget
@@ -290,6 +290,5 @@ bars move under their labels. No horizontal page overflow down to 360px. Touch
 targets are at least 44px.
 
 Proposed metrics that are not collected yet are listed in
-[PROPOSED-METRICS.md](PROPOSED-METRICS.md) and are not rendered, except those
-implemented in Glimpse with app adapters pending, which render in their
-"Not collected" state until an app sends them.
+[PROPOSED-METRICS.md](PROPOSED-METRICS.md) and are not rendered. A metric that Glimpse
+accepts but has not received renders in its "Not collected" state.
