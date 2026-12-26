@@ -50,7 +50,7 @@ npm install @esaueng/glimpse
 | `events` | Each event with its purpose and the sentence people read before they say yes |
 | `values` or `ranges` | The only values an event can carry. A range has a name and an upper limit that is not part of it; `null` is no limit |
 | `unit` | What the numbers of the ranges are. People read `ms` and `bytes` as "below 1 s" or "10 MiB or more", and any other word as it is |
-| `notice` | A yes covers the notices up to its own. When you add an event or change what it says, raise the number of the file and give the event that number. People who said yes are then asked about it |
+| `notice` | A yes covers the notices up to its own. When you add an event or change what it says, raise the number of the file and give the event that number. People who said yes are then asked about it. Raising only the number of the file, for another text in `purposes` or `never`, asks nobody again |
 
 ## 2. In the browser
 
@@ -89,7 +89,18 @@ Always give people a button for `openCard()`: it is their way to stop. TypeScrip
 `openCard()` and `invite()` take `{ theme: "light" | "dark" | "auto", side: "left" | "right" }`. The side is that of the
 question in the corner. The card is in English. It works under a strict Content Security Policy and with Trusted Types.
 
-Its colours are custom properties. If you change them, check the contrast in light and dark.
+If the question would cover something people need, such as a bar at the bottom of a phone, set these. They keep it away from an edge, or below
+another layer of your page:
+
+```css
+:root {
+  --glimpse-bottom: 80px;
+  --glimpse-top: 64px;
+  --glimpse-layer: 10;
+}
+```
+
+Its colours are custom properties too. If you change them, check the contrast in light and dark.
 
 ```css
 :root {
@@ -133,7 +144,7 @@ export default {
 {
   // The Worker of your Glimpse, and the entrypoint for this app.
   "services": [{ "binding": "GLIMPSE", "service": "glimpse", "entrypoint": "OpenLattice3DIngest" }],
-  // For all people together: 120 messages a minute. The number is yours to choose, unique in your account.
+  // For all people together, in each Cloudflare location: 120 messages a minute. The number is yours to choose, unique in your account.
   "ratelimits": [{ "name": "GLIMPSE_LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } }]
 }
 ```
@@ -176,9 +187,17 @@ npm run check:glimpse
 npm run check:glimpse -- --since old.json
 ```
 
-Prints one line for each problem and ends with exit code 1. With `--since` it also finds changes for which people must be asked
-again, such as a new event under an old notice. In a pull request, get the old file with
-`git show origin/main:glimpse.json > old.json`. In your own tests, `problem()` and `compare()` from `@esaueng/glimpse/file` do the same.
+Prints the first problem of the file and ends with exit code 1. With `--since` it also prints every change for which people must be asked
+again, such as a new event under an old notice. For a pull request, also the one that adds the file:
+
+```sh
+if git cat-file -e origin/main:glimpse.json; then
+  git show origin/main:glimpse.json > old.json
+  npm run check:glimpse -- --since old.json
+fi
+```
+
+In your own tests, use `problem(file)` and `compare(parseFile(old)!, parseFile(file)!)` from `@esaueng/glimpse/file`.
 
 ## What is sent, and what stays in the browser
 
@@ -194,7 +213,7 @@ Glimpse adds the number to the total of the day. As with every request, your ser
 - **Stored in the browser:** one entry in `localStorage`, `glimpse:app:<app>`, and only once there is an answer: what they said yes
   to, the notice, and the last day. It is not sent.
 - **What this page has sent** is in the card, and people can download it. It is gone with the page.
-- **A no counts at once,** in all open tabs. Totals already sent cannot be removed, because nothing says whose they are.
+- **A no counts at once,** in all open tabs. If the browser stores nothing, an answer counts only in its own tab. Totals already sent cannot be removed, because nothing says whose they are.
 - **Global Privacy Control and Do Not Track** stop everything, and so does the Off switch of a Glimpse tag at the same address.
 
 [Privacy details](https://github.com/esaueng/glimpse/blob/main/docs/PRIVACY.md#apps-that-use-the-package) ·

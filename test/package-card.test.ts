@@ -156,8 +156,24 @@ describe("the question", () => {
     at.mode = "full";
     t.press("No");
     expect(t.text()).toMatch(/You said no, so nothing is sent\. .*ends with this page\. If you said yes here before/);
+    // Also in the line that is read out.
+    expect(t.text()).toContain("This holds until you close this page. Nothing more is sent.");
+    expect(t.text()).not.toContain("Saved.");
     t.press("Close");
     expect(t.text()).toBeNull();
+  });
+});
+
+describe("a card that was left open past the last day", () => {
+  it.each(["Save", "Yes, these too", "No, keep it as it is"])("asks again instead of taking %s for an answer", (button) => {
+    const t = start(saved({ usage: 1 }, 1), "openCard");
+    expect(t.text()).toContain("Not shared yet");
+    const before = t.stored();
+    t.run(() => vi.setSystemTime(new Date("2027-06-21T00:01:00Z")));
+    t.press(button);
+    expect(t.stored()).toEqual(before);
+    expect(t.text()).toContain("Off until you say yes.");
+    expect(t.ticks()).toEqual({ usage: false, diagnostics: false, performance: false });
   });
 });
 

@@ -1,5 +1,5 @@
 // Usage and Storage: what people do in the built-in apps, and what they keep in the cloud.
-import { BUILTIN_APPS, isBuiltinApp, productOf, type AdoptionRow, type BuiltinApp } from "../src/contract";
+import { BUILTIN_APPS, isBuiltinApp, productOf, type AdoptionRow, type BuiltinApp, type Row } from "../src/contract";
 import {
   ACTIVITY_MIN_COUNT,
   CELLS,
@@ -33,7 +33,7 @@ import {
   utcDays,
   type Loaded,
 } from "./data";
-import { capitalize, cellLabels, label, operationLabels, partLabels } from "./labels";
+import { bucketLabel, capitalize, cellLabels, label, operationLabels, partLabels } from "./labels";
 import {
   AppsChart,
   CompareTable,
@@ -127,8 +127,13 @@ export function AccountActivity({ row, pending = false }: { row: CensusRow; pend
 }
 
 /** Feature categories an app can send: OpenLattice3D has no edit, mesh or solve. */
-const categoriesOf = (app: BuiltinApp) =>
-  EXPANDED.feature_category!.filter((bucket) => expandedMetric("feature_category", bucket, productOf(app)));
+/** The categories an app can send, and those it did: an app that lists its own events can have more. */
+const categoriesOf = (rows: Row[], app: BuiltinApp) => [
+  ...new Set([
+    ...EXPANDED.feature_category!.filter((bucket) => expandedMetric("feature_category", bucket, productOf(app))),
+    ...rows.filter((r) => r.app === app && r.event === "feature_category").map((r) => r.bucket),
+  ]),
+];
 
 export function Usage({ data, app, onApp }: PageProps) {
   return isBuiltinApp(app) ? <AppUsage data={data} app={app} /> : <AllUsage data={data} onApp={onApp} />;
@@ -154,9 +159,14 @@ function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
       of: (a) => (hasSnapshots(a) ? snapshotDays(data, adoptionOf(data, a), (r) => r.accounts) : null),
     },
   ];
-  const categories = Object.fromEntries(
-    BUILTIN_APPS.map((a) => [a, bucketCounts(rows, "feature_category", EXPANDED.feature_category!, a)]),
-  );
+  const work = Object.fromEntries(
+      BUILTIN_APPS.map((a) => {
+        const buckets = categoriesOf(rows, a),
+          counts = bucketCounts(rows, "feature_category", buckets, a);
+        return [a, new Map(buckets.map((bucket, i) => [bucket, counts[i]!]))];
+      }),
+    ),
+    kinds = [...new Set([...EXPANDED.feature_category!, ...BUILTIN_APPS.flatMap((a) => [...work[a]!.keys()])])];
   return (
     <>
       <PageLevel level="detailed" />
@@ -174,11 +184,11 @@ function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
             label="What people work on"
             column="Work"
             apps={BUILTIN_APPS}
-            rows={EXPANDED.feature_category!.map((id) => ({ id, name: capitalize(id) }))}
+            rows={kinds.map((id) => ({ id, name: bucketLabel("feature_category", id) }))}
             of={(a, bucket) => {
-              const counts = categories[a]!,
-                all = sum(counts);
-              return all && categoriesOf(a).includes(bucket) ? counts[EXPANDED.feature_category!.indexOf(bucket)]! / all : null;
+              const all = sum([...work[a]!.values()]),
+                count = work[a]!.get(bucket);
+              return all && count !== undefined ? count / all : null;
             }}
           />
         </Panel>
@@ -233,7 +243,7 @@ function AppUsage({ data, app }: { data: Loaded; app: BuiltinApp }) {
     value: r.count,
     title: r.bucket,
   }));
-  const categories = categoriesOf(app),
+  const categories = categoriesOf(rows, app),
     categoryCounts = bucketCounts(rows, "feature_category", categories, app),
     parts = sends("part_count") && (
       <Shares title="Parts per saved model" noun="saves" labels={["0", "1", "2–10", "11–100", "101+"]} values={bucketCounts(rows, "part_count", PARTS, app)} />

@@ -39,6 +39,8 @@ export function demoLink(now: Date): AppLink {
     seen: `${now.toISOString().slice(0, 13)}:00:00Z`,
     unseen: true,
     warnings: [],
+    changed: [],
+    full: false,
     name: "OpenLattice3D",
     notice: 3,
     purposes: {
@@ -70,6 +72,7 @@ export function decideLink(link: AppLink | null, { file, allow = {}, leave = {},
     ...link,
     unseen: false,
     warnings: [],
+    changed: [],
     events: link.events.map((e) => ({
       ...e,
       values: e.values.map(({ value, state, count }) => ({

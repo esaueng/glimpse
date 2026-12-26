@@ -21,7 +21,7 @@ type Values = AppLinkEvent["values"];
 const event = (name: string, values: Values, over: Partial<AppLinkEvent> = {}): AppLinkEvent => ({ event: name, purpose: "usage", says: `Sentence of ${name}`, notice: 1, values, ...over }),
   is = (state: Values[number]["state"], value = "none", count = 0) => ({ value, state, count });
 const link = (events: AppLinkEvent[], over: Partial<AppLink> = {}): AppLink => ({
-  file: "abc", seen: new Date().toISOString(), unseen: false, warnings: [], name: "Lattice", notice: 2, purposes: { usage: "What you do." }, never: ["Your models"], events, others: [],
+  file: "abc", seen: new Date().toISOString(), unseen: false, warnings: [], changed: [], full: false, name: "Lattice", notice: 2, purposes: { usage: "What you do." }, never: ["Your models"], events, others: [],
   ...over,
 });
 const app = (link: AppLink | null, over: Partial<AppConfig> = {}): AppConfig => ({
@@ -81,7 +81,7 @@ describe("what is decided", () => {
   });
   it("offers a way back for what is left out, and says what stays of it", () => {
     const out = words(part(link([event("theme", [is("left out", "light", 7), is("left out", "dark")])])));
-    expect(out).toContain("Left out: 1 event Sentence of theme What people use · theme light dark 7 counted in the last 30 days, before it was left out.");
+    expect(out).toContain("Left out: 1 event Sentence of theme What people use · theme light dark 7 counted in the last 30 days.");
     expect(out).toContain("Count it “Sentence of theme”");
     expect(out).toContain("Counted now Nothing yet.");
   });
@@ -97,6 +97,22 @@ describe("what is decided", () => {
     const warnings = ['"size" has another sentence.'];
     expect(words(part(link([], { warnings })))).toContain('without asking people again. Those who said yes read the earlier text. Correct this in the app’s glimpse.json: &quot;size&quot; has another sentence.');
     expect(words(part(link([])))).not.toContain("without asking people again");
+  });
+  it("asks to look through a list that says something else, also while something waits", () => {
+    const events = [event("a", [is("counted")]), event("b", [is("waiting")])],
+      out = words(part(link(events, { changed: ["a"], unseen: true })));
+    expect(out).toContain("These say something else now, and people are asked again: Sentence of a a Looks right");
+    expect(out).not.toContain("Nothing in it waits");
+    expect(part(link(events, { warnings: ["x"] }))).toContain("Looks right");
+  });
+  it("says that an event which waits has an earlier form that counts", () => {
+    const list = [event("a", [is("waiting")])];
+    expect(words(part(link(list, { others: ["a"] })))).toContain("An earlier form of this event was approved, and still counts from older versions of the app.");
+    expect(words(part(link(list)))).not.toContain("earlier form");
+  });
+  it("says that the daily limit is reached", () => {
+    expect(words(part(link([], { full: true })))).toContain("reached today’s limit of 20,000 counts.");
+    expect(words(part(link([])))).not.toContain("today’s limit");
   });
   it("asks to look through a new version only when nothing waits", () => {
     expect(part(link([event("a", [is("counted")])], { unseen: true }))).toContain("Looks right");

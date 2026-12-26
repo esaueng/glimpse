@@ -1,13 +1,11 @@
 // What an app counts with @esaueng/glimpse. The app sends its list of events (its glimpse.json) and
 // how often they happened, and a person decides about each value. Only what is approved is stored, in
 // the same daily totals as before. Decision record: docs/decisions/0004-apps-ask-and-a-person-approves.md
-import { compare, EVENT, MAX_COUNT, MAX_ITEMS, parseFile, problem, PURPOSES, ruleOf, VALUE, valuesOf, type Purpose } from "../packages/glimpse/src/file";
-import type { AppLink } from "./analytics/contract";
+import { compare, EVENT, MAX_COUNT, MAX_ITEMS, parseFile, problem, PURPOSES, reworded, ruleOf, VALUE, valuesOf, type GlimpseFile, type Purpose } from "../packages/glimpse/src/file";
+import { APP_DAILY_LIMIT, type AppLink } from "./analytics/contract";
 import { DAY, isoDay } from "./dates";
 import { missingMigrations } from "./migrations";
 
-/** Optional totals of one app and UTC day. Stops a runaway or a misused app, not a person. */
-export const DAILY_LIMIT = 20_000;
 /** For the older record() call, which does not name a purpose. ?2 app, ?4 event, ?5 value. */
 export const APPROVED = "EXISTS (SELECT 1 FROM approvals WHERE app=?2 AND event=?4 AND value=?5 AND allowed=1)";
 export const noApprovals = (error: unknown) => /no such table: approvals/i.test(String(error));
@@ -44,7 +42,7 @@ export async function send(db: D1Database, app: string, items: unknown, now = ne
       WHERE (SELECT COALESCE(SUM(count),0) FROM daily_counts WHERE day=?1 AND app=?2 AND level='optional') < ?4
       ON CONFLICT(day,app,level,event,bucket) DO UPDATE SET count=count+excluded.count`,
     )
-    .bind(isoDay(now), app, JSON.stringify(items), DAILY_LIMIT)
+    .bind(isoDay(now), app, JSON.stringify(items), APP_DAILY_LIMIT)
     .run();
 }
 
@@ -61,25 +59,34 @@ export async function propose(db: D1Database, app: string, value: unknown, now =
   if (wrong) throw new Error(`Invalid glimpse.json. ${wrong}`);
   if ((file as { app: string }).app !== app) throw new Error(`This glimpse.json is not of ${app}`);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(file))),
-    hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    // No finer: the message of one person with a yes brings the list.
+    hour = `${now.toISOString().slice(0, 13)}:00:00Z`;
   await db
     .prepare(
       `INSERT INTO app_files(app,hash,first_seen,last_seen,body) VALUES(?,?,?,?,?)
       ON CONFLICT(app,hash) DO UPDATE SET last_seen=excluded.last_seen WHERE excluded.last_seen>last_seen`,
     )
-    .bind(app, hash, now.toISOString(), `${now.toISOString().slice(0, 13)}:00:00Z`, body)
+    .bind(app, hash, hour, hour, body)
     .run();
 }
 
 type FileRow = { app: string; hash: string; last_seen: string; reviewed_at: string | null; body: string };
 type Decision = { app: string; event: string; value: string; purpose: Purpose; allowed: number };
-type Count = { app: string; event: string; value: string; count: number };
+type Count = { app: string; event: string; value: string; count: number; today: number };
 
 // Of each app the version in use, which is the last one here, and the one somebody looked at last.
 const FILES = `SELECT f.app, f.hash, f.last_seen, f.reviewed_at, f.body FROM apps a CROSS JOIN app_files f ON f.app=a.id AND f.hash IN (
-    (SELECT hash FROM app_files WHERE app=a.id ORDER BY last_seen DESC, first_seen DESC LIMIT 1),
+    (SELECT hash FROM app_files WHERE app=a.id ORDER BY last_seen DESC, rowid DESC LIMIT 1),
     (SELECT hash FROM app_files WHERE app=a.id AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1))
-  WHERE ?1 IS NULL OR a.id=?1 ORDER BY f.last_seen, f.first_seen`;
+  WHERE ?1 IS NULL OR a.id=?1 ORDER BY f.last_seen, f.rowid`;
+
+/** What is different from the version that somebody looked at last, apart from new events and values. */
+function news(before: GlimpseFile | null, file: GlimpseFile): Pick<AppLink, "warnings" | "changed"> {
+  if (!before) return { warnings: [], changed: [] };
+  // Where people are not asked again, a warning names it already.
+  return { warnings: compare(before, file), changed: reworded(before, file).filter((event) => file.events[event]!.notice > before.notice) };
+}
 
 /** What each app (or only `id`) says it counts, with the decisions about it. Apps that sent no list are not in it. */
 export async function links(db: D1Database, id: string | null, now: Date): Promise<Map<string, AppLink>> {
@@ -90,10 +97,10 @@ export async function links(db: D1Database, id: string | null, now: Date): Promi
       db.prepare("SELECT app, event, value, purpose, allowed FROM approvals WHERE ?1 IS NULL OR app=?1").bind(id),
       db
         .prepare(
-          `SELECT app, event, bucket AS value, SUM(count) AS count FROM daily_counts
+          `SELECT app, event, bucket AS value, SUM(count) AS count, SUM(CASE WHEN day=?3 THEN count ELSE 0 END) AS today FROM daily_counts
           WHERE day>=?2 AND level='optional' AND app IN (SELECT app FROM app_files WHERE ?1 IS NULL OR app=?1) GROUP BY app, event, bucket`,
         )
-        .bind(id, isoDay(new Date(now.getTime() - 29 * DAY))),
+        .bind(id, isoDay(new Date(now.getTime() - 29 * DAY)), isoDay(now)),
     ])) as [D1Result<FileRow>, D1Result<Decision>, D1Result<Count>],
     decided = new Map(decisions.results.map((d) => [key(d.app, d.event, d.value, d.purpose), d.allowed])),
     counted = new Map(counts.results.map((c) => [key(c.app, c.event, c.value), c.count]));
@@ -128,7 +135,8 @@ export async function links(db: D1Database, id: string | null, now: Date): Promi
       file: current.hash,
       seen: current.last_seen,
       unseen: current.reviewed_at === null,
-      warnings: before ? compare(before, file) : [],
+      ...news(before, file),
+      full: counts.results.reduce((n, c) => n + (c.app === app ? c.today : 0), 0) >= APP_DAILY_LIMIT,
       name: file.name,
       notice: file.notice,
       purposes: file.purposes,
@@ -155,7 +163,10 @@ function names(given: unknown): string[] {
   return given as string[];
 }
 
-/** Saves a LinkDecision, all of it or nothing. An empty one says that the list looks right. */
+/**
+ * Saves a LinkDecision, all of it or nothing. An empty one says that the list looks right. Any other
+ * says so only where nothing else is to be looked at, so that a warning does not go away unread.
+ */
 export async function decide(db: D1Database, app: string, decision: Record<string, unknown>, now: Date): Promise<void> {
   const { file: hash, allow = {}, leave = {}, stop = [], erase = [], ...other } = decision,
     extra = Object.keys(other)[0];
@@ -163,8 +174,12 @@ export async function decide(db: D1Database, app: string, decision: Record<strin
   if (typeof hash !== "string") throw new Refused("Say which version of the list you looked at.");
   const stopped = names(stop),
     erased = names(erase),
-    body = await db.prepare("SELECT body FROM app_files WHERE app=? AND hash=?").bind(app, hash).first<string>("body"),
-    file = body === null ? null : parseFile(JSON.parse(body));
+    { results } = await db
+      .prepare("SELECT hash, body FROM app_files WHERE app=?1 AND (hash=?2 OR hash=(SELECT hash FROM app_files WHERE app=?1 AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1))")
+      .bind(app, hash)
+      .all<{ hash: string; body: string }>(),
+    stored = (body: string | undefined) => (body === undefined ? null : parseFile(JSON.parse(body))),
+    file = stored(results.find((r) => r.hash === hash)?.body);
   if (!file) throw new Refused("Glimpse does not have this version of the app's list. Reload the page and try again.", 409);
   const pairs = new Map<string, readonly [event: string, value: string, purpose: Purpose, allowed: 0 | 1]>();
   for (const [given, allowed] of [[allow, 1], [leave, 0]] as const) {
@@ -181,7 +196,9 @@ export async function decide(db: D1Database, app: string, decision: Record<strin
       }
     }
   }
-  const at = now.toISOString(),
+  const { warnings, changed } = news(stored(results.find((r) => r.hash !== hash)?.body), file),
+    looked = !(pairs.size || stopped.length || erased.length) || !(warnings.length || changed.length),
+    at = now.toISOString(),
     inList = "event IN (SELECT value FROM json_each(?2))";
   try {
     await db.batch([
@@ -200,7 +217,7 @@ export async function decide(db: D1Database, app: string, decision: Record<strin
             db.prepare(`DELETE FROM daily_counts WHERE app=?1 AND level='optional' AND ${inList}`).bind(app, JSON.stringify(erased)),
           ]
         : []),
-      db.prepare("UPDATE app_files SET reviewed_at=?3 WHERE app=?1 AND hash=?2").bind(app, hash, at),
+      ...(looked ? [db.prepare("UPDATE app_files SET reviewed_at=?3 WHERE app=?1 AND hash=?2").bind(app, hash, at)] : []),
     ]);
   } catch (error) {
     if (/malformed JSON/i.test(String(error))) throw new Refused("Stop an event before you delete its totals.");

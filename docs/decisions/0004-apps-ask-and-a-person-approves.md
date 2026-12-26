@@ -45,7 +45,8 @@ How this is built:
 ## What this does not do
 
 - **It does not prove a yes.** Glimpse sees a message from the app's server, not the person. Someone who writes their own messages
-  can add allowed values. A daily limit and the app's rate limit keep the damage small.
+  can add allowed values. Each app can have 20,000 counts in a UTC day. That keeps a flood out of the totals, but about 30 made-up messages with everything in
+  them reach it, and real counts are then lost for the rest of the day. The Apps page says so.
 - **It does not judge a sentence.** The code can guarantee that nothing unlisted is stored. Whether "What you
   export" is an honest description stays the decision of the person who approves.
 - **It does not take anything back.** A total does not know who added to it. The card says so before the yes.
@@ -68,6 +69,7 @@ How this is built:
 
 - Adding an event is one change in the app, one deployment and one click in Glimpse, and it counts for each person after their next yes.
 - A forgotten click delays data. The Apps page shows what waits.
+- A sentence that changed without a new question stays on the Apps page as a warning until a person presses "Looks right". Deciding about something else does not remove it.
 - Counts are sent together about two seconds after the first. A page that crashes within that time loses them. Before, more than four
   at once were lost, so some totals of OpenLattice3D may rise on the day it moves.
 - A message can carry several counts at once, in alphabetical order. Glimpse adds each to its own total and stores no link between them.

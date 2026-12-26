@@ -2,7 +2,7 @@
 -- Additive: the totals stay in daily_counts, and no earlier table or row is changed.
 
 -- Every version of an app's glimpse.json that it has sent. hash is the SHA-256 of the file with its
--- keys in order. last_seen is an hour. reviewed_at is NULL until a person has looked at the version.
+-- keys in order. first_seen and last_seen are hours. reviewed_at is NULL until a person has looked at it.
 -- body is last, so that reading the times does not read the texts.
 CREATE TABLE app_files (
   app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,

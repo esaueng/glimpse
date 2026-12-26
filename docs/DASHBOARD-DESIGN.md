@@ -212,7 +212,10 @@ app it shows only what applies to it: no N/A tiles, no panels about others.
 - Apps: one line per app with hostname, what it sends and when a page was last
   counted, opening in place to four parts: what it sends, with a review before
   anything new is counted; install code, Content Security Policy and words for
-  visitors; what was not counted and why; settings, key replacement and deletion. "Add
+  visitors; what was not counted and why; settings, key replacement and deletion. An app that lists its own events
+  has a fifth part, "From the app itself": what waits for approval, what is counted, and what people are told. It opens
+  first while something needs a person, and its row then says "3 to approve". A decision always belongs to the version of the list
+  that is on the screen: when a newer one arrives, the buttons go until the person has said that they look at it. "Add
   app" is in this page's header. It asks for a website address, a name and a preset, then
   shows the snippet and checks for the first visit every 5 seconds while the tab
   is visible, for at most 10 minutes. Deleting removes the app's totals and

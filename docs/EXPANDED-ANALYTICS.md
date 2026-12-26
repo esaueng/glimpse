@@ -52,7 +52,10 @@ from the apps whose scope includes it (`expandedMetric` in
   else: no cloud statuses, transfers, cloud-save, mesh or solver timings, solver
   backend, part counts, CAD operations or census. Its v1 events are unchanged.
 
-Local reports apply the same scope to their `app`.
+This is `record()`. With migration `0012`, what counts for OpenLattice3D is what a person approved on the Apps page, and its new version sends through
+`send()` ([ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md)).
+
+Local reports apply the same scope to their `app`, except OpenLattice3D's: there, every row with a well-formed name is shown.
 
 ### Snapshot contract
 
@@ -81,7 +84,7 @@ Browser analytics is app-local, off until fresh affirmative consent, suppressed
 by DNT/GPC, and rechecked before every send. Withdrawal aborts pending sends and
 clears this page's in-memory diagnostic counts. Accepted aggregates cannot be
 attributed back to remove one person's contribution. Other live tabs clear their
-counts on the storage event. No optional queues/retries or persistent report data.
+counts on the storage event. No retries or persistent report data. OpenLattice3D's version with the package collects counts for about two seconds; the others have no queue.
 
 OpenZCAD's **separate account permission** covers numeric account/storage totals
 across devices for 30 days. It lives alongside the existing account inside
@@ -104,7 +107,8 @@ it through their chosen support channel. There is no automatic report upload,
 ID, session, event order, device fingerprint, free-text description or timestamp.
 The owner opens reports **locally** in the protected dashboard; strict validation
 rejects extra fields, duplicate rows and oversized files. A row whose event or
-value this version does not know is left out and counted; its text is not shown. Reports
+value this version does not know is left out and counted; its text is not shown. For
+OpenLattice3D every row with a well-formed name is shown, because its own list decides. Reports
 are not imported into the aggregate database and disappear on reload/clear.
 
 ## Rollout order and verification boundary

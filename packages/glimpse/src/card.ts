@@ -26,7 +26,7 @@ const colours = (...[background, text, muted, line, button, accent]: string[]) =
 @media (prefers-color-scheme: dark) { .auto { ${DARK} } }
 * { box-sizing: border-box }
 .card { display: flex; flex-direction: column; width: 36em; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); padding: 0; overflow: hidden; font: .9375em/1.45 system-ui, sans-serif; color: var(--text); background: var(--background); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 34px #0a122233; overflow-wrap: anywhere }
-.asking { max-height: min(44em, calc(100dvh - 24px)); position: fixed; z-index: 2147483647; bottom: max(12px, env(safe-area-inset-bottom)); width: 26em }
+.asking { position: fixed; z-index: var(--glimpse-layer, 2147483647); bottom: var(--glimpse-bottom, max(12px, env(safe-area-inset-bottom))); width: 26em; max-height: min(44em, calc(100dvh - var(--glimpse-top, 12px) - var(--glimpse-bottom, 12px))) }
 .left { left: max(12px, env(safe-area-inset-left)) }
 .right { right: max(12px, env(safe-area-inset-right)) }
 .wait { opacity: 0; pointer-events: none }
@@ -130,20 +130,30 @@ function show(glimpse: Glimpse, { theme = "auto", side = "right" }: CardOptions,
     answers = element("div", { class: "buttons" }),
     card = element(asking ? "div" : "dialog", { class: `card ${theme}${asking ? ` asking wait ${side}` : ""}`, "aria-labelledby": "title", ...(asking && { role: "dialog" }) }, intro, body, element("div", { class: "foot" }, note, answers));
   let ticks: HTMLInputElement[] = [],
+    /** The last day of the answer that is on the card. */
+    shown: string | undefined,
     back: HTMLElement | null = null;
 
   const say = (text: string) => (note.textContent = text),
+    saved = (more = "") => say(`${glimpse.stored ? "Saved." : "This holds until you close this page."}${more}`),
+    /** Only what a person had in front of them: an answer that ended since then does not count as given. */
+    current = () => {
+      if (glimpse.choice()?.until === shown) return true;
+      fill();
+      return false;
+    },
     /** For the buttons that need a tick. */
     save = (no: string) => {
+      if (!current()) return;
       const chosen = ticks.filter((tick) => tick.checked).map((tick) => tick.value as Purpose);
       if (!chosen.length) return say(`Tick at least one, or choose ${no}.`);
       glimpse.choose(chosen);
-      say("Saved.");
+      saved();
     },
-    stop: Button = ["Stop sharing", () => (glimpse.choose([]), say("Saved. Nothing more is sent."))],
+    stop: Button = ["Stop sharing", () => (glimpse.choose([]), saved(" Nothing more is sent."))],
     more = (): Button[] => [
-      ["Yes, these too", () => (glimpse.agree(), say("Saved."))],
-      ...(glimpse.state() === "update" ? [["No, keep it as it is", () => (glimpse.keep(), say("Saved. What you share stays as it is."))] as Button] : []),
+      ["Yes, these too", () => void (current() && (glimpse.agree(), saved()))],
+      ...(glimpse.state() === "update" ? [["No, keep it as it is", () => void (current() && (glimpse.keep(), saved(" What you share stays as it is.")))] as Button] : []),
     ],
     neverList = () => element("ul", {}, ...file.never.map((line) => element("li", {}, line))),
     never = () => element("details", { open: !asking }, element("summary", {}, "What is never sent"), neverList()),
@@ -212,6 +222,7 @@ function show(glimpse: Glimpse, { theme = "auto", side = "right" }: CardOptions,
         pending = glimpse.pending(),
         texts: string[] = [],
         had = root.activeElement;
+      shown = choice?.until;
       // An answer closes the question, unless there is something to add.
       if (asking && (blocked || (!asks(glimpse) && stored))) return close();
 
@@ -222,7 +233,7 @@ function show(glimpse: Glimpse, { theme = "auto", side = "right" }: CardOptions,
       else if (asking) texts.push(state === "update" ? "You already share something. You have not said yes to this:" : "Thank you.");
       else texts.push(`${blocked ? "What you chose is ticked." : "You share what is ticked."}${stored ? ` This holds until ${until}.${blocked ? "" : " After that, nothing is sent until you say yes again."}` : ""}`);
       if (!stored)
-        texts.push(`Your browser does not store this choice, so it ends with this page.${state === "no" ? " If you said yes here before, that yes can come back. To prevent that, delete the data of this website in your browser." : ""}`);
+        texts.push(`Your browser does not store this choice, so it counts only in this tab and ends with this page.${state === "no" ? " If you said yes here before, that yes can come back. To prevent that, delete the data of this website in your browser." : ""}`);
 
       title.textContent = !asking ? `What you share with ${file.name}` : state === "ask" ? `Help develop ${file.name}` : state === "update" ? `Share more with ${file.name}?` : "Your choice";
       lead.replaceChildren(...texts.map((text) => element("p", {}, text)));
@@ -230,7 +241,7 @@ function show(glimpse: Glimpse, { theme = "auto", side = "right" }: CardOptions,
       if (asking) {
         const [parts, choices]: [Child[], Button[]] =
           state === "ask"
-            ? [[purposes({}, []), everything(), about(kept)], [["Yes, share these", () => save("No")], ["No", () => glimpse.choose([])]]]
+            ? [[purposes({}, []), everything(), about(kept)], [["Yes, share these", () => save("No")], ["No", stop[1]]]]
             : state === "update"
               ? [[sentences(glimpse, pending), never(), about(`What you share stays as you chose it until ${until}.`)], [...more(), stop]]
               : [[], [["Close", close]]];

@@ -85,14 +85,20 @@ export interface AppLink {
   unseen: boolean;
   /** Against the version somebody last looked at: what it says differently without asking people again. */
   warnings: string[];
+  /** Events that say something else than in that version, and for which people are asked again. */
+  changed: string[];
+  /** Today's daily limit is reached, so nothing more of this app is counted before midnight UTC. */
+  full: boolean;
   name: string;
   notice: number;
   purposes: Partial<Record<Purpose, string>>;
   never: readonly string[];
   events: AppLinkEvent[];
-  /** Approved, but not in this version of the list. An older version of the app may still send them. */
+  /** Approved, but not in the form that this version of the list has. An older version of the app may still send them. */
   others: string[];
 }
+/** Optional totals of one app and UTC day. Stops a runaway or a misused app, not a person. */
+export const APP_DAILY_LIMIT = 20_000;
 export interface AppLinkEvent {
   event: string;
   purpose: Purpose;

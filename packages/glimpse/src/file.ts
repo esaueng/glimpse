@@ -148,6 +148,8 @@ export function valueOf(rule: EventRule, value?: string | number): string | null
 export const purposesOf = (file: GlimpseFile, notice = Infinity): Purpose[] =>
   PURPOSES.filter((purpose) => Object.values(file.events).some((rule) => rule.purpose === purpose && rule.notice <= notice));
 
+const ALONE = " This alone asks nobody again: if it changes what people agreed to, give the events it is about that notice too.";
+
 /**
  * What a new version of the file may not do without asking people again: their yes was to what the
  * old one said. Values that join a list under an unchanged sentence are left to the person who
@@ -161,25 +163,28 @@ export function compare(before: GlimpseFile, after: GlimpseFile): string[] {
   if (after.notice < before.notice) found.push(`The notice of the file was ${before.notice} and is now ${after.notice}. It can only go up.`);
   for (const [name, rule] of Object.entries(after.events)) {
     const old = ruleOf(before, name),
-      changed = !old
-        ? "is new"
-        : old.purpose !== rule.purpose
-          ? "has another purpose"
-          : old.says !== rule.says
-            ? "has another sentence"
-            : JSON.stringify(limits(old)) !== JSON.stringify(limits(rule)) || (!hasValues(old) && hasValues(rule))
-              ? "has other ranges or values"
-              : null;
+      changed = old ? difference(old, rule) : "is new";
     if (changed && rule.notice <= before.notice) again(`"${name}" ${changed}`);
     else if (!changed && rule.notice < old!.notice) found.push(`"${name}" had notice ${old!.notice} and now has ${rule.notice}. It can only go up.`);
   }
   if (after.notice <= before.notice) {
     for (const purpose of PURPOSES)
       if (before.purposes[purpose] !== undefined && after.purposes[purpose] !== undefined && before.purposes[purpose] !== after.purposes[purpose])
-        found.push(`The text for "${purpose}" changed. Use notice ${next} for the file.`);
-    for (const line of before.never) if (!after.never.includes(line)) found.push(`"${line}" is no longer among what is never sent. Use notice ${next} for the file.`);
+        found.push(`The text for "${purpose}" changed. Use notice ${next} for the file.${ALONE}`);
+    for (const line of before.never) if (!after.never.includes(line)) found.push(`"${line}" is no longer among what is never sent. Use notice ${next} for the file.${ALONE}`);
   }
   return found;
+}
+/** The events of both versions that say something else in the new one: another sentence, purpose or ranges. */
+export const reworded = (before: GlimpseFile, after: GlimpseFile): string[] =>
+  Object.entries(after.events).flatMap(([name, rule]) => {
+    const old = ruleOf(before, name);
+    return old && difference(old, rule) ? [name] : [];
+  });
+function difference(old: EventRule, rule: EventRule): string | null {
+  if (old.purpose !== rule.purpose) return "has another purpose";
+  if (old.says !== rule.says) return "has another sentence";
+  return JSON.stringify(limits(old)) !== JSON.stringify(limits(rule)) || (!hasValues(old) && hasValues(rule)) ? "has other ranges or values" : null;
 }
 const hasValues = (rule: EventRule) => !!(rule.values || rule.ranges);
 const limits = (rule: EventRule) => (rule.ranges ? [rule.unit ?? "", ...sorted(rule.ranges)] : null);

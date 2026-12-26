@@ -73,7 +73,7 @@ tag, and the bypass if no app uses it. See [SETUP.md](SETUP.md#way-back).
 - [ ] 2. Approve the sentences and the text of OpenLattice3D's card.
 - [ ] 3. Note a restore point; apply `0012_app_events.sql` to Preview, then to Production.
 - [ ] 4. Merge Glimpse. Check that OpenLattice3D's totals still arrive.
-- [ ] 5. Create the npm account and the organization `esaueng`, publish version 0.1.0, and allow this repository to prepare the next ones.
+- [ ] 5. Create the npm account and the scope `@esaueng`, publish version 0.1.0, and allow this repository to prepare the next ones.
 - [ ] 6. Merge OpenLattice3D's pull request. Check on the live site: nothing is sent before a yes; an earlier yes still counts; Global Privacy Control stops everything.
 - [ ] 7. Look through its list in Glimpse. Stop one event and confirm that its total no longer grows.
 - [ ] 8. From 26 June 2027, or six months after step 6: confirm that people with an earlier yes are asked again.

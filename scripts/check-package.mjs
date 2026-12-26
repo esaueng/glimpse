@@ -65,6 +65,8 @@ try {
     `import { relay } from "@esaueng/glimpse/worker";
     import file from "../glimpse.json";
     import { glimpse } from "./glimpse";
+    import { compare, parseFile, problem } from "@esaueng/glimpse/file";
+    export const checks = [problem(file), compare(parseFile(file)!, parseFile(file)!)];
     glimpse.count("app_opened");
     // @ts-expect-error
     glimpse.count("app_closed");

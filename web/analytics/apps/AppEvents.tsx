@@ -2,7 +2,7 @@
 // decided about it. Nothing of it is stored before it was approved.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { KEPT_DAYS, NONE, PURPOSES, rangesOf } from "../../../packages/glimpse/src/file";
-import type { AppConfig, AppLink, AppLinkEvent, LinkDecision } from "../../../src/analytics/contract";
+import { APP_DAILY_LIMIT, type AppConfig, type AppLink, type AppLinkEvent, type LinkDecision } from "../../../src/analytics/contract";
 import { number } from "../../data";
 import type { AnalyticsClient } from "../client";
 import { Confirm } from "./AppSettings";
@@ -59,9 +59,10 @@ export function AppEvents({
 }) {
   const [busy, setBusy] = useState(""),
     [failed, setFailed] = useState<{ at: string; text: string } | null>(null),
-    [stale, setStale] = useState(false),
+    [refused, setRefused] = useState(false),
+    // The version that a person here has in front of them. A refresh in the background can bring another.
+    [read, setRead] = useState(link.file),
     [done, setDone] = useState(""),
-    erase = useRef<HTMLInputElement>(null),
     newest = useRef<HTMLButtonElement>(null),
     // The button that was pressed goes away with what it was about; this is where focus goes on.
     focus = useRef<string | null>(null),
@@ -72,7 +73,8 @@ export function AppEvents({
     focus.current = null;
     target?.focus();
   });
-  const waiting = waitingEvents(app),
+  const stale = refused || link.file !== read,
+    waiting = waitingEvents(app),
     counted = link.events.filter((e) => valuesIn(e, "counted").length),
     leftOut = link.events.filter((e) => e.values.every((v) => v.state === "left out")),
     /** The next event of a list, or the one before the last. */
@@ -94,7 +96,7 @@ export function AppEvents({
       onChanged(changed);
     } catch (e) {
       if ((e as { status?: unknown }).status === 409) {
-        setStale(true);
+        setRefused(true);
         focus.current = "newest";
       } else setFailed({ at, text: e instanceof Error ? e.message : "The change was not saved. Try again." });
     } finally {
@@ -106,8 +108,15 @@ export function AppEvents({
     setBusy("newest");
     setFailed(null);
     try {
-      onApps(await client.apps());
-      setStale(false);
+      // What a refresh brought is there already; only a refused decision needs another look.
+      let file = link.file;
+      if (refused) {
+        const next = await client.apps();
+        file = next.find((a) => a.id === app.id)?.link?.file ?? file;
+        onApps(next);
+      }
+      setRead(file);
+      setRefused(false);
       setDone("This is the newest version.");
       focus.current = "waiting";
     } catch (e) {
@@ -135,8 +144,8 @@ export function AppEvents({
         about={`counting “${says}”`}
         explanation={`Counting stops with the next message, also from older versions of the app. What was counted stays until it is ${KEPT_DAYS} days old.`}
         button="Stop counting"
-        onConfirm={() => {
-          const gone = !!erase.current?.checked;
+        onConfirm={(chosen) => {
+          const gone = chosen.has("erase");
           return decide(
             `${list}-${event}`,
             { stop: [event], ...(gone && { erase: [event] }) },
@@ -147,7 +156,7 @@ export function AppEvents({
       >
         <div className="review-erase">
           <label>
-            <input ref={erase} type="checkbox" />
+            <input name="erase" type="checkbox" />
             <span>Also delete its totals. This cannot be undone, although a database backup can hold them for up to 30 days.</span>
           </label>
         </div>
@@ -177,11 +186,12 @@ export function AppEvents({
       {stale && (
         <div className="range-notice" role="alert">
           <p>
-            <strong>This list has changed in the meantime.</strong> Your decision was not saved. Load the newest version, then decide again.
+            <strong>This list has changed in the meantime.</strong>{" "}
+            {refused ? "Your decision was not saved. Load the newest version, then decide again." : "What you see below is the newest version. Read it again before you decide."}
             {failed?.at === "newest" && <span className="error-message"> {failed.text}</span>}
           </p>
           <button ref={newest} type="button" aria-disabled={busy ? true : undefined} onClick={() => void loadNewest()}>
-            Load the newest version
+            {refused ? "Load the newest version" : "Decide about this version"}
           </button>
         </div>
       )}
@@ -200,11 +210,32 @@ export function AppEvents({
           </div>
         </div>
       )}
-      {link.unseen && !waiting.length && !stale && (
-        <div className="planned-change">
+      {link.full && (
+        <div className="range-notice">
           <p>
-            <strong>This is a new version of the app’s list.</strong> Nothing in it waits for approval. Look through it below.
+            <strong>{app.name} reached today’s limit of {number(APP_DAILY_LIMIT)} counts.</strong> Nothing more of it is counted before midnight UTC. If
+            this is more than its users can do, someone may be sending made-up messages.
           </p>
+        </div>
+      )}
+      {(link.warnings.length > 0 || link.changed.length > 0 || (link.unseen && !waiting.length)) && !stale && (
+        <div className="planned-change">
+          <div>
+            <p>
+              <strong>This is another version of the app’s list than you last looked at.</strong>{" "}
+              {!waiting.length && "Nothing in it waits for approval. "}
+              {link.changed.length ? "These say something else now, and people are asked again:" : "Look through it below."}
+            </p>
+            {link.changed.length > 0 && (
+              <ul className="plain-list">
+                {link.changed.map((name) => (
+                  <li key={name}>
+                    {link.events.find((e) => e.event === name)?.says} <code>{name}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           {button("seen", "Looks right", () => void decide("seen", {}, "Noted.", "counted"))}
           {failure("seen")}
         </div>
@@ -235,6 +266,9 @@ export function AppEvents({
                 <li key={e.event}>
                   <div className="event-text">
                     {head("waiting", e)}
+                    {link.others.includes(e.event) && (
+                      <p className="small">An earlier form of this event was approved, and still counts from older versions of the app.</p>
+                    )}
                     {already.length > 0 ? (
                       <>
                         <p className="small">
@@ -357,7 +391,7 @@ export function AppEvents({
       {link.others.length > 0 && (
         <section>
           <h4>Only from older versions of the app</h4>
-          <p className="muted small">Approved before, but no longer sent by the newest version. They still count while someone uses an older one.</p>
+          <p className="muted small">Approved before, in a form that the newest version does not send. They still count while someone uses an older one.</p>
           <ul className="event-list with-totals">
             {link.others.map((event) => (
               <li key={event}>
@@ -384,7 +418,7 @@ export function AppEvents({
                     <Values list={valuesIn(e, "left out")} />
                     {total(e) > 0 && (
                       <p className="muted small">
-                        {number(total(e))} counted in the last 30 days, before it was left out. They stay until they are {KEPT_DAYS} days old.
+                        {number(total(e))} counted in the last 30 days. They stay until they are {KEPT_DAYS} days old.
                       </p>
                     )}
                   </div>

@@ -237,10 +237,12 @@ function KindTable({ title, kind, rows, apps }: { title: string; kind: string; r
     </TableScroll>
   );
 }
-const perApp = (rows: Row[], apps: BuiltinApp[], event: string, bucket: string) =>
-  apps.map((app) =>
-    reports(app, event) ? rows.reduce((n, r) => n + (r.app === app && r.event === event && r.bucket === bucket ? r.count : 0), 0) : null,
-  );
+/** Null for an app that cannot send it. An app that lists its own events can send more than the fixed list says. */
+const perApp = (rows: Row[], apps: BuiltinApp[], event: string, bucket?: string) =>
+  apps.map((app) => {
+    const mine = rows.filter((r) => r.app === app && r.event === event && (bucket === undefined || r.bucket === bucket));
+    return mine.length || reports(app, event) ? mine.reduce((n, r) => n + r.count, 0) : null;
+  });
 /** Diagnostic codes received from these apps. */
 export const codeRows = (rows: Row[], apps: BuiltinApp[]): Counted[] =>
   errorCodes(rows).map((c) => ({
@@ -248,7 +250,7 @@ export const codeRows = (rows: Row[], apps: BuiltinApp[]): Counted[] =>
     label: diagnosticLabel(c.event),
     hint: diagnosticHints[c.event as keyof typeof diagnosticHints] ?? c.event,
     total: c.count,
-    by: perApp(rows, apps, c.event, "none"),
+    by: perApp(rows, apps, c.event),
   }));
 /** Failed cloud requests by status, without the statuses that did not occur. */
 export const cloudRows = (rows: Row[], apps: BuiltinApp[]): Counted[] =>

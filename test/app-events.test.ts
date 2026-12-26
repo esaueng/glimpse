@@ -6,8 +6,8 @@ import { build } from "esbuild";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { parseFile, valuesOf, type EventRule, type GlimpseFile } from "../packages/glimpse/src/file";
-import type { AppConfig, AppLink, LinkDecision } from "../src/analytics/contract";
-import { DAILY_LIMIT, decide, links, propose, send } from "../src/events";
+import { APP_DAILY_LIMIT, type AppConfig, type AppLink, type LinkDecision } from "../src/analytics/contract";
+import { decide, links, propose, send } from "../src/events";
 import { applyMigration, applyMigrations, MIGRATION_FILES } from "./d1-migrations";
 
 const MIGRATION = "0012_app_events.sql",
@@ -230,12 +230,17 @@ describe("counting", () => {
   it("stops at the daily limit of the app, and goes on the next day", async () => {
     const add = (app: string, level: string, event: string, count: number) => db.prepare("INSERT INTO daily_counts VALUES(?,?,?,?,'none',?)").bind(today, app, level, event, count).run(),
       one = [["generation_completed", "none", "usage", 1]];
-    await add(APP, "optional", "export_completed", DAILY_LIMIT - 1);
+    await add(APP, "optional", "export_completed", APP_DAILY_LIMIT - 1);
     await add(APP, "basic", "api_request", 1_000_000);
     await add("openfea", "optional", "export_completed", 1_000_000);
     await send(db, APP, one, now);
     await send(db, APP, one, now);
-    expect(await totals()).toEqual({ "export_completed/none": DAILY_LIMIT - 1, "generation_completed/none": 1 });
+    expect(await totals()).toEqual({ "export_completed/none": APP_DAILY_LIMIT - 1, "generation_completed/none": 1 });
+    // The owner sees it, on that day only.
+    await propose(db, APP, lattice, now);
+    expect((await link()).full).toBe(true);
+    expect((await listed()).find((a) => a.id === APP)).toMatchObject({ dailyLimitReached: true });
+    expect((await links(db, APP, later(24))).get(APP)!.full).toBe(false);
     await send(db, APP, one, later(24));
     expect(await all("SELECT day, count FROM daily_counts WHERE event='generation_completed' ORDER BY day")).toEqual([{ day: today, count: 1 }, { day: day(-1), count: 1 }]);
   });
@@ -282,7 +287,7 @@ describe("the app's list", () => {
       await propose(db, APP, lattice, start);
       expect(await all("SELECT count(*) AS n FROM writes")).toEqual([{ n: 2 }]);
       expect(await all("SELECT app, first_seen, last_seen, reviewed_at FROM app_files")).toEqual([
-        { app: APP, first_seen: "2026-12-20T10:05:00.000Z", last_seen: "2026-12-20T11:00:00Z", reviewed_at: null },
+        { app: APP, first_seen: "2026-12-20T10:00:00Z", last_seen: "2026-12-20T11:00:00Z", reviewed_at: null },
       ]);
       const { createHash } = await import("node:crypto"),
         sorted = (v: unknown): unknown => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v);
@@ -367,7 +372,22 @@ describe("the app's list", () => {
     await propose(db, APP, version({ export_completed: { ...lattice.events.export_completed!, says: "That you saved a file" } }, { notice: 2 }), later(1));
     expect((await link()).warnings).toEqual([expect.stringContaining('"export_completed" has another sentence')]);
     await propose(db, APP, version({ export_completed: { ...lattice.events.export_completed!, says: "That you saved a file", notice: 3 } }), later(2));
-    expect((await link()).warnings).toEqual([]);
+    // People are asked again, and whoever approves should know too.
+    expect(await link()).toMatchObject({ warnings: [], changed: ["export_completed"] });
+  });
+
+  it("keeps a warning until a person says that the list looks right, whatever else is decided", async () => {
+    await propose(db, APP, lattice, now);
+    await save({ file: (await link()).file });
+    const { export_completed, operation_latency } = lattice.events,
+      altered = { slices, export_completed: { ...export_completed!, says: "That you saved a file" }, operation_latency: { ...operation_latency!, unit: "s", notice: 3 } };
+    await propose(db, APP, version(altered), later(1));
+    const { file, warnings } = await link(),
+      still = { unseen: true, warnings, changed: ["operation_latency"] };
+    expect(warnings).toEqual([expect.stringContaining('"export_completed" has another sentence')]);
+    expect((await save({ file, allow: { slices: ["few", "many"] } })).link).toMatchObject(still);
+    expect((await save({ file, stop: ["error_worker"], erase: ["error_worker"] })).link).toMatchObject(still);
+    expect((await save({ file })).link).toMatchObject({ unseen: false, warnings: [], changed: [] });
   });
 
   it("asks again for everything of an event that gets another purpose", async () => {
