@@ -42,10 +42,10 @@ marked **Superseded**.
 | Migration `0010` | Applied through the Cloudflare API after the deployment, Preview at 01:03:43 and Production at 01:03:52, with an entry in `d1_migrations` |
 | State after, both | `openzcad-stable` added as **OpenZCAD Stable**, built-in, amber, without a hostname. `openzcad` renamed to **OpenZCAD Beta**. One row added, one renamed, no issue moved. Nothing new is collected |
 | Signed out | `/`, `/api/apps` and `/api/stats` 403; `/mcp` 401; `/t/script.js` 200, same bytes as the repository |
+| Public demo | Worker `glimpse-demo`, version `17f7398b`, from `c0eba27` (#57), live at 02:31. It replaced `4f8f959c` from `74f21f6`, live at 02:21. Its files 200, same bytes as the build; Cloudflare adds a script to the page, which the demo's policy blocks. `/demo/api/stats` and `/demo/t/script.js` 404, `/demo-other` 403. Opened in Chromium at desktop and phone size. Request logging, on since 22 December, is off again as `wrangler.demo.jsonc` says |
 
 **Not checked:** the dashboard after sign-in, including that Traffic opens for OpenZCAD Stable and that the earlier totals of
-both apps read the same as before. No restore point was noted before the migration. The public demo was not deployed again
-and shows the earlier design.
+both apps read the same as before. No restore point was noted before the migration.
 
 ## Web analytics, rollout — 22 December 2026
 
