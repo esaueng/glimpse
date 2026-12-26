@@ -1,12 +1,5 @@
-import {
-  APP_ID,
-  filterParam,
-  MAX_FILTERS,
-  parseFilter,
-  type Dimension,
-  type Filter,
-} from "../src/analytics/contract";
-import { dateRange, OPENZCAD_CHANNELS, type OpenZCADChannel } from "../src/contract";
+import { APP_ID, filterParams, parseFilters, type Dimension, type Filter } from "../src/analytics/contract";
+import { dateRange } from "../src/contract";
 // Timeframe presets over UTC days. Glimpse stores daily aggregates, so the
 // smallest window is one UTC day and the largest is 90 days.
 export type Preset =
@@ -106,6 +99,13 @@ export function formatRange(from: string, to: string) {
   if (from === to) return day(b, true);
   return `${day(a, a.getUTCFullYear() !== b.getUTCFullYear())} – ${day(b, true)}`;
 }
+/** The same without the year while it is this one, where room is short. */
+export function shortRange(from: string, to: string, now = new Date()) {
+  const year = String(now.getUTCFullYear()),
+    day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  if (!from.startsWith(year) || !to.startsWith(year)) return formatRange(from, to);
+  return from === to ? day(to) : `${day(from)} – ${day(to)}`;
+}
 
 /** Short name for a timeframe: the preset's label, or the dates of a custom range. */
 export const timeframeLabel = (value: Timeframe) =>
@@ -131,9 +131,11 @@ export function customRangeError(from: string, to: string, now = new Date()) {
   return "";
 }
 
-export type Scope = { app: string; from: string; to: string; preset?: Preset; channel?: OpenZCADChannel };
+export type Scope = { app: string; from: string; to: string; preset?: Preset };
 /** Query keys the dashboard owns; everything else (utm_*, cf_*) is preserved. */
 const OWN_KEYS = ["app", "range", "from", "to", "level", "view", "channel", "event", "f"];
+/** How one page is being looked at (useQueryParam). They mean nothing on another page. */
+export const VIEW_KEYS = ["sort", "q", "metric", "compare", "status", "category", "severity", "service", "apps"];
 const quote = (value: string) =>
   `“${value.length > 24 ? `${value.slice(0, 24)}…` : value}”`;
 
@@ -141,8 +143,8 @@ export const unknownApp = (app: string) =>
   `The app ${quote(app)} in the link is unknown, so all apps are shown.`;
 
 /**
- * Read the analytics scope from a query string. Only app, range, from and to
- * are considered, so unrelated keys never reset the scope. Anything invalid
+ * Read the analytics scope from a query string. Only app, range, from, to and
+ * the former channel are considered, so unrelated keys never reset the scope. Anything invalid
  * falls back to a safe default and is described in `notice`. Any well-formed app
  * id is accepted here; whether it is registered is only known once apps load.
  */
@@ -153,8 +155,13 @@ export function readScope(
   const query = new URLSearchParams(search),
     notices: string[] = [];
   const rawApp = query.get("app") ?? "all";
-  const app = APP_ID.test(rawApp) ? rawApp : "all";
-  if (app !== rawApp) notices.push(unknownApp(rawApp));
+  // OpenZCAD was one app with a channel before Beta and Stable became two.
+  const app = !APP_ID.test(rawApp)
+    ? "all"
+    : rawApp === "openzcad" && query.get("channel") === "stable"
+      ? "openzcad-stable"
+      : rawApp;
+  if (!APP_ID.test(rawApp)) notices.push(unknownApp(rawApp));
   const fallback = (): Scope => ({ app, ...presetRange("30d", now), preset: "30d" });
   const range = query.get("range"),
     from = query.get("from"),
@@ -181,10 +188,6 @@ export function readScope(
       scope = fallback();
     }
   } else scope = fallback();
-  const rawChannel = query.get("channel");
-  const channel = OPENZCAD_CHANNELS.find((value) => value === rawChannel);
-  if (channel) scope.channel = channel;
-  else if (rawChannel !== null) notices.push("Unknown OpenZCAD channel. Showing beta.");
   return { scope, notice: notices.join(" ") };
 }
 
@@ -193,16 +196,13 @@ export const validScope = (scope: Scope, now = new Date()) =>
   APP_ID.test(scope.app) &&
   dateRange(new URLSearchParams({ from: scope.from, to: scope.to }), now) !== null;
 
-/** Filters from `f=` parameters. Invalid, repeated and surplus ones are dropped and described. */
-export function readFilters(search: string): { filters: Filter[]; notice: string } {
-  const raw = new URLSearchParams(search).getAll("f"),
-    filters: Filter[] = [];
-  for (const value of raw) {
-    const filter = parseFilter(value);
-    if (filter && filters.length < MAX_FILTERS && !filters.some((f) => f.dim === filter.dim))
-      filters.push(filter);
-  }
-  const dropped = raw.length - filters.length;
+/** Filters from `f=` parameters. What cannot be used is dropped and described. */
+export function readFilters(search: string, app = "all"): { filters: Filter[]; notice: string } {
+  const read = parseFilters(new URLSearchParams(search).getAll("f")),
+    // Under one app there is nothing left to choose among apps.
+    filters = read.filters.filter((f) => app === "all" || f.dim !== "app"),
+    count = (list: Filter[]) => list.reduce((n, f) => n + f.values.length, 0),
+    dropped = read.dropped + count(read.filters) - count(filters);
   return {
     filters,
     notice: dropped
@@ -225,7 +225,6 @@ export function scopeSearch(
   event: string | null = null,
 ): string {
   const query = new URLSearchParams({ app: scope.app });
-  if (scope.channel) query.set("channel", scope.channel);
   if (scope.preset) query.set("range", scope.preset);
   else {
     query.set("from", scope.from);
@@ -233,7 +232,7 @@ export function scopeSearch(
   }
   query.set("view", view);
   if (event !== null) query.set("event", event);
-  for (const f of filters) query.append("f", filterParam(f));
+  for (const f of filters) for (const value of filterParams(f)) query.append("f", value);
   for (const [key, value] of new URLSearchParams(current))
     if (!OWN_KEYS.includes(key)) query.append(key, value);
   return `?${query}`;

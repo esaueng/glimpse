@@ -34,11 +34,18 @@ triage issues.
 `get_traffic` and `get_breakdown` take the same scope:
 
 - `app`: an id from `list_apps`, or `all` (default). `get_health`, `get_metrics` and
-  `list_issues` still take only the three built-in apps.
+  `list_issues` take only the built-in apps: `openzcad` (OpenZCAD Beta), `openzcad-stable`
+  (OpenZCAD Stable), `openfea` and `openlattice3d`. There is no channel argument.
 - `days`: the last 1 to 90 UTC days, today included (default 30). One day gives hours.
 - `filters`: exact values that select visits, for example
-  `{"country": "DE", "page": "/pricing"}`. With a `page` filter, pageviews count only that
-  page; with an `event` filter, events count only that event.
+  `{"country": ["DE", "FR"], "page": "/pricing"}`. A list means any of its values; different
+  dimensions must all match. With a `page` filter, pageviews count only those pages; with an
+  `event` filter, events count only those events.
+- `exclude`: the same form, for visits to leave out, for example `{"country": "DE"}`. A visit whose
+  value is unknown stays in. Excluding a `page` or an `event` leaves out every visit that has it.
+
+A dimension goes in `filters` or in `exclude`, not both. Both together take at most 8 dimensions and 30
+values. The result repeats what was applied, `exclude` only when it was used.
 
 `get_traffic` returns five rows for each top list; `top` changes that (0 leaves the lists
 out, 9 is the most). `get_breakdown` needs a `dimension` and returns up to 200 rows.
@@ -61,7 +68,10 @@ dashboard. Counts do include visits from people who opted in. There is no minimu
 small app, or with several filters, a row can describe a single visitor.
 
 If migration `0008_web_analytics.sql` or `0009_first_visit.sql` is not applied, these three tools return
-"Database migration pending" and the others keep working.
+"Database migration pending" and the others keep working. Until `0010_openzcad_stable_app.sql` is
+applied, `get_traffic` and `get_breakdown` answer the same for `openzcad-stable` only, and `list_apps` leaves it out.
+If a migration that `get_health` or `get_metrics` reads is missing, they still answer and name it in
+`pendingMigrations`: the numbers that need it are missing, not zero.
 
 ### Issues
 

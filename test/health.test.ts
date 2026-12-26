@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { App, Row } from "../src/contract";
+import { BUILTIN_APPS, type BuiltinApp, type Row } from "../src/contract";
 import type { Loaded } from "../web/data";
-import { appHealth, attention } from "../web/health";
+import { appHealth, attention, statusReason, type AppHealth } from "../web/health";
 
 const from = "2026-11-01",
   to = "2026-11-07";
-const row = (day: string, app: App, event: string, count: number, bucket = "none"): Row => ({
+const row = (day: string, app: BuiltinApp, event: string, count: number, bucket = "none"): Row => ({
   day,
   app,
   level: event.startsWith("api_") ? "basic" : "optional",
@@ -24,7 +24,7 @@ function loaded(basic: Row[], optional: Row[] = []): Loaded {
   return { basic: stats(basic, "basic"), optional: stats(optional, "optional") };
 }
 /** 1,000 requests a day, all under 100 ms, with the given errors per day. */
-const traffic = (app: App, errors: number[] = days.map(() => 0)) =>
+const traffic = (app: BuiltinApp, errors: number[] = days.map(() => 0)) =>
   days.flatMap((day, i) => [
     row(day, app, "api_request", 1000),
     row(day, app, "api_latency", 1000, "lt_100ms"),
@@ -50,10 +50,22 @@ describe("appHealth", () => {
     expect(h.slowShare).toBeCloseTo(800 / 7800);
     expect(h.status).toBe("degraded");
   });
+  it("says why an app is not healthy, with the limit it crossed", () => {
+    const reason = (h: Partial<AppHealth>) => statusReason({ errorRate: 0, slowShare: 0, ...h } as AppHealth);
+    expect(reason({ status: "healthy" })).toBe("");
+    expect(reason({ status: "idle", errorRate: null, slowShare: null })).toBe("No API requests in this range.");
+    expect(reason({ status: "failing", errorRate: 0.07 })).toBe("5% or more of requests failed.");
+    expect(reason({ status: "degraded", errorRate: 0.02, slowShare: 0.3 })).toBe("1% or more of requests failed.");
+    expect(reason({ status: "degraded", slowShare: 0.3 })).toBe("10% or more of requests took over 1 s.");
+    // Within both limits only an open critical issue makes an app degraded.
+    expect(reason({ status: "degraded", errorRate: 0.001 })).toBe("A critical issue is open.");
+  });
   it("counts only the requested app", () => {
     const data = loaded([...traffic("openzcad", days.map(() => 100)), ...traffic("openfea")]);
     expect(appHealth(data, "openfea").status).toBe("healthy");
     expect(appHealth(data, "openzcad").status).toBe("failing");
+    // The stable release is not the beta.
+    expect(appHealth(data, "openzcad-stable").status).toBe("idle");
   });
 });
 
@@ -88,9 +100,20 @@ describe("attention", () => {
     expect(fails(2, 2)).toEqual([]);
     expect(fails(1, 99)).toEqual([]);
   });
+  it("names the apps behind a diagnostic only where that says something", () => {
+    const rows = BUILTIN_APPS.map((app) => row(to, app, "error_import", 4)),
+      detail = (from: typeof rows, scope: string) => attention(loaded([], from), scope).find((i) => i.id === "code:error_import")!.detail;
+    expect(detail(rows, "all")).toBe("16 reports · all apps · opted-in users");
+    expect(detail(rows.slice(0, 2), "all")).toBe("8 reports · OpenZCAD Beta, OpenZCAD Stable · opted-in users");
+    expect(detail(rows, "openfea")).toBe("4 reports · opted-in users");
+  });
   it("notes apps with no requests and ignores apps outside the scope", () => {
     const data = loaded(traffic("openzcad"));
-    expect(attention(data, "all").map((i) => i.id)).toEqual(["openfea:idle", "openlattice3d:idle"]);
+    expect(attention(data, "all").map((i) => i.id)).toEqual([
+      "openzcad-stable:idle",
+      "openfea:idle",
+      "openlattice3d:idle",
+    ]);
     expect(attention(data, "openzcad")).toEqual([]);
   });
 });

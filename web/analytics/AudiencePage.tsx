@@ -4,10 +4,12 @@ import { useState } from "react";
 import { DETAILED_RETENTION_DAYS, type AppConfig, type Audience, type Journey } from "../../src/analytics/contract";
 import { DAY, isoDay } from "../../src/dates";
 import { number } from "../data";
+import { focusFilters } from "../filters";
 import { useLoader } from "../hooks";
+import { SortHeader, sortRows, useLocalSort } from "../table";
 import { AppSwatch, Skeleton } from "../ui";
 import { countryName, duration, oneDecimal, plural, pointLabel, share } from "./format";
-import { EmptyState, failure, LiveNow, LoadError, Metrics, mixesApps, RankCard, SetUp, Toolbar, useFirstArrival, useLive, useQuery, useStatus } from "./parts";
+import { EmptyState, failure, isDetailed, PageInfo, LoadError, Metrics, mixesApps, RankCard, SetUp, useFirstArrival, useLive, useQuery, useStatus } from "./parts";
 import type { AnalyticsPageProps } from "./props";
 import { inScope } from "./EventsPage";
 
@@ -96,11 +98,11 @@ const time = (iso: string) => iso.slice(11, 19),
 /** Seconds since the visit started, as "+1m 05s". */
 const offset = (from: string, at: string) => `+${duration(Math.max(0, (Date.parse(at) - Date.parse(from)) / 1000))}`;
 
-function JourneyRow({ journey: j, apps, showApp }: { journey: Journey; apps: AppConfig[]; showApp: boolean }) {
-  const app = apps.find((a) => a.id === j.app),
-    pages = j.steps.filter((s) => s.name === "pageview").length,
-    events = j.steps.length - pages,
-    entry = j.steps.find((s) => s.path)?.path;
+const entryOf = (j: Journey) => j.steps.find((s) => s.path)?.path ?? null;
+
+function JourneyRow({ journey: j, app }: { journey: Journey; /** Given where visits of several apps are listed. */ app?: AppConfig }) {
+  const pages = j.steps.filter((s) => s.name === "pageview").length,
+    events = j.steps.length - pages;
   return (
     <li>
       <details>
@@ -109,16 +111,16 @@ function JourneyRow({ journey: j, apps, showApp }: { journey: Journey; apps: App
             <path d="m9 6 6 6-6 6" />
           </svg>
           <span className="an-journey-who">
-            {showApp && app && (
+            {app && (
               <span className="an-app-name small">
                 <AppSwatch app={app} />
                 {app.name}
               </span>
             )}
-            <span className="an-journey-path">{entry ?? "No pages"}</span>
+            <span className="an-journey-path">{entryOf(j) ?? "No pages"}</span>
           </span>
           <span className="an-journey-what muted">
-            {[plural(pages, "page"), events > 0 && plural(events, "event"), duration(j.duration)].filter(Boolean).join(" · ")}
+            {[duration(j.duration), plural(pages, "page"), events > 0 && plural(events, "event")].filter(Boolean).join(" · ")}
           </span>
           <span className="an-journey-from muted">
             {[j.source, j.country && countryName(j.country)].filter(Boolean).join(" · ")}
@@ -159,14 +161,67 @@ function JourneyRow({ journey: j, apps, showApp }: { journey: Journey; apps: App
   );
 }
 
+const SHOWN = 10;
+/** The newest opted-in visits, step by step. */
+function Journeys({ journeys, apps, mixed }: { journeys: Journey[]; apps: AppConfig[]; /** Visits of several apps. */ mixed: boolean }) {
+  const [all, setAll] = useState(false),
+    [sort, setSort] = useLocalSort({ key: "started", dir: "desc" }),
+    appOf = (j: Journey) => (mixed ? apps.find((a) => a.id === j.app) : undefined),
+    rows = sortRows(journeys, sort, {
+      entry: (j) => [appOf(j)?.name, entryOf(j)].filter(Boolean).join(" ") || null,
+      length: (j) => j.duration,
+      source: (j) => j.source,
+      started: (j) => Date.parse(j.started),
+    }),
+    column = { as: "span" as const, sort, onSort: setSort };
+  return (
+    <section className="panel an-card">
+      <div className="an-card-head">
+        <h2>Recent visits</h2>
+        {journeys.length > 0 && <span className="muted small">The newest {number(journeys.length)}, times in UTC</span>}
+      </div>
+      {journeys.length ? (
+        <>
+          <div className="an-journeys-head" role="group" aria-label="Order of the visits">
+            <SortHeader id="entry" {...column}>
+              {mixed ? "App and first page" : "First page"}
+            </SortHeader>
+            <SortHeader id="length" {...column} first="desc">
+              Length
+            </SortHeader>
+            <SortHeader id="source" {...column}>
+              Source
+            </SortHeader>
+            <SortHeader id="started" {...column} numeric>
+              Started
+            </SortHeader>
+          </div>
+          <ul className="an-journeys">
+            {rows.slice(0, all ? undefined : SHOWN).map((j) => (
+              <JourneyRow key={`${j.app}${j.person}${j.started}`} journey={j} app={appOf(j)} />
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="empty">None in this selection.</p>
+      )}
+      {journeys.length > SHOWN && (
+        <div className="an-card-foot">
+          <button type="button" className="link-button" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show ${journeys.length - SHOWN} more`}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AudienceReport({
   data,
   ...props
 }: { data: Audience } & Pick<AnalyticsPageProps, "client" | "apps" | "app" | "filters" | "setFilters">) {
-  const [all, setAll] = useState(false),
-    fresh = data.people - data.returning,
-    // Before the first kept day nothing tells new people from returning ones.
-    known = data.returningKnown !== false,
+  // Before the first kept day nothing tells new people from returning ones.
+  const known = data.returningKnown !== false,
     most = Math.max(1, ...data.frequency.map((f) => f.people)),
     lists: [string, keyof Audience["breakdowns"]][] = [
       ["Languages", "language"],
@@ -176,18 +231,26 @@ export function AudienceReport({
     ];
   return (
     <>
-      <section className="panel an-main compact" aria-label="Opted-in visitors">
+      <section className="panel an-summary" aria-label="Opted-in visitors">
         <Metrics
+          className="small"
           items={[
             { id: "people", label: "People", value: number(data.people), note: "Browsers that opted in" },
-            { id: "new", label: "New", value: known ? number(fresh) : "—", note: known ? `${share(fresh, data.people)} of people` : "Choose a shorter range" },
-            { id: "returning", label: "Returning", value: known ? number(data.returning) : "—", note: known ? "Came before this range too" : `Details are kept ${DETAILED_RETENTION_DAYS} days` },
+            {
+              id: "returning",
+              label: "Returning",
+              value: known ? share(data.returning, data.people) : "—",
+              note: known ? `${number(data.returning)} came before this range` : "Choose a shorter range",
+            },
             { id: "per", label: "Visits per person", value: oneDecimal(data.people ? data.visits / data.people : null), note: plural(data.visits, "visit") },
-            { id: "share", label: "Share of all visits", value: share(data.visits, data.allVisits), note: `of ${plural(data.allVisits, "visit")}` },
+            // A filter on opted-in details leaves no other visits to have a share of.
+            ...(props.filters.some((f) => isDetailed(f.dim))
+              ? []
+              : [{ id: "share", label: "Share of all visits", value: share(data.visits, data.allVisits), note: `of ${plural(data.allVisits, "visit")}` }]),
           ]}
         />
       </section>
-      <div className="an-split even">
+      <div className="an-split uneven">
         <section className="panel an-card plain">
           <div className="an-card-head">
             <h2>How often people visit</h2>
@@ -201,7 +264,7 @@ export function AudienceReport({
             {data.frequency.map((f) => (
               <li key={f.label} className="an-row">
                 <span className="an-row-main">
-                  <i className="an-bar" style={{ width: `${(f.people / most) * 100}%` }} />
+                  {f.people > 0 && <i className="an-bar" style={{ width: `${(f.people / most) * 100}%` }} />}
                   <span className="an-row-label">{f.label === "1" ? "1 visit" : `${f.label} visits`}</span>
                 </span>
                 <span className="numeric">{number(f.people)}</span>
@@ -235,26 +298,7 @@ export function AudienceReport({
           />
         ))}
       </div>
-      <section className="panel">
-        <div className="an-card-head">
-          <h2>Recent visits</h2>
-          <span className="muted small">Newest first, times in UTC</span>
-        </div>
-        {data.journeys.length ? (
-          <ul className="an-journeys">
-            {data.journeys.slice(0, all ? undefined : 10).map((j, i) => (
-              <JourneyRow key={`${j.started}${i}`} journey={j} apps={props.apps} showApp={props.app === "all"} />
-            ))}
-          </ul>
-        ) : (
-          <p className="empty">None in this selection.</p>
-        )}
-        {data.journeys.length > 10 && (
-          <button type="button" className="link-button an-more" aria-expanded={all} onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `Show ${data.journeys.length - 10} more`}
-          </button>
-        )}
-      </section>
+      <Journeys journeys={data.journeys} apps={props.apps} mixed={props.app === "all"} />
     </>
   );
 }
@@ -304,7 +348,13 @@ export function AudiencePage(props: AnalyticsPageProps) {
       <EmptyState
         title="No opted-in visits match these filters"
         action={
-          <button type="button" onClick={() => setFilters([])}>
+          <button
+            type="button"
+            onClick={() => {
+              setFilters([]);
+              focusFilters();
+            }}
+          >
             Clear filters
           </button>
         }
@@ -331,7 +381,7 @@ export function AudiencePage(props: AnalyticsPageProps) {
     body = (
       <EmptyState title="No one has opted in yet" action={openApps("See how to ask")}>
         <p>
-          {data.allVisits > 0 && `All ${plural(data.allVisits, "visit")} in this range are basic. `}Ask visitors on your site, and call this when they agree:
+          {data.allVisits > 0 && `All ${plural(data.allVisits, "visit")} in this range are basic. `}Ask visitors in your app, and call this when they agree:
         </p>
         <pre className="an-code" tabIndex={0} aria-label="Example call">
           <code>glimpse.optIn()</code>
@@ -340,16 +390,7 @@ export function AudiencePage(props: AnalyticsPageProps) {
     );
   return (
     <div className="an">
-      <Toolbar
-        filters={filters}
-        setFilters={setFilters}
-        apps={apps}
-        level="detailed"
-        hint={data?.visits ? "Select a language, region, screen or version to filter by it." : undefined}
-        result={data ? plural(data.visits, "opted-in visit") : undefined}
-      >
-        <LiveNow live={live} count={null} mixed={mixesApps(apps, app)} />
-      </Toolbar>
+      <PageInfo live={live} count={null} mixed={mixesApps(apps, app)} level="detailed" />
       <LoadError error={loader.error} stale={!!data} retry={loader.refresh} />
       {body}
     </div>

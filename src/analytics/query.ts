@@ -74,19 +74,28 @@ const PLAIN = ["id", "started", "last", "visitor", ...Object.values(COLUMNS).fil
 const inApp = (p: Params, app: string, column: string) =>
   app === "all" ? `${column} IN (SELECT id FROM apps)` : `${column} = ${p.add(app)}`;
 
-const filterValue = (filters: Filter[], dim: Dimension) => filters.find((f) => f.dim === dim)?.value;
-const pageviewOf = (p: Params, page: string | undefined, t = "e") =>
-  `${t}.name = 'pageview'${page === undefined ? "" : ` AND ${t}.path = ${p.add(page)}`}`;
-const eventOf = (p: Params, event: string | undefined, t = "e") =>
-  `${t}.name <> 'pageview'${event === undefined ? "" : ` AND ${t}.name = ${p.add(event)}`}`;
+const filterOf = (filters: Filter[], dim: Dimension) => filters.find((f) => f.dim === dim);
+const anyOf = (p: Params, column: string, values: string[]) =>
+  values.length === 1 ? `${column} = ${p.add(values[0]!)}` : `${column} IN (${values.map((v) => p.add(v)).join(", ")})`;
+/** Pageviews (or events) that count: all, or with an "is" filter only those of the chosen paths (or names). */
+const pageviewOf = (p: Params, page: Filter | undefined, t = "e") =>
+  `${t}.name = 'pageview'${!page || page.not ? "" : ` AND ${anyOf(p, `${t}.path`, page.values)}`}`;
+const eventOf = (p: Params, event: Filter | undefined, t = "e") =>
+  `${t}.name <> 'pageview'${!event || event.not ? "" : ` AND ${anyOf(p, `${t}.name`, event.values)}`}`;
+/** A filter on a column of the visit. See Filter in ./contract.ts for what "is not" does with unknown values. */
+function ofColumn(p: Params, { dim, values, not }: Filter & { dim: VisitDimension }): string {
+  const column = `v.${COLUMNS[dim]}`,
+    any = anyOf(p, column, values);
+  return !not ? any : isDetailed(dim) ? `NOT (${any})` : `(${column} IS NULL OR NOT (${any}))`;
+}
 
 /**
  * The selected visits as CTE `s`. `pv` and `ev` are the pageviews and custom events that count
  * towards totals: all of them, or only the filtered path or event name.
  */
 function selected(p: Params, q: Scope, now: Date, detailedOnly = false): string {
-  const page = filterValue(q.filters, "page"),
-    event = filterValue(q.filters, "event"),
+  const page = filterOf(q.filters, "page"),
+    event = filterOf(q.filters, "event"),
     details = detailedOnly || q.filters.some((f) => isDetailed(f.dim)),
     first = keptFrom(details ? DETAILED_RETENTION_DAYS : BASIC_RETENTION_DAYS, now),
     ofVisit = (what: string, condition: string) => `(SELECT ${what} FROM events e WHERE e.visit = v.id AND ${condition})`;
@@ -95,15 +104,16 @@ function selected(p: Params, q: Scope, now: Date, detailedOnly = false): string 
     // One lower bound: given two, SQLite may start its index search at the earlier one.
     `v.day BETWEEN ${p.add(q.from > first ? q.from : first)} AND ${p.add(q.to)}`,
     ...(detailedOnly ? ["v.detailed = 1"] : []),
-    ...q.filters.flatMap((f) => (isVisitDimension(f.dim) ? [`v.${COLUMNS[f.dim]} = ${p.add(f.value)}`] : [])),
-    ...(page === undefined ? [] : [`EXISTS ${ofVisit("1", pageviewOf(p, page))}`]),
-    ...(event === undefined ? [] : [`EXISTS ${ofVisit("1", eventOf(p, event))}`]),
+    ...q.filters.flatMap((f) => (isVisitDimension(f.dim) ? [ofColumn(p, { ...f, dim: f.dim })] : [])),
+    // "is not" excludes the whole visit, so it looks for the very pageview that "is" would count.
+    ...(page ? [`${page.not ? "NOT EXISTS" : "EXISTS"} ${ofVisit("1", pageviewOf(p, { ...page, not: undefined }))}`] : []),
+    ...(event ? [`${event.not ? "NOT EXISTS" : "EXISTS"} ${ofVisit("1", eventOf(p, { ...event, not: undefined }))}`] : []),
   ];
   return `s AS MATERIALIZED (SELECT v.day, ${PLAIN.map((c) => `v.${c}`).join(", ")},
     v.detailed = 1 AND ${detailsKept(p, now, "v")} AS detailed,
     ${DETAILS.map((c) => `CASE WHEN ${detailsKept(p, now, "v")} THEN v.${c} END AS ${c}`).join(", ")},
-    ${page === undefined ? "v.pageviews" : ofVisit("COUNT(*)", pageviewOf(p, page))} AS pv,
-    ${event === undefined ? "v.events" : ofVisit("COUNT(*)", eventOf(p, event))} AS ev,
+    ${!page || page.not ? "v.pageviews" : ofVisit("COUNT(*)", pageviewOf(p, page))} AS pv,
+    ${!event || event.not ? "v.events" : ofVisit("COUNT(*)", eventOf(p, event))} AS ev,
     v.pageviews <= 1 AND v.events = 0 AS bounced
     FROM visits v WHERE ${where.join(" AND ")})`;
 }
@@ -131,8 +141,8 @@ function breakdownSql(p: Params, dim: Dimension, filters: Filter[], limit: numbe
   }
   const [column, condition] =
     dim === "page"
-      ? ["path", pageviewOf(p, filterValue(filters, "page"))]
-      : ["name", eventOf(p, filterValue(filters, "event"))];
+      ? ["path", pageviewOf(p, filterOf(filters, "page"))]
+      : ["name", eventOf(p, filterOf(filters, "event"))];
   return `SELECT ${column} AS value, COUNT(DISTINCT visitor) AS visitors, COUNT(*) AS count, NULL AS bounced
     FROM e WHERE ${condition} AND ${column} IS NOT NULL ${order}`;
 }
@@ -187,7 +197,7 @@ function summaryStatement(db: D1Database, q: Scope, now: Date, dims: readonly Di
       ? [
           `${list(
             "app, hour, visitors, pageviews",
-            `SELECT app, hour, COUNT(DISTINCT visitor) AS visitors, SUM(${pageviewOf(p, filterValue(q.filters, "page"))}) AS pageviews
+            `SELECT app, hour, COUNT(DISTINCT visitor) AS visitors, SUM(${pageviewOf(p, filterOf(q.filters, "page"))}) AS pageviews
               FROM e GROUP BY app, hour`,
           )} AS active`,
           `${list("app, hour, visits", "SELECT app, started / 3600 % 24 AS hour, COUNT(*) AS visits FROM s GROUP BY app, 2")} AS started`,
@@ -457,7 +467,7 @@ export async function readAudience(db: D1Database, query: Query, now = new Date(
     firstKept = keptFrom(DETAILED_RETENTION_DAYS, now),
     returningKnown = query.from > firstKept,
     oldest = p.add(firstKept),
-    event = filterValue(query.filters, "event");
+    event = filterOf(query.filters, "event");
   // One row per person with the weeks they visited in. "First" looks past the range and filters.
   const who = `who AS MATERIALIZED (SELECT visits, weeks, first, ${monday("first")} AS week FROM (
     SELECT g.visits, g.weeks, (SELECT MIN(f.day) FROM visits f INDEXED BY visits_person WHERE f.app = g.app AND f.person = g.person AND f.day >= ${oldest}) AS first
@@ -479,7 +489,7 @@ export async function readAudience(db: D1Database, query: Query, now = new Date(
         ROW_NUMBER() OVER (PARTITION BY event, key ORDER BY count DESC, value) AS place FROM (
         SELECT x.name AS event, j.key AS key, CASE j.type WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(j.value AS TEXT) END AS value,
           COUNT(*) AS count FROM s CROSS JOIN events x ON x.visit = s.id CROSS JOIN json_each(x.props) j
-        WHERE x.detailed = 1${event === undefined ? "" : ` AND ${eventOf(p, event, "x")}`} GROUP BY 1, 2, 3))) WHERE pair <= ${MAX_PAIRS} AND place <= ${MAX_VALUES} ORDER BY pair, place`,
+        WHERE x.detailed = 1${!event || event.not ? "" : ` AND ${eventOf(p, event, "x")}`} GROUP BY 1, 2, 3))) WHERE pair <= ${MAX_PAIRS} AND place <= ${MAX_VALUES} ORDER BY pair, place`,
   );
   const base = db
     .prepare(

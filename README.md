@@ -64,19 +64,19 @@ apps, desktop webviews and troubleshooting.
 
 ## Pages
 
-| Group | Page | Shows |
-| --- | --- | --- |
-| | **Overview** | Every app at a glance, with what needs attention |
-| Analytics | **Traffic** | Visitors, visits, pageviews, bounce rate and duration; sources, pages, countries and devices. Click a row to filter |
-| | **Events** | Custom events and how many visitors triggered them |
-| | **Audience** | Opted-in visitors: returning visits, weekly retention, journeys and event properties |
-| Health | **Issues** | Grouped problems from Cloudflare Workers Issues, plus app diagnostics |
-| | **Performance** | Requests, error rate and response times (built-in apps) |
-| Product | **Usage**, **Storage** | Feature use, cloud growth and storage (built-in apps) |
-| Infrastructure | **Costs** | Cloudflare usage, costs and budgets ([guide](docs/CLOUDFLARE.md)) |
-| Settings | **Apps**, **Connections**, **Privacy** | App registry and snippets, webhooks and data sources, what is collected |
+| Page | Shows |
+| --- | --- |
+| **Overview** | Every app at a glance, or one of them, with what needs attention |
+| **Traffic** | Visitors, visits, pageviews, bounce rate and duration; sources, pages, countries and devices. Filters keep or leave out one or more values |
+| **Events** | Custom events, how many visitors triggered them, and event properties from opted-in visits |
+| **Audience** | Opted-in visitors: returning visits, weekly retention and journeys |
+| **Usage**, **Storage** | Feature use, cloud growth and storage (built-in apps) |
+| **Performance** | Requests, error rate and response times (built-in apps) |
+| **Issues** | Grouped problems from Cloudflare Workers Issues, plus app diagnostics (built-in apps) |
+| **Costs** | Cloudflare usage, costs and budgets ([guide](docs/CLOUDFLARE.md)) |
+| **Apps**, **Connections**, **Privacy** | Behind the settings button: app registry and snippets, webhooks and data sources, what is collected |
 
-An app switcher in the sidebar selects one app or all. Dates are UTC, up to 90 days at a time,
+The app switcher at the top selects one app or all. Dates are UTC, up to 90 days at a time,
 and every view has its own link. AI agents can read basic aggregates and triage issues over
 [MCP](docs/MCP.md).
 
@@ -86,19 +86,22 @@ numbers. Do not use them for billing.
 
 ## Built-in apps
 
-OpenZCAD, OpenFEA and OpenLattice3D were here first. Besides web analytics, they send
-fixed daily totals from their own Workers through private service bindings:
+OpenZCAD Beta, OpenZCAD Stable, OpenFEA and OpenLattice3D were here first. Besides web analytics, they
+send fixed daily totals from their own Workers through private service bindings:
 
 | App | Totals |
 | --- | --- |
-| **OpenZCAD** | API counters and basic adoption totals; opt-in CAD operations, exports, diagnostics, sizes and transfers; cloud account and storage snapshots with a separate account permission |
+| **OpenZCAD Beta**, **OpenZCAD Stable** | API counters and basic adoption totals; opt-in CAD operations, exports, diagnostics, sizes and transfers; cloud account and storage snapshots with a separate account permission |
 | **OpenFEA** | API counters; opt-in mesh, solver and export outcomes, workflow steps, diagnostics, sizes and transfers |
 | **OpenLattice3D** | API counters; opt-in workspace opens, export and generation outcomes and timing, diagnostics, and project and lattice size ranges |
 
 These totals have their own, stricter [privacy rules](docs/PRIVACY.md#strict-data-boundary)
 and consent choices, and are never merged with visits. A choice made there does not opt anyone in to
-detailed web analytics. The three apps are registered without a hostname, so web analytics
+detailed web analytics. The built-in apps are registered without a hostname, so web analytics
 collects nothing from them until the owner adds one.
+
+The two releases of OpenZCAD send the same totals and are read as two apps. Beta keeps the id `openzcad` and all
+earlier history; Stable is `openzcad-stable` ([setup](docs/SETUP.md#openzcad-beta-and-stable-migrations-0007-and-0010)).
 
 ## How data reaches Glimpse
 

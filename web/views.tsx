@@ -1,4 +1,5 @@
-import { APPS, BUCKETS, type App, type Row } from "../src/contract";
+// Usage and Storage: what people do in the built-in apps, and what they keep in the cloud.
+import { BUILTIN_APPS, isBuiltinApp, productOf, type AdoptionRow, type BuiltinApp } from "../src/contract";
 import {
   ACTIVITY_MIN_COUNT,
   CELLS,
@@ -10,78 +11,78 @@ import {
   type ActivityField,
   type CensusRow,
 } from "../src/expanded";
-import {
-  Columns,
-  DataTable,
-  Legend,
-  LineChart,
-  RankBars,
-  Sparkline,
-  StackBar,
-  TableScroll,
-  shortDay,
-  sizeLabels,
-  timingLabels,
-  type Tone,
-} from "./charts";
+import { Columns, RangeBars, RankBars, TableScroll, shortDay, sizeLabels, timingLabels, type Tone } from "./charts";
 import {
   activityValue,
   appName,
   bucketCounts,
   bytes,
+  byteUnit,
   censusHistory,
   dailyTotals,
-  errorCodes,
   grouped,
-  isErrorCode,
+  hasSnapshots,
+  isUnfinished,
+  latestAdoption,
+  latestCensus,
   number,
   percent,
   ratio,
   signed,
   total,
+  utcDays,
   type Loaded,
 } from "./data";
+import { capitalize, cellLabels, label, operationLabels, partLabels } from "./labels";
 import {
-  capitalize,
-  cellLabels,
-  cloudStatusLabels,
-  diagnosticHints,
-  diagnosticLabels,
-  label,
-  operationLabels,
-} from "./labels";
-import { ReportInspector } from "./ReportInspector";
-import { appTone } from "./shell/tones";
-import { LevelBadge, Panel, Tile } from "./ui";
+  AppsChart,
+  CompareTable,
+  FigureChart,
+  PageLevel,
+  ShareTable,
+  type Column,
+  type Figure,
+  type FigureGroup,
+  type Measure,
+  type OpenApp,
+} from "./product";
+import { senders, timingTones } from "./scope";
+import { SortHeader, sortRows, useLocalSort } from "./table";
+import { LevelBadge, Panel } from "./ui";
 
-const timingTones: Tone[] = ["accent", "tone-2", "tone-3", "warn", "error"];
-const sizeTones: Tone[] = ["accent", "tone-2", "tone-3", "warn"];
-const includes = (scope: string, app: App) => scope === "all" || scope === app;
-/** "OpenZCAD only" or "OpenZCAD and OpenFEA only" when the app filter excludes every owner. */
-const notApplicable = (scope: string, owners: App[]) =>
-  owners.some((a) => includes(scope, a))
-    ? undefined
-    : `${owners.map(appName).join(" and ")} only`;
-/**
- * Apps whose contract accepts an expanded event (src/expanded.ts), so N/A follows the
- * allowlist instead of a copy of it. OpenLattice3D has its own subset (ADR 0001).
- */
-const owners = (event: string): App[] =>
-  APPS.filter((a) =>
-    (EXPANDED[event] ?? []).some((bucket) => expandedMetric(event, bucket, a)),
-  );
-/** One N/A line inside a panel, for a measure the app filter excludes. */
-function NaRow({ title, na }: { title: string; na: string }) {
-  return (
-    <div className="panel-foot inline na-row">
-      <span className="muted small">{title}</span>
-      <span className="panel-meta">
-        <strong className="na">N/A</strong> · {na}
-      </span>
-    </div>
-  );
+type PageProps = { data: Loaded; app: string; /** Opens the same page for one app. */ onApp?: OpenApp };
+
+/** An app as a row of RangeBars. */
+const appRow = (app: BuiltinApp) => ({ key: app, app, name: appName(app) });
+const sum = (values: number[]) => values.reduce((n, v) => n + v, 0);
+const sizeRanges = sizeLabels.map((name, i) => ({ name, tone: (["accent", "tone-2", "tone-3", "warn"] as Tone[])[i]! }));
+const partRanges = partLabels.map((name, i) => ({ name, tone: (["tone-3", "tone-2", "accent", "fea", "warn"] as Tone[])[i]! }));
+const timingRanges = timingLabels.map((name, i) => ({ name, tone: timingTones[i]! }));
+
+/** Values of one event for the apps that send it; null for the others, which is not the same as zero. */
+const countOf = (data: Loaded, event: string) => {
+  const apps = senders(event);
+  return (app: BuiltinApp) => (apps.includes(app) ? total(data.optional.rows, event, app) : null);
+};
+const dailyOf = (data: Loaded, event: string) => {
+  const apps = senders(event);
+  return (app: BuiltinApp) => (apps.includes(app) ? dailyTotals(data.optional, event, app).map((d) => d.value) : null);
+};
+/** A snapshot figure on every day of the range; null on days without a snapshot. */
+function snapshotDays<T extends { day: string }>(data: Loaded, rows: T[], key: (row: T) => number) {
+  const days = new Map(rows.map((r) => [r.day, key(r)]));
+  return utcDays(data.basic.range).map((day) => days.get(day) ?? null);
 }
+/** "+12 since 26 Nov", from the first snapshot in the range to the latest. */
+function since<T extends { day: string }>(rows: T[], key: (row: T) => number, format = number) {
+  const first = rows[0],
+    last = rows.at(-1);
+  return first && last && first !== last ? `${signed(key(last) - key(first), format)} since ${shortDay(first.day)}` : "";
+}
+const adoptionOf = (data: Loaded, app: string): AdoptionRow[] => data.basic.adoption?.filter((r) => r.app === app) ?? [];
+const NO_SNAPSHOT = "No snapshot received in this range.";
 
+// ---- Usage --------------------------------------------------------------------------------
 
 const activityRows: [ActivityField, string][] = [
   ["active7d", "Saved in the last 7 days"],
@@ -94,920 +95,543 @@ const activityRows: [ActivityField, string][] = [
  */
 export function AccountActivity({ row, pending = false }: { row: CensusRow; pending?: boolean }) {
   return (
-    <div className="panel-foot">
-      <span className="muted small">
-        Account activity · snapshot{" "}
-        <span className="nowrap">{row.day} UTC</span>
-      </span>
-      <ul className="category-grid activity-grid">
-        {activityRows.map(([key, name]) => {
-          const shown = activityValue(row, key);
-          return (
-            <li key={key}>
-              <span className="muted small">{name}</span>
-              {shown.state === "value" ? (
-                <>
-                  <span className="numeric big">{number(shown.value)}</span>
-                  <span className="muted small">
-                    {percent(shown.value, row.accounts)} of accounts
-                  </span>
-                </>
-              ) : shown.state === "withheld" ? (
-                <>
-                  <span className="gap-value">
-                    Withheld (fewer than {ACTIVITY_MIN_COUNT})
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="gap-value">Not collected</span>
-                  <span className="muted small">
-                    {pending
-                      ? "Glimpse migration 0005 not applied"
-                      : "Not sent by OpenZCAD for this snapshot"}
-                  </span>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+    <dl className="pd-rows">
+      {activityRows.map(([key, name]) => {
+        const shown = activityValue(row, key);
+        return (
+          <div key={key}>
+            <dt>{name}</dt>
+            {shown.state === "value" ? (
+              <dd>
+                <span className="numeric big">{number(shown.value)}</span>{" "}
+                <span className="muted small">{percent(shown.value, row.accounts)} of accounts</span>
+              </dd>
+            ) : shown.state === "withheld" ? (
+              <dd>
+                <span className="gap-value">Withheld</span>{" "}
+                <span className="muted small">Fewer than {ACTIVITY_MIN_COUNT} accounts are in or outside this count</span>
+              </dd>
+            ) : (
+              <dd>
+                <span className="gap-value">Not collected</span>{" "}
+                <span className="muted small">
+                  {pending ? "Glimpse migration 0005 not applied" : "Not sent by OpenZCAD for this snapshot"}
+                </span>
+              </dd>
+            )}
+          </div>
+        );
+      })}
+    </dl>
   );
 }
 
-export function Usage({ data, app }: { data: Loaded; app: string }) {
+/** Feature categories an app can send: OpenLattice3D has no edit, mesh or solve. */
+const categoriesOf = (app: BuiltinApp) =>
+  EXPANDED.feature_category!.filter((bucket) => expandedMetric("feature_category", bucket, productOf(app)));
+
+export function Usage({ data, app, onApp }: PageProps) {
+  return isBuiltinApp(app) ? <AppUsage data={data} app={app} /> : <AllUsage data={data} onApp={onApp} />;
+}
+
+function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
   const rows = data.optional.rows,
-    basic = data.basic.rows,
-    history = censusHistory(data.optional.census),
-    first = history[0],
-    latest = history.at(-1),
-    cloud = includes(app, "openzcad"),
-    apps = APPS.filter((a) => includes(app, a));
-  const adoption = data.basic.adoption?.at(-1);
-  const sessions = total(basic, "workspace_session", "openzcad");
-  const channel = data.basic.range.channel === "stable" ? "Stable" : "Beta";
-  const adoptionNote = adoption
-    ? `Snapshot · ${shortDay(adoption.day)} UTC`
-    : "No snapshot received in this range";
-  const census = (key: "accounts" | "projects" | "revisions") =>
-    latest ? number(latest[key]) : cloud ? "—" : "N/A";
-  const change = (key: "accounts" | "projects" | "revisions") =>
-    latest && first && history.length > 1
-      ? `${signed(latest[key] - first[key])} since ${shortDay(first.day)}`
-      : cloud
-        ? "No snapshot change in this range"
-        : "OpenZCAD only";
-  const operations = grouped(
-    rows,
-    (r) => r.event === "feature_operation" && r.app === "openzcad",
-  ).map((r) => ({
+    census = data.optional.census;
+  const columns: Column[] = [
+    { id: "opened", label: "Workspaces opened", of: countOf(data, "workspace_opened") },
+    { id: "exports", label: "Exports", of: countOf(data, "export_completed") },
+    { id: "solves", label: "Solver runs", of: countOf(data, "solver_completed") },
+    { id: "lattices", label: "Lattices", of: countOf(data, "generation_completed") },
+    { id: "accounts", label: "All cloud accounts", of: (a) => (hasSnapshots(a) ? (latestAdoption(data.basic, a)?.accounts ?? null) : null) },
+    { id: "projects", label: "Cloud projects", of: (a) => (hasSnapshots(a) ? (latestCensus(census, a)?.projects ?? null) : null) },
+  ];
+  const measures: Measure[] = [
+    { id: "opened", label: "Workspaces opened", of: dailyOf(data, "workspace_opened") },
+    { id: "exports", label: "Exports", of: dailyOf(data, "export_completed") },
+    {
+      id: "accounts",
+      label: "All cloud accounts",
+      of: (a) => (hasSnapshots(a) ? snapshotDays(data, adoptionOf(data, a), (r) => r.accounts) : null),
+    },
+  ];
+  const categories = Object.fromEntries(
+    BUILTIN_APPS.map((a) => [a, bucketCounts(rows, "feature_category", EXPANDED.feature_category!, a)]),
+  );
+  return (
+    <>
+      <PageLevel level="detailed" />
+      <CompareTable
+        label="Usage by app"
+        columns={columns}
+        initial={{ key: "opened", dir: "desc" }}
+        note="All cloud accounts covers everyone with an account. The other figures come from people who opted in. Exports and solver runs count completed ones."
+        onApp={onApp}
+      />
+      <AppsChart days={utcDays(data.optional.range)} measures={measures} partial={isUnfinished(data.optional)} />
+      <div className="split">
+        <Panel title="What people work on" note="Share of each app's use" className="wide">
+          <ShareTable
+            label="What people work on"
+            column="Work"
+            apps={BUILTIN_APPS}
+            rows={EXPANDED.feature_category!.map((id) => ({ id, name: capitalize(id) }))}
+            of={(a, bucket) => {
+              const counts = categories[a]!,
+                all = sum(counts);
+              return all && categoriesOf(a).includes(bucket) ? counts[EXPANDED.feature_category!.indexOf(bucket)]! / all : null;
+            }}
+          />
+        </Panel>
+        <Panel title="Parts per saved model" className="narrow">
+          <RangeBars
+            label="Parts per saved model"
+            column="App"
+            ranges={partRanges}
+            above={{ from: 3, text: "11 or more" }}
+            rows={BUILTIN_APPS.filter((a) => senders("part_count").includes(a)).map((a) => ({
+              ...appRow(a),
+              values: bucketCounts(rows, "part_count", PARTS, a),
+            }))}
+          />
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+function AppUsage({ data, app }: { data: Loaded; app: BuiltinApp }) {
+  const rows = data.optional.rows,
+    days = utcDays(data.optional.range).length,
+    sends = (event: string) => senders(event).includes(app),
+    latest = hasSnapshots(app) ? latestCensus(data.optional.census, app) : undefined;
+  const count = (id: string, name: string, event: string): Figure => {
+    const n = total(rows, event, app);
+    return {
+      id,
+      label: name,
+      value: number(n),
+      note: days > 1 ? `${number(Math.round(n / days))} per day` : "",
+      days: dailyTotals(data.optional, event, app),
+      partial: isUnfinished(data.optional),
+    };
+  };
+  const detailed = [
+    count("opened", "Workspaces opened", "workspace_opened"),
+    ...(sends("solver_completed") ? [count("solves", "Solver runs completed", "solver_completed")] : []),
+    ...(sends("generation_completed") ? [count("lattices", "Lattices generated", "generation_completed")] : []),
+    count("exports", "Exports completed", "export_completed"),
+    ...(sends("feature_used") && !hasSnapshots(app) ? [count("features", "Features used", "feature_used")] : []),
+  ];
+  const groups: FigureGroup[] = hasSnapshots(app)
+    ? [
+        { level: "basic", figures: accountFigures(data, app) },
+        { level: "detailed", figures: [...optedInFigures(censusHistory(data.optional.census, app)), ...detailed] },
+      ]
+    : [{ level: "detailed", figures: detailed }];
+  const operations = grouped(rows, (r) => r.event === "feature_operation" && r.app === app).map((r) => ({
     label: label(operationLabels, r.bucket),
     value: r.count,
     title: r.bucket,
   }));
-  // Only categories an app in scope can send: OpenLattice3D has no edit, mesh or solve.
-  const categoryBuckets = EXPANDED.feature_category!.filter((bucket) =>
-      apps.some((a) => expandedMetric("feature_category", bucket, a)),
-    ),
-    missingCategories = EXPANDED.feature_category!.filter(
-      (bucket) => !categoryBuckets.includes(bucket),
+  const categories = categoriesOf(app),
+    categoryCounts = bucketCounts(rows, "feature_category", categories, app),
+    parts = sends("part_count") && (
+      <Shares title="Parts per saved model" noun="saves" labels={["0", "1", "2–10", "11–100", "101+"]} values={bucketCounts(rows, "part_count", PARTS, app)} />
     );
-  const categories = categoryBuckets.map((bucket) => ({
-    bucket,
-    value: total(
-      rows.filter((r) => r.bucket === bucket),
-      "feature_category",
-    ),
-  }));
-  const categoryTotal = categories.reduce((n, c) => n + c.value, 0);
-  const steps = ["model", "mesh", "setup", "run", "results"].map((step) => ({
-    label: capitalize(step),
-    value: total(rows, `workflow_${step}`, "openfea"),
-  }));
-  const backends = bucketCounts(
-    rows,
-    "solver_backend",
-    EXPANDED.solver_backend!,
-    "openfea",
-  );
-  const complexity = [
-    {
-      key: "part_count",
-      title: "Parts per saved model",
-      unit: "saves",
-      labels: ["0 parts", "1", "2–10", "11–100", "101+"],
-      values: bucketCounts(rows, "part_count", PARTS),
-      tone: "accent" as Tone,
-      empty: "No part counts in this range.",
-    },
-    {
-      key: "lattice_cells",
-      title: "Unit cells per generated lattice",
-      unit: "lattices",
-      labels: CELLS.map((bucket) => cellLabels[bucket]),
-      values: bucketCounts(rows, "lattice_cells", CELLS),
-      tone: "accent" as Tone,
-      empty:
-        "No lattice sizes in this range. OpenLattice3D sends them only after opt-in.",
-    },
-  ]
-    .map((c) => ({ ...c, na: notApplicable(app, owners(c.key)) }))
-    // N/A rows follow the measures that apply, as collapsed panels do.
-    .sort((a, b) => Number(!!a.na) - Number(!!b.na));
-  const outputs: Record<App, [string, string][]> = {
-    openzcad: [
-      ["feature_used", "features used"],
-      ["export_completed", "exports"],
-    ],
-    openfea: [
-      ["solver_completed", "solver runs"],
-      ["export_completed", "exports"],
-    ],
-    openlattice3d: [
-      ["generation_completed", "lattices generated"],
-      ["export_completed", "exports"],
-    ],
-  };
   return (
     <>
-      {cloud && (
-        <section className="section" aria-labelledby="people-heading">
-          <h2 id="people-heading" className="section-title">
-            People and accounts
-          </h2>
-          <div className="strip">
-            <Tile label="Total cloud accounts" value={adoption ? number(adoption.accounts) : "—"}>
-              {channel} · {adoptionNote}
-            </Tile>
-            <Tile label="Signed-in accounts" value={adoption ? number(adoption.signedInAccounts) : "—"}>
-              Accounts with a valid web sign-in
-            </Tile>
-            <Tile label="Web sign-in sessions" value={adoption ? number(adoption.signInSessions) : "—"}>
-              Valid browser logins at snapshot time
-            </Tile>
-            <Tile label="Workspace sessions" value={sessions ? number(sessions) : "—"}>
-              {sessions ? "Visible app starts received, including reloads" : "No app starts received in this range"}
-            </Tile>
-          </div>
-        </section>
-      )}
-      <section className="section" aria-labelledby="opted-in-heading">
-        <h2 id="opted-in-heading" className="section-title">Opted-in usage</h2>
-        <div className="strip">
-          <Tile label="Opted-in cloud accounts" value={census("accounts")}>
-            {change("accounts")}
-          </Tile>
-          <Tile label="Cloud projects" value={census("projects")}>
-            {latest
-              ? `${ratio(latest.projects, latest.accounts)} per account`
-              : change("projects")}
-          </Tile>
-          <Tile label="Saved revisions" value={census("revisions")}>
-            {latest
-              ? `${ratio(latest.revisions, latest.projects)} per project`
-              : change("revisions")}
-          </Tile>
-          <Tile
-            label="Workspaces opened"
-            value={number(total(rows, "workspace_opened"))}
-          >
-            Opted-in users
-          </Tile>
-        </div>
-      </section>
-
-      <div className="split">
-        <Panel
-          title="Cloud growth"
-          note={`Daily OpenZCAD ${channel} snapshots`}
-          className="wide"
-          na={notApplicable(app, ["openzcad"])}
-        >
-          {!latest || !first ? (
-            <p className="empty">No snapshot received in this range.</p>
-          ) : (
-            <>
-              <ul className="growth">
-                {(
-                  [
-                    ["Accounts", "accounts", number],
-                    ["Projects", "projects", number],
-                    ["Revisions", "revisions", number],
-                    ["Stored", "storedBytes", bytes],
-                  ] as const
-                ).map(([name, key, format]) => (
-                  <li key={key}>
-                    <span className="growth-name">{name}</span>
-                    <Sparkline
-                      label={`${name} trend`}
-                      values={history.map((c) => c[key])}
-                      format={format}
-                    />
-                    <span className="numeric growth-range">
-                      {format(first[key])} → {format(latest[key])}
-                    </span>
-                    <span className="numeric growth-change">
-                      {signed(latest[key] - first[key], format)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <AccountActivity
-                row={latest}
-                pending={(data.optional.pendingMigrations ?? []).includes(
-                  "0005_census_activity.sql",
-                )}
-              />
-            </>
-          )}
-        </Panel>
-        <Panel title="Activity by app" note={<LevelBadge level="detailed" />} className="narrow">
-          <ul className="app-activity">
-            {apps.map((a) => (
-              <li key={a}>
-                <div className="app-row">
-                  <span className="app-name">
-                    <span className={`swatch ${a}`} />
-                    {appName(a)}
-                  </span>
-                  <span className="muted">
-                    <span className="numeric strong">
-                      {number(total(rows, "workspace_opened", a))}
-                    </span>{" "}
-                    workspaces
-                  </span>
-                </div>
-                <div className="app-outputs">
-                  {outputs[a].map(([event, text]) => (
-                    <span key={event}>
-                      <span className="numeric big">
-                        {number(total(rows, event, a))}
-                      </span>{" "}
-                      {text}
-                    </span>
-                  ))}
-                </div>
-              </li>
-            ))}
-          </ul>
-          {apps.length > 1 && (
-            <div className="panel-foot">
-              <span className="muted small">
-                Share of API requests · all users
-              </span>
-              <StackBar
-                label="Share of API requests"
-                segments={apps.map((a) => ({
-                  name: appName(a),
-                  value: total(basic, "api_request", a),
-                  tone: appTone[a],
-                }))}
-              />
-            </div>
-          )}
-        </Panel>
-      </div>
-
-      <section className="section" aria-labelledby="usage-heading">
-        <div className="section-heading">
-          <h2 id="usage-heading" className="section-title">
-            How the apps are used
-          </h2>
-          <LevelBadge level="detailed" />
-        </div>
-        <div className="grid-2">
-          <Panel
-            level={3}
-            title="Top CAD operations"
-            note={`${number(operations.length)} kinds · OpenZCAD`}
-            na={notApplicable(app, ["openzcad"])}
-          >
-            <RankBars items={operations.slice(0, 8)} />
-            {operations.length > 8 && (
-              <details className="more">
-                <summary>All {operations.length} operations</summary>
-                <RankBars items={operations.slice(8)} />
-              </details>
-            )}
+      <FigureChart label="Usage over time" groups={groups} />
+      <div className="pd-panels">
+        {latest && (
+          <Panel title="Account activity" note={`Opted-in accounts · snapshot ${shortDay(latest.day)} UTC`}>
+            <AccountActivity row={latest} pending={(data.optional.pendingMigrations ?? []).includes("0005_census_activity.sql")} />
           </Panel>
-          <Panel
-            level={3}
-            title="What people work on"
-            note="Feature categories"
-          >
-            {categoryTotal ? (
-              <ul className="category-grid">
-                {categories.map((c) => (
-                  <li key={c.bucket}>
-                    <span className="muted small">{capitalize(c.bucket)}</span>
-                    <span className="numeric big">{number(c.value)}</span>
-                    <span className="muted small">
-                      {percent(c.value, categoryTotal)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="empty">No feature categories in this range.</p>
-            )}
-            {missingCategories.length > 0 && (
-              <p className="panel-note">
-                {missingCategories.map(capitalize).join(", ")}: not sent by{" "}
-                {appName(app)}.
-              </p>
-            )}
+        )}
+        {latest && parts}
+        {sends("feature_operation") && (
+          <Panel title="Top CAD operations" note={`${number(operations.length)} kinds`}>
+            <RankBars items={operations} share limit={8} rest={`All ${number(operations.length)} operations`} />
           </Panel>
-          <Panel
-            level={3}
-            title="Simulation workflow"
-            note="OpenFEA"
-            na={notApplicable(app, ["openfea"])}
-          >
-            <Columns items={steps} />
-            <div className="panel-foot">
-              <span className="muted small">
-                Solver backend ·{" "}
-                {number(backends.reduce((n, v) => n + v, 0))} runs
-              </span>
-              <StackBar
-                label="Solver backend"
-                segments={[
-                  { name: "CPU", value: backends[0] ?? 0, tone: "fea" },
-                  { name: "WebGPU", value: backends[1] ?? 0, tone: "accent" },
-                  { name: "Unknown", value: backends[2] ?? 0, tone: "tone-3" },
-                ]}
-              />
-            </div>
-          </Panel>
-          <Panel
-            level={3}
-            title="Model complexity"
-            note="Share of observations"
-          >
-            {complexity.map((c, i) =>
-              c.na ? (
-                <NaRow key={c.key} title={c.title} na={c.na} />
-              ) : (
-                <div key={c.key} className={i ? "panel-foot" : "measure"}>
-                  <div className="chart-title">
-                    <span>{c.title}</span>
-                    <span>
-                      <span className="numeric">
-                        {number(c.values.reduce((n, v) => n + v, 0))}
-                      </span>{" "}
-                      {c.unit}
-                    </span>
-                  </div>
-                  <Columns
-                    show="share"
-                    tone={c.tone}
-                    empty={c.empty}
-                    items={c.labels.map((text, j) => ({
-                      label: text,
-                      value: c.values[j] ?? 0,
-                    }))}
-                  />
-                </div>
-              ),
-            )}
-          </Panel>
-        </div>
-      </section>
-    </>
-  );
-}
-
-// The fourth entry, when present, lists the apps that send the event.
-const latencyRows: [string, "basic" | "optional", string, App[]?][] = [
-  ["API requests", "basic", "api_latency"],
-  ["Cloud saves", "optional", "save_latency", owners("save_latency")],
-  ["Exports", "optional", "export_latency"],
-  ["Meshing · OpenFEA", "optional", "mesh_latency", owners("mesh_latency")],
-  ["Solving · OpenFEA", "optional", "solver_latency", owners("solver_latency")],
-  ["In-app operations", "optional", "operation_latency"],
-];
-function rate(failed: number, completed: number) {
-  return failed + completed
-    ? `${percent(failed, failed + completed)} of ${number(failed + completed)}`
-    : "No attempts";
-}
-function EventTable({ rows }: { rows: Row[] }) {
-  const values = grouped(rows, () => true);
-  return (
-    <TableScroll label="All opt-in event buckets" className="wide">
-      <table>
-        <thead>
-          <tr>
-            <th>Event</th>
-            <th>App</th>
-            <th>Bucket</th>
-            <th className="numeric">Count</th>
-          </tr>
-        </thead>
-        <tbody>
-          {values.length ? (
-            values.map((r) => (
-              <tr key={`${r.app}:${r.event}:${r.bucket}`}>
-                <td>
-                  <code>{r.event}</code>
-                </td>
-                <td>{appName(r.app)}</td>
-                <td>{r.bucket}</td>
-                <td className="numeric">{number(r.count)}</td>
-              </tr>
-            ))
-          ) : (
-            <tr>
-              <td className="empty-cell" colSpan={4}>
-                No events received in this range.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-    </TableScroll>
-  );
-}
-export function Issues({
-  data,
-  app,
-  demo,
-}: {
-  data: Loaded;
-  app: string;
-  demo: boolean;
-}) {
-  const rows = data.optional.rows,
-    basic = data.basic.rows,
-    requests = total(basic, "api_request"),
-    serverErrors = total(basic, "api_error"),
-    codes = errorCodes(rows),
-    codeTotal = codes.reduce((n, c) => n + c.count, 0),
-    statuses = EXPANDED.cloud_status!.map((bucket) => ({
-      label: label(cloudStatusLabels, bucket),
-      value: bucketCounts(rows, "cloud_status", [bucket])[0] ?? 0,
-    })),
-    cloudFailures = statuses.reduce((n, s) => n + s.value, 0);
-  const serverDaily = dailyTotals(data.basic, "api_error"),
-    codeDaily = dailyTotals(data.optional, isErrorCode);
-  const maxCode = Math.max(1, ...codes.map((c) => c.count));
-  return (
-    <>
-      <section className="strip" aria-label="Issue summary">
-        <Tile label="Server errors (5xx)" value={number(serverErrors)}>
-          {percent(serverErrors, requests, 2)} of requests
-        </Tile>
-        <Tile label="App diagnostics" value={number(codeTotal)}>
-          {APPS.filter((a) => includes(app, a))
-            .map(
-              (a) =>
-                `${appName(a)} ${number(rows.reduce((n, r) => n + (isErrorCode(r) && r.app === a ? r.count : 0), 0))}`,
-            )
-            .join(" · ")}
-        </Tile>
-        <Tile label="Failed exports" value={number(total(rows, "export_failed"))}>
-          {rate(total(rows, "export_failed"), total(rows, "export_completed"))}
-        </Tile>
-        <Tile
-          label="Failed solver runs"
-          value={includes(app, "openfea") ? number(total(rows, "solver_failed")) : "N/A"}
-        >
-          {includes(app, "openfea")
-            ? `${rate(total(rows, "solver_failed"), total(rows, "solver_completed"))} · OpenFEA`
-            : "OpenFEA only"}
-        </Tile>
-        <Tile
-          label="Failed generations"
-          value={includes(app, "openlattice3d") ? number(total(rows, "generation_failed")) : "N/A"}
-        >
-          {includes(app, "openlattice3d")
-            ? `${rate(total(rows, "generation_failed"), total(rows, "generation_completed"))} · OpenLattice3D`
-            : "OpenLattice3D only"}
-        </Tile>
-        <Tile
-          label="Cloud request failures"
-          value={includes(app, "openzcad") ? number(cloudFailures) : "N/A"}
-        >
-          OpenZCAD
-        </Tile>
-      </section>
-
-      <Panel title="Issues per day">
-        <div className="grid-2 charts">
-          <div>
-            <div className="chart-title">
-              <span>Server errors · all users</span>
-            </div>
-            <LineChart
-              label="Server errors per day"
-              days={serverDaily.map((d) => d.day)}
-              series={[
-                {
-                  name: "Server errors",
-                  values: serverDaily.map((d) => d.value),
-                  tone: "error",
-                },
-              ]}
-              height={150}
-              peak
-            />
-          </div>
-          <div>
-            <div className="chart-title">
-              <span>App diagnostics · opted-in users</span>
-            </div>
-            <LineChart
-              label="App diagnostics per day"
-              days={codeDaily.map((d) => d.day)}
-              series={[
-                {
-                  name: "Diagnostics",
-                  values: codeDaily.map((d) => d.value),
-                  tone: "warn",
-                },
-              ]}
-              height={150}
-              peak
-            />
-          </div>
-        </div>
-      </Panel>
-
-      <div className="split">
-        <Panel
-          title="Diagnostic codes"
-          note={<LevelBadge level="detailed" />}
-          className="wide"
-        >
-          <TableScroll label="Diagnostic codes">
-            <table>
-              <thead>
-                <tr>
-                  <th>Where it failed</th>
-                  <th>Apps</th>
-                  <th className="numeric">Count</th>
-                  <th className="share-col">Share</th>
-                </tr>
-              </thead>
-              <tbody>
-                {codes.length ? (
-                  codes.map((c) => (
-                    <tr key={c.event}>
-                      <td title={diagnosticHints[c.event as keyof typeof diagnosticHints] ?? c.event}>
-                        {label(diagnosticLabels, c.event)}
-                      </td>
-                      <td className="muted">{c.apps.map(appName).join(" · ")}</td>
-                      <td className="numeric">{number(c.count)}</td>
-                      <td>
-                        <span className="track">
-                          <i style={{ width: `${(c.count / maxCode) * 100}%`, background: "var(--warn)" }} />
-                        </span>
-                        <span className="sr-only">{percent(c.count, codeTotal)}</span>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4} className="empty-cell">
-                      No diagnostic codes received in this range.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </TableScroll>
-        </Panel>
-        <Panel
-          title="Cloud request failures"
-          note="OpenZCAD · by status"
-          className="narrow"
-          na={notApplicable(app, ["openzcad"])}
-        >
+        )}
+        {productOf(app) === "openfea" && <Simulation data={data} app={app} />}
+        <Panel title="What people work on" note={sum(categoryCounts) ? `${number(sum(categoryCounts))} uses` : undefined}>
           <RankBars
-            tone="error"
-            items={statuses}
-            empty="No failed cloud requests in this range."
+            share
+            empty="No feature categories in this range."
+            items={
+              sum(categoryCounts)
+                ? categories.map((bucket, i) => ({ label: capitalize(bucket), value: categoryCounts[i]! })).sort((a, b) => b.value - a.value)
+                : []
+            }
           />
         </Panel>
+        {!latest && parts}
+        {sends("lattice_cells") && (
+          <Shares
+            title="Unit cells per generated lattice"
+            noun="lattices"
+            labels={CELLS.map((bucket) => cellLabels[bucket])}
+            values={bucketCounts(rows, "lattice_cells", CELLS, app)}
+            empty="No lattice sizes in this range. OpenLattice3D sends them only after opt-in."
+          />
+        )}
       </div>
-
-      <ReportInspector demo={demo} app={app} />
-
-      <details className="panel more-panel">
-        <summary>All opt-in event buckets</summary>
-        <EventTable rows={rows} />
-      </details>
     </>
   );
 }
 
+/** Everyone with a cloud account, and every app start, whether or not they opted in. */
+function accountFigures(data: Loaded, app: BuiltinApp): Figure[] {
+  const history = adoptionOf(data, app),
+    latest = history.at(-1),
+    sessions = total(data.basic.rows, "workspace_session", app);
+  return [
+    {
+      id: "accounts",
+      label: "All cloud accounts",
+      value: latest ? number(latest.accounts) : "—",
+      note: latest ? since(history, (r) => r.accounts) : "No snapshot received",
+      days: history.map((r) => ({ day: r.day, value: r.accounts })),
+      empty: NO_SNAPSHOT,
+    },
+    {
+      id: "signedin",
+      label: "Signed-in accounts",
+      value: latest ? number(latest.signedInAccounts) : "—",
+      note: latest && `${number(latest.signInSessions)} sign-ins`,
+      days: history.map((r) => ({ day: r.day, value: r.signedInAccounts })),
+      empty: NO_SNAPSHOT,
+    },
+    {
+      id: "sessions",
+      label: "Workspace sessions",
+      // Older OpenZCAD versions do not send them, so none received is not a count of zero.
+      value: sessions ? number(sessions) : "—",
+      note: sessions ? "Includes reloads" : "No app starts received",
+      days: dailyTotals(data.basic, "workspace_session", app),
+      partial: isUnfinished(data.basic),
+      empty: "No app starts received in this range.",
+    },
+  ];
+}
+function optedInFigures(history: CensusRow[]): Figure[] {
+  const latest = history.at(-1);
+  return [
+    {
+      id: "optedin",
+      label: "Opted-in accounts",
+      value: latest ? number(latest.accounts) : "—",
+      note: latest ? since(history, (r) => r.accounts) : "No snapshot received",
+      days: history.map((r) => ({ day: r.day, value: r.accounts })),
+      empty: NO_SNAPSHOT,
+    },
+    {
+      id: "projects",
+      label: "Cloud projects",
+      value: latest ? number(latest.projects) : "—",
+      note: latest && `${ratio(latest.projects, latest.accounts)} per account`,
+      days: history.map((r) => ({ day: r.day, value: r.projects })),
+      empty: NO_SNAPSHOT,
+    },
+  ];
+}
+
+/** How often each range came up, as shares of all of them. */
+function Shares({ title, noun, labels, values, empty }: { title: string; noun: string; labels: string[]; values: number[]; empty?: string }) {
+  return (
+    <Panel title={title} note={sum(values) ? `${number(sum(values))} ${noun}` : undefined}>
+      <Columns show="share" empty={empty} items={labels.map((text, i) => ({ label: text, value: values[i] ?? 0 }))} />
+    </Panel>
+  );
+}
+
+function Simulation({ data, app }: { data: Loaded; app: BuiltinApp }) {
+  const rows = data.optional.rows,
+    backends = bucketCounts(rows, "solver_backend", EXPANDED.solver_backend!, app);
+  return (
+    <Panel title="Simulation workflow" note="Times each step was used">
+      <Columns
+        items={["model", "mesh", "setup", "run", "results"].map((step) => ({
+          label: capitalize(step),
+          value: total(rows, `workflow_${step}`, app),
+        }))}
+      />
+      <div className="panel-foot">
+        <span className="muted small">Solver backend, {number(sum(backends))} runs</span>
+        <RankBars
+          share
+          empty="No solver runs in this range."
+          items={sum(backends) ? ["CPU", "WebGPU", "Unknown"].map((name, i) => ({ label: name, value: backends[i]! })) : []}
+        />
+      </div>
+    </Panel>
+  );
+}
+
+// ---- Performance: what opted-in people wait for ----------------------------------------------
+
+const operations: { id: string; name: string }[] = [
+  { id: "save_latency", name: "Cloud saves" },
+  { id: "export_latency", name: "Exports" },
+  { id: "mesh_latency", name: "Meshing" },
+  { id: "solver_latency", name: "Solving" },
+  { id: "operation_latency", name: "In-app operations" },
+];
 /** Coarse timing ranges per operation, with the share at 10 s or more. */
 export function SlowOperations({ data, app }: { data: Loaded; app: string }) {
+  const rows = data.optional.rows;
+  return (
+    <Panel title="Slow operations" note={<LevelBadge level="detailed" />} className="wide">
+      {isBuiltinApp(app) ? (
+        <RangeBars
+          label="Slow operations"
+          column="Operation"
+          ranges={timingRanges}
+          above={{ from: 3, text: "10 s or more" }}
+          rows={operations
+            .filter((o) => senders(o.id).includes(app))
+            .map((o) => ({ key: o.id, name: o.name, values: bucketCounts(rows, o.id, TIMINGS, app) }))}
+        />
+      ) : (
+        <ShareTable
+          label="Operations that took 10 s or more"
+          column="10 s or more"
+          apps={BUILTIN_APPS}
+          rows={operations}
+          of={(a, event) => {
+            const values = bucketCounts(rows, event, TIMINGS, a);
+            return sum(values) ? sum(values.slice(3)) / sum(values) : null;
+          }}
+        />
+      )}
+    </Panel>
+  );
+}
+
+// ---- Storage ------------------------------------------------------------------------------
+
+export function Storage({ data, app, onApp }: PageProps) {
+  return isBuiltinApp(app) ? <AppStorage data={data} app={app} /> : <AllStorage data={data} onApp={onApp} />;
+}
+
+/** Share of the measured sizes that reach 10 MiB; null when nothing was measured. */
+const largeShare = (values: number[]) => (sum(values) ? sum(values.slice(2)) / sum(values) : null);
+const eachOf = (bytesTotal: number, count: number) => (count ? Math.round(bytesTotal / count) : null);
+
+function AllStorage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
   const rows = data.optional.rows,
-    basic = data.basic.rows;
-  const timings = latencyRows
-    .filter(([, , , only]) => !only || !notApplicable(app, only))
-    .map(([name, level, event]) => {
-      const values = bucketCounts(level === "basic" ? basic : rows, event, level === "basic" ? BUCKETS : TIMINGS);
-      return {
-        name,
-        event,
-        values,
-        sum: values.reduce((n, v) => n + v, 0),
-        slow: (values[3] ?? 0) + (values[4] ?? 0),
-      };
-    });
+    history = (a: BuiltinApp) => (hasSnapshots(a) ? censusHistory(data.optional.census, a) : []),
+    latest = (a: BuiltinApp) => history(a).at(-1),
+    sizes = (event: string) => (a: BuiltinApp) => (senders(event).includes(a) ? sum(bucketCounts(rows, event, SIZES, a)) : null),
+    savers = BUILTIN_APPS.filter((a) => senders("project_size").includes(a));
+  const columns: Column[] = [
+    { id: "stored", label: "Stored in the cloud", of: (a) => latest(a)?.storedBytes ?? null, format: bytes },
+    {
+      id: "change",
+      label: "Change",
+      of: (a) => {
+        const days = history(a);
+        return days.length > 1 ? days.at(-1)!.storedBytes - days[0]!.storedBytes : null;
+      },
+      format: (value) => signed(value, bytes),
+    },
+    { id: "projects", label: "Cloud projects", of: (a) => latest(a)?.projects ?? null },
+    {
+      id: "each",
+      label: "Per project",
+      of: (a) => {
+        const row = latest(a);
+        return row ? eachOf(row.storedBytes, row.projects) : null;
+      },
+      format: bytes,
+    },
+    { id: "saves", label: "Saves", of: sizes("project_size") },
+    { id: "uploads", label: "Uploads", of: sizes("transfer_upload") },
+    { id: "downloads", label: "Downloads", of: sizes("transfer_download") },
+  ];
+  const daily = (id: string, name: string, key: "storedBytes" | "projects"): Measure => ({
+    id,
+    label: name,
+    of: (a) => (hasSnapshots(a) ? snapshotDays(data, history(a), (r) => r[key]) : null),
+  });
   return (
     <>
-      <Panel
-        title="Slow operations"
-        note={
-          <Legend
-            label="Timing ranges"
-            items={timingLabels.map((name, i) => ({ name, tone: timingTones[i]! }))}
-          />
-        }
-        className="slow"
-      >
-        <ul className="slow-list">
-          {timings.map(({ name, event, values, sum, slow }) => (
-            <li key={event}>
-              <span>{name}</span>
-              <StackBar
-                legend={false}
-                label={`${name} timing`}
-                segments={values.map((value, i) => ({ name: timingLabels[i]!, value, tone: timingTones[i]! }))}
-              />
-              <span className="slow-share">
-                <span className="numeric">{sum ? percent(slow, sum) : "—"}</span>{" "}
-                <span className="muted small">≥10 s</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <DataTable label="Slow operations">
-          <table>
-            <thead>
-              <tr>
-                <th>Operation</th>
-                {timingLabels.map((name) => (
-                  <th key={name} className="numeric">
-                    {name}
-                  </th>
-                ))}
-                <th className="numeric">≥10 s share</th>
-              </tr>
-            </thead>
-            <tbody>
-              {timings.map(({ name, event, values, sum, slow }) => (
-                <tr key={event}>
-                  <td>{name}</td>
-                  {values.map((value, i) => (
-                    <td key={i} className="numeric">
-                      {number(value)}
-                    </td>
-                  ))}
-                  <td className="numeric">{sum ? percent(slow, sum) : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </DataTable>
-        <p className="panel-note">
-          Counts are operations in coarse ranges. No exact timings or percentiles are inferred.
-        </p>
+      <PageLevel level="detailed" />
+      <CompareTable label="Storage by app" columns={columns} initial={{ key: "stored", dir: "desc" }} onApp={onApp} />
+      <AppsChart
+        days={utcDays(data.optional.range)}
+        partial={false}
+        measures={[
+          {
+            ...daily("stored", "Stored in the cloud", "storedBytes"),
+            format: bytes,
+            unit: byteUnit(Math.max(...BUILTIN_APPS.flatMap(history).map((r) => r.storedBytes))),
+          },
+          daily("projects", "Cloud projects", "projects"),
+        ]}
+      />
+      <Panel title="Size of saved projects">
+        <RangeBars
+          label="Size of saved projects"
+          column="App"
+          ranges={sizeRanges}
+          above={{ from: 2, text: "10 MiB or more" }}
+          rows={savers.map((a) => ({ ...appRow(a), values: bucketCounts(rows, "project_size", SIZES, a) }))}
+        />
       </Panel>
-
     </>
   );
 }
 
-export function Storage({ data, app }: { data: Loaded; app: string }) {
+const transfers = [
+  { id: "saves", event: "project_size", name: "Projects saved" },
+  { id: "uploads", event: "transfer_upload", name: "Uploads" },
+  { id: "downloads", event: "transfer_download", name: "Downloads" },
+] as const;
+
+function AppStorage({ data, app }: { data: Loaded; app: BuiltinApp }) {
   const rows = data.optional.rows,
-    history = censusHistory(data.optional.census),
-    first = history[0],
+    history = hasSnapshots(app) ? censusHistory(data.optional.census, app) : [],
     latest = history.at(-1),
-    cloud = includes(app, "openzcad");
-  const sizes = latest
-    ? [latest.lt1mib, latest.mib1to10, latest.mib10to100, latest.gte100mib]
-    : [0, 0, 0, 0];
-  const observed = (event: string) =>
-    bucketCounts(rows, event, SIZES).map((value, i) => ({
-      name: sizeLabels[i]!,
-      value,
-      tone: sizeTones[i]!,
-    }));
-  // Saved project sizes come from every app; transfers and cloud saves from OpenZCAD and OpenFEA.
-  const transfersNa = notApplicable(app, owners("transfer_upload"));
-  const observations = (
-    [
-      ["Saved projects", "project_size"],
-      ["Uploads", "transfer_upload"],
-      ["Downloads", "transfer_download"],
-    ] as const
-  )
-    .filter(([, event]) => !notApplicable(app, owners(event)))
-    .map(([name, event]) => {
-    const segments = observed(event);
-    return { name, event, segments, sum: segments.reduce((n, s) => n + s.value, 0) };
-  });
-  const saves = bucketCounts(rows, "save_latency", TIMINGS),
-    saveTotal = saves.reduce((n, v) => n + v, 0);
+    sent = transfers.filter((t) => senders(t.event).includes(app)).map((t) => ({ ...t, values: bucketCounts(rows, t.event, SIZES, app) }));
+  const figures = hasSnapshots(app)
+    ? storedFigures(history)
+    : sent.map((t): Figure => {
+        const large = largeShare(t.values);
+        return {
+          id: t.id,
+          label: t.name,
+          value: number(sum(t.values)),
+          note: large === null ? "" : `${percent(large, 1)} at 10 MiB or more`,
+          days: dailyTotals(data.optional, t.event, app),
+          partial: isUnfinished(data.optional),
+        };
+      });
   return (
     <>
-      {cloud && latest ? (
-        <section className="hero" aria-label="Storage summary">
-          <div className="hero-figures">
-            <div className="hero-main">
-              <span className="muted">Stored in the cloud</span>
-              <strong className="hero-value">{bytes(latest.storedBytes)}</strong>
-              <span className="muted small">
-                {first && history.length > 1
-                  ? `${signed(latest.storedBytes - first.storedBytes, bytes)} since ${shortDay(first.day)} · snapshot `
-                  : "Snapshot "}
-                <span className="nowrap">{latest.day} UTC</span>
-              </span>
-            </div>
-            <dl className="hero-stats">
-              <div>
-                <dt>Project data</dt>
-                <dd>{bytes(latest.logicalBytes)}</dd>
-              </div>
-              <div>
-                <dt>Storage overhead</dt>
-                <dd>{percent(latest.storedBytes - latest.logicalBytes, latest.logicalBytes)}</dd>
-              </div>
-              <div>
-                <dt>Per project</dt>
-                <dd>{latest.projects ? bytes(Math.round(latest.storedBytes / latest.projects)) : "—"}</dd>
-              </div>
-              <div>
-                <dt>Per account</dt>
-                <dd>{latest.accounts ? bytes(Math.round(latest.storedBytes / latest.accounts)) : "—"}</dd>
-              </div>
-              <div>
-                <dt>Revisions</dt>
-                <dd>{number(latest.revisions)}</dd>
-              </div>
-              <div>
-                <dt>Unknown-size artifacts</dt>
-                <dd className={latest.unknownArtifacts ? "warn-text" : undefined}>
-                  {number(latest.unknownArtifacts)}
-                </dd>
-              </div>
-            </dl>
-          </div>
-          <div className="hero-chart">
-            <div className="chart-title">
-              <h2>Storage over time</h2>
-            </div>
-            <LineChart
-              label="Stored and project data over time"
-              days={history.map((c) => c.day)}
-              series={[
-                { name: "Stored", values: history.map((c) => c.storedBytes), tone: "accent" },
-                { name: "Project data", values: history.map((c) => c.logicalBytes), tone: "fea", dashed: true },
-              ]}
-              format={bytes}
-              unit={2 ** 30}
-              area
-              height={240}
-            />
-          </div>
-        </section>
-      ) : (
-        <p className="notice">
-          {cloud
-            ? "No OpenZCAD cloud snapshot received in this range."
-            : "Cloud storage snapshots exist for OpenZCAD only. Opt-in size observations below include the selected app."}
-        </p>
-      )}
-
-      <div className="grid-2">
-        <Panel
-          title="Project sizes"
-          note={latest ? `${number(latest.projects)} cloud projects · latest snapshot` : "Latest snapshot"}
-          na={notApplicable(app, ["openzcad"])}
-        >
-          {latest ? (
+      <FigureChart
+        label="Storage over time"
+        groups={[{ level: "detailed", figures }]}
+        foot={
+          latest && (
+            <>
+              Snapshot of {shortDay(latest.day)} UTC, opted-in accounts only. Not billed disk usage.
+              {latest.unknownArtifacts > 0 && (
+                <span className="warn-text">
+                  {" "}
+                  {number(latest.unknownArtifacts)} {latest.unknownArtifacts === 1 ? "artifact has" : "artifacts have"} an unknown size.
+                </span>
+              )}
+            </>
+          )
+        }
+      />
+      <div className="pd-panels">
+        {hasSnapshots(app) && (
+          <Panel title="Cloud project sizes" note={latest && `${number(latest.projects)} projects`}>
             <Columns
-              items={sizeLabels.map((text, i) => ({
-                label: text,
-                value: sizes[i] ?? 0,
-                tone: i === 3 ? "warn" : "accent",
+              show="share"
+              empty={NO_SNAPSHOT}
+              items={(latest ? [latest.lt1mib, latest.mib1to10, latest.mib10to100, latest.gte100mib] : []).map((value, i) => ({
+                label: sizeLabels[i]!,
+                value,
               }))}
             />
-          ) : (
-            <p className="empty">No snapshot received.</p>
-          )}
-          <p className="panel-note">
-            Document bytes per project, excluding external assets.
-          </p>
-        </Panel>
-        <Panel title="Size observations" note={<LevelBadge level="detailed" />}>
-          <Legend
-            label="Size ranges"
-            items={sizeLabels.map((name, i) => ({ name, tone: sizeTones[i]! }))}
+            <p className="panel-note">Document size, without external assets.</p>
+          </Panel>
+        )}
+        <Panel title={sent.length > 1 ? "Size of saves and transfers" : "Size of saved projects"}>
+          <RangeBars
+            label="Sizes"
+            column="Operation"
+            ranges={sizeRanges}
+            above={{ from: 2, text: "10 MiB or more" }}
+            rows={sent.map((t) => ({ key: t.id, name: t.name, values: t.values }))}
           />
-          <div className="stack-group">
-            {observations.map(({ name, event, segments, sum }) => (
-              <div key={event}>
-                <div className="chart-title">
-                  <span>{name}</span>
-                  <span className="numeric">{number(sum)}</span>
-                </div>
-                <StackBar label={name} segments={segments} legend={false} />
-              </div>
-            ))}
-          </div>
-          <DataTable label="Size observations">
-            <table>
-              <thead>
-                <tr>
-                  <th>Operation</th>
-                  {sizeLabels.map((name) => (
-                    <th key={name} className="numeric">
-                      {name}
-                    </th>
-                  ))}
-                  <th className="numeric">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {observations.map(({ name, event, segments, sum }) => (
-                  <tr key={event}>
-                    <td>{name}</td>
-                    {segments.map((s) => (
-                      <td key={s.name} className="numeric">
-                        {number(s.value)}
-                      </td>
-                    ))}
-                    <td className="numeric">{number(sum)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </DataTable>
-          {transfersNa ? (
-            <NaRow title="Uploads, downloads and cloud saves" na={transfersNa} />
-          ) : (
-            <div className="panel-foot inline">
-              <span className="muted">Cloud saves under 1 s</span>
-              <span className="numeric">
-                {saveTotal ? percent((saves[0] ?? 0) + (saves[1] ?? 0), saveTotal) : "—"}
-              </span>
-            </div>
-          )}
-          <p className="panel-note">
-            Per operation, not bandwidth.
-          </p>
         </Panel>
       </div>
-
-      <Panel
-        title="Snapshot history"
-        note="Daily · latest first"
-        na={notApplicable(app, ["openzcad"])}
-      >
-        <TableScroll label="Snapshot history" className="tall wide">
-          <table>
-            <thead>
-              <tr>
-                <th>UTC day</th>
-                <th className="numeric">Accounts</th>
-                <th className="numeric">Projects</th>
-                <th className="numeric">Revisions</th>
-                <th className="numeric">Project data</th>
-                <th className="numeric">Stored</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.length ? (
-                [...history].reverse().map((c) => (
-                  <tr key={c.day}>
-                    <td className="nowrap">{c.day}</td>
-                    <td className="numeric">{number(c.accounts)}</td>
-                    <td className="numeric">{number(c.projects)}</td>
-                    <td className="numeric">{number(c.revisions)}</td>
-                    <td className="numeric">{bytes(c.logicalBytes)}</td>
-                    <td className="numeric">{bytes(c.storedBytes)}</td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="empty-cell">
-                    No cloud snapshots. Only OpenZCAD has an account census.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </TableScroll>
-        <p className="panel-note">
-          Consenting accounts only. Not billable disk usage.
-        </p>
-      </Panel>
+      {history.length > 1 && <SnapshotHistory history={history} />}
     </>
+  );
+}
+
+function storedFigures(history: CensusRow[]): Figure[] {
+  const latest = history.at(-1);
+  const figure = (id: string, name: string, key: "storedBytes" | "logicalBytes" | "projects" | "accounts" | "revisions", note: string): Figure => {
+    const isBytes = key === "storedBytes" || key === "logicalBytes",
+      format = isBytes ? bytes : number;
+    return {
+      id,
+      label: name,
+      value: latest ? format(latest[key]) : "—",
+      note,
+      days: history.map((r) => ({ day: r.day, value: r[key] })),
+      format,
+      unit: isBytes ? byteUnit(Math.max(...history.map((r) => r[key]))) : 1,
+      empty: NO_SNAPSHOT,
+    };
+  };
+  const each = (count: number) => {
+    const value = latest && eachOf(latest.storedBytes, count);
+    return value ? `${bytes(value)} each` : "";
+  };
+  return [
+    figure("stored", "Stored in the cloud", "storedBytes", latest ? since(history, (r) => r.storedBytes, bytes) : "No snapshot received"),
+    figure(
+      "data",
+      "Project data",
+      "logicalBytes",
+      latest ? `${percent(latest.storedBytes - latest.logicalBytes, latest.logicalBytes)} overhead` : "",
+    ),
+    figure("projects", "Cloud projects", "projects", latest ? each(latest.projects) : ""),
+    figure("optedin", "Opted-in accounts", "accounts", latest ? each(latest.accounts) : ""),
+    figure("revisions", "Saved revisions", "revisions", latest ? `${ratio(latest.revisions, latest.projects)} per project` : ""),
+  ];
+}
+
+const historyColumns = [
+  { id: "accounts", name: "Accounts", format: number },
+  { id: "projects", name: "Projects", format: number },
+  { id: "revisions", name: "Revisions", format: number },
+  { id: "logicalBytes", name: "Project data", format: bytes },
+  { id: "storedBytes", name: "Stored", format: bytes },
+] as const;
+function SnapshotHistory({ history }: { history: CensusRow[] }) {
+  const [sort, setSort] = useLocalSort({ key: "day", dir: "desc" });
+  return (
+    <details className="panel more-panel pd-history">
+      <summary>Every daily snapshot</summary>
+      <TableScroll label="Every daily snapshot" className="tall wide">
+        <table>
+          <thead>
+            <tr>
+              <SortHeader id="day" sort={sort} onSort={setSort} first="desc">
+                UTC day
+              </SortHeader>
+              {historyColumns.map((c) => (
+                <SortHeader key={c.id} id={c.id} sort={sort} onSort={setSort} numeric>
+                  {c.name}
+                </SortHeader>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sortRows(history, sort, {
+              day: (r) => r.day,
+              ...Object.fromEntries(historyColumns.map((c) => [c.id, (r: CensusRow) => r[c.id]])),
+            }).map((r) => (
+              <tr key={r.day}>
+                <td className="nowrap">{r.day}</td>
+                {historyColumns.map((c) => (
+                  <td key={c.id} className="numeric">
+                    {c.format(r[c.id])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
+    </details>
   );
 }

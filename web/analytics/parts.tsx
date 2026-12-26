@@ -13,20 +13,27 @@ import {
   type Query,
 } from "../../src/analytics/contract";
 import { number } from "../data";
-import { useLoader, usePopover, type Loader } from "../hooks";
-import { AppSwatch, LevelBadge } from "../ui";
+import { useLoader, usePopover, useQueryParam, type HistoryMode, type Loader } from "../hooks";
+import { SortHeader, sortRows, useLocalSort } from "../table";
+import { AppSwatch, HeaderControls, LevelBadge } from "../ui";
+import { appState, firstVisit } from "./apps/status";
 import type { AnalyticsClient } from "./client";
+import { filterNote } from "./filtering";
 import {
   change,
   countLabel,
   dimLabel,
+  isFilteredTo,
+  isFull,
   plural,
   rate,
   regionParts,
   sameFigure,
   share,
+  switched,
   toggleFilter,
   valueLabel,
+  withValues,
   type Change,
 } from "./format";
 import type { AnalyticsPageProps } from "./props";
@@ -50,6 +57,21 @@ export function useQuery({ app, from, to, filters }: Pick<AnalyticsPageProps, "a
   const key = JSON.stringify([app, from, to, filters]);
   return useMemo(() => ({ app, from, to, filters }), [key]);
 }
+
+/** Whether charts draw the earlier period: one choice, kept in the URL. */
+export function useCompare(): Compare {
+  const [value, set] = useQueryParam("compare", "on");
+  return { on: value !== "off", set: (on) => set(on ? "on" : "off") };
+}
+export type Compare = { on: boolean; set: (on: boolean) => void };
+
+/** A box that says whether something is switched on; crossed where that leaves it out. */
+export const Tick = ({ on, not = false }: { on: boolean; not?: boolean }) => (
+  <svg className={["tick", on && "on", on && not && "not"].filter(Boolean).join(" ")} viewBox="0 0 16 16" aria-hidden="true">
+    <rect x="1.5" y="1.5" width="13" height="13" rx="3.5" />
+    {on && <path d={not ? "m5.2 5.2 5.6 5.6m0-5.6-5.6 5.6" : "m4.6 8.3 2.3 2.3 4.6-5"} />}
+  </svg>
+);
 
 export const LIVE_POLL = 30_000;
 /** Who is online, refreshed every 30 s while the tab is visible. Failures keep the last answer. */
@@ -110,7 +132,7 @@ function LiveList({ title, rows, name, most = 3 }: { title: string; rows: Live["
 export const SAME_PATHS = "The same path in different apps counts as one page. Choose an app to see only its own.";
 export const mixesApps = (apps: AppConfig[], app: string) => app === "all" && apps.filter((a) => a.lastSeen).length > 1;
 
-/** "12 online now", with the pages they are on behind it. */
+/** "12 online", with the pages they are on behind it. */
 export function LiveNow({ live, count, mixed = false }: { live: Live | null; count: number | null; /** Pages of several apps are added up. */ mixed?: boolean }) {
   const [open, setOpen] = useState(false),
     root = useRef<HTMLDivElement>(null),
@@ -126,7 +148,7 @@ export function LiveNow({ live, count, mixed = false }: { live: Live | null; cou
     <>
       <i className={visitors ? "on" : undefined} aria-hidden="true" />
       <span>
-        <strong>{number(visitors)}</strong> online now
+        <strong>{number(visitors)}</strong> online
       </span>
     </>
   );
@@ -159,70 +181,13 @@ export function LiveNow({ live, count, mixed = false }: { live: Live | null; cou
   );
 }
 
-/**
- * The row above every analytics page: who is online, the active filters and which visitors the
- * page covers. It is always there, so adding a filter never moves the page. While something is
- * filtered it stays in view, so a click far down the page shows what it did and how to undo it.
- */
-export function Toolbar({
-  children,
-  filters,
-  setFilters,
-  apps,
-  level,
-  hint,
-  result,
-}: {
-  children?: ReactNode;
-  filters: Filter[];
-  setFilters: (filters: Filter[]) => void;
-  apps: AppConfig[];
-  level?: "basic" | "detailed";
-  /** Shown while nothing is filtered. */
-  hint?: string;
-  /** What the filters leave, e.g. "388 visitors". */
-  result?: string;
-}) {
-  const row = useRef<HTMLDivElement>(null),
-    remove = (next: Filter[]) => {
-      setFilters(next);
-      // The pressed button disappears; keep the keyboard's place.
-      row.current?.focus({ preventScroll: true });
-    };
-  return (
-    <div className={filters.length ? "an-toolbar is-filtered" : "an-toolbar"}>
-      <div className="an-toolbar-lead">
-        {children}
-        {level && <LevelBadge level={level} />}
-      </div>
-      <div className="an-filters" ref={row} tabIndex={-1} role="group" aria-label="Filters">
-        {filters.length > 0 && result && <strong className="an-filters-result">{result}</strong>}
-        {filters.map((f) => (
-          <button
-            key={f.dim}
-            type="button"
-            className="an-chip"
-            aria-label={`Remove filter: ${dimLabel[f.dim]} is ${valueLabel(f.dim, f.value, apps)}`}
-            title={valueLabel(f.dim, f.value, apps)}
-            onClick={() => remove(filters.filter((o) => o !== f))}
-          >
-            <span className="an-chip-dim">{dimLabel[f.dim]}</span>
-            <span className="an-chip-value">{valueLabel(f.dim, f.value, apps)}</span>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M7 7l10 10M17 7 7 17" />
-            </svg>
-          </button>
-        ))}
-        {filters.length > 1 && (
-          <button type="button" className="link-button" onClick={() => remove([])}>
-            Clear all
-          </button>
-        )}
-        {!filters.length && hint && <span className="an-hint">{hint}</span>}
-      </div>
-    </div>
-  );
-}
+/** Beside the filters: who is online now, and which visitors the page covers. */
+export const PageInfo = ({ level, ...live }: Parameters<typeof LiveNow>[0] & { level?: "basic" | "detailed" }) => (
+  <HeaderControls>
+    <LiveNow {...live} />
+    {level && <LevelBadge level={level} />}
+  </HeaderControls>
+);
 
 // ---- Headline numbers -----------------------------------------------------------------
 
@@ -266,14 +231,16 @@ export function Metrics({
   selected,
   onSelect,
   label = "Headline numbers",
+  className = "",
 }: {
   items: Metric[];
   selected?: string;
   onSelect?: (id: string) => void;
   label?: string;
+  className?: string;
 }) {
   return (
-    <div className={`an-metrics of-${items.length}`} role="group" aria-label={label}>
+    <div className={`an-metrics of-${items.length} ${className}`.trim()} role="group" aria-label={label}>
       {items.map((m) => {
         const body = (
           <>
@@ -314,21 +281,25 @@ export function RankRows({
   onFilter,
   apps,
   measure = "visitors",
+  children,
 }: {
   dim: Dimension;
   rows: BreakdownRow[];
   /** The measure for the whole selection, for the share. */
   total: number;
   filters: Filter[];
-  onFilter: (filter: Filter) => void;
+  onFilter: (value: string) => void;
   apps: AppConfig[];
   measure?: Measure;
+  /** A last item, under the rows. */
+  children?: ReactNode;
 }) {
-  const most = Math.max(1, ...rows.map((r) => amount(r, measure)));
+  const most = Math.max(1, ...rows.map((r) => amount(r, measure))),
+    full = isFull(filters, dim);
   return (
     <ol className="an-rows">
       {rows.map((r) => {
-        const active = filters.some((f) => f.dim === dim && f.value === r.value),
+        const active = isFilteredTo(filters, dim, r.value),
           n = amount(r, measure),
           text = valueLabel(dim, r.value, apps),
           region = dim === "region" ? regionParts(text) : null,
@@ -339,9 +310,10 @@ export function RankRows({
               type="button"
               className="an-row"
               aria-pressed={active}
+              disabled={full && !active}
               aria-label={`${text}: ${plural(n, measure.slice(0, -1))}, ${share(n, total)} of ${measure}. ${active ? "Remove filter" : "Filter by this"}`}
               title={text}
-              onClick={() => onFilter({ dim, value: r.value })}
+              onClick={() => onFilter(r.value)}
             >
               <span className="an-row-main">
                 <i className="an-bar" style={{ width: `${(n / most) * 100}%` }} />
@@ -361,6 +333,7 @@ export function RankRows({
           </li>
         );
       })}
+      {children && <li>{children}</li>}
     </ol>
   );
 }
@@ -404,10 +377,12 @@ export function RankCard({
   tabs: Tab[];
   rows: (dim: Dimension) => BreakdownRow[];
   total: number;
+  /** What the rows and the total were counted under. */
   query: Query;
   client: AnalyticsClient;
+  /** The filters as they are now: ahead of `query` while an answer is on its way. */
   filters: Filter[];
-  setFilters: (filters: Filter[]) => void;
+  setFilters: (filters: Filter[], mode?: HistoryMode) => void;
   apps: AppConfig[];
   /** Opposite "View all": a link to the page about this list. */
   action?: ReactNode;
@@ -418,9 +393,16 @@ export function RankCard({
   const [picked, setDim] = useState(tabs[0]!.dim),
     dim = tabs.some((t) => t.dim === picked) ? picked : tabs[0]!.dim,
     [open, setOpen] = useState(false),
+    opener = useRef<HTMLButtonElement>(null),
+    own = filters.find((f) => f.dim === dim),
     // The server ranks by visitors; a list of visits is put in its own order.
     list = measure === "visits" ? [...rows(dim)].sort((a, b) => b.count - a.count) : rows(dim);
-  const filter = (f: Filter) => setFilters(toggleFilter(filters, f));
+  // A filtered list holds only what was chosen, so the way to the rest stands right below it.
+  const more = own && (
+    <button ref={opener} type="button" className="link-button an-add" onClick={() => setOpen(true)}>
+      {own.not ? "Leave out" : "Add"} another {dimLabel[dim].toLowerCase()}
+    </button>
+  );
   return (
     <section className="panel an-card">
       <div className="an-card-head">
@@ -434,15 +416,28 @@ export function RankCard({
             <span>{measure === "visits" ? "Visits" : "Visitors"}</span>
             <span>Share</span>
           </div>
-          <RankRows dim={dim} rows={list} total={total} filters={filters} onFilter={filter} apps={apps} measure={measure} />
+          <RankRows
+            dim={dim}
+            rows={list}
+            total={total}
+            filters={filters}
+            onFilter={(value) => setFilters(toggleFilter(filters, dim, value))}
+            apps={apps}
+            measure={measure}
+          >
+            {more}
+          </RankRows>
         </>
       ) : (
-        <p className="empty an-card-empty">{(!filters.length && emptyText[dim]) || "Nothing in this selection."}</p>
+        <div className="empty an-card-empty">
+          <p>{(!filters.length && emptyText[dim]) || "Nothing in this selection."}</p>
+          {more}
+        </div>
       )}
       {note && list.length > 0 && <p className="an-note">{note}</p>}
       <div className="an-card-foot">
-        {list.length > 0 && (
-          <button type="button" className="link-button" onClick={() => setOpen(true)}>
+        {list.length > 0 && !own && (
+          <button ref={opener} type="button" className="link-button" onClick={() => setOpen(true)}>
             {/* A short list is already complete; behind it are only further measures. */}
             {list.length < BREAKDOWN_LIMIT ? "Details" : "View all"}
             <span className="sr-only">: {title.toLowerCase()}</span>
@@ -460,9 +455,14 @@ export function RankCard({
           note={note}
           query={query}
           client={client}
+          filters={filters}
+          setFilters={setFilters}
           apps={apps}
-          onClose={() => setOpen(false)}
-          onFilter={filter}
+          onClose={() => {
+            setOpen(false);
+            // The button that opened it may have given way to another one.
+            opener.current?.focus({ preventScroll: true });
+          }}
         />
       )}
     </section>
@@ -476,69 +476,112 @@ export const searchRows = (rows: BreakdownRow[], dim: Dimension, text: string, a
     ? rows.filter((r) => r.value.toLowerCase().includes(find) || valueLabel(dim, r.value, apps).toLowerCase().includes(find))
     : rows;
 };
+/**
+ * The rows to choose from. Values in use that nothing in this selection has are listed too, with
+ * their zero, so that they can be switched off. In a list that was cut they may just be further down.
+ */
+export const choices = ({ dim, rows, truncated }: Breakdown, chosen: string[]): BreakdownRow[] =>
+  truncated
+    ? rows
+    : [
+        ...chosen
+          .filter((value) => !rows.some((r) => r.value === value))
+          .map((value) => ({ value, visitors: 0, count: 0, ...(dim !== "page" && dim !== "event" && { bounceRate: null }) })),
+        ...rows,
+      ];
+
+/**
+ * Every row of a list with the list's own filter left out: what choosing another one would add.
+ * Under that filter the card's total covers only the rows it chose, so theirs is asked for too.
+ */
+export async function everyRow(
+  client: AnalyticsClient,
+  query: Query,
+  dim: Dimension,
+  { total, measure }: { total: number; measure: Measure },
+  signal?: AbortSignal,
+): Promise<{ data: Breakdown; total: number }> {
+  const open = { ...query, filters: withValues(query.filters, dim, []) },
+    filtered = open.filters.length < query.filters.length;
+  const [data, whole] = await Promise.all([client.breakdown(open, dim, BREAKDOWN_MAX, signal), filtered ? client.report(open, signal) : null]);
+  return { data, total: !whole ? total : measure === "visits" ? whole.detailedVisits : whole.totals.visitors };
+}
 
 export function DetailTable({
-  data,
+  dim,
+  rows: unsorted,
   total,
   measure = "visitors",
   apps,
   filters,
   onPick,
 }: {
-  data: Breakdown;
+  dim: Dimension;
+  rows: BreakdownRow[];
   total: number;
   measure?: Measure;
   apps: AppConfig[];
   filters: Filter[];
-  onPick: (filter: Filter) => void;
+  onPick: (value: string) => void;
 }) {
-  const { dim } = data,
+  const own = filters.find((f) => f.dim === dim),
+    full = isFull(filters, dim),
     bounce = dim !== "page" && dim !== "event",
     byVisits = measure === "visits",
-    // The measure behind the share stands beside it and gives the order, as on the card.
-    rows = byVisits ? [...data.rows].sort((a, b) => b.count - a.count) : data.rows,
-    [first, last] = byVisits ? [countLabel(dim), "Visitors"] : ["Visitors", countLabel(dim)];
+    // The measure behind the share stands beside it and gives the first order, as on the card.
+    [first, last] = byVisits ? (["count", "visitors"] as const) : (["visitors", "count"] as const),
+    heading = { visitors: "Visitors", count: countLabel(dim) },
+    [sort, setSort] = useLocalSort({ key: first, dir: "desc" }),
+    rows = sortRows(unsorted, sort, {
+      name: (r) => valueLabel(dim, r.value, apps),
+      visitors: (r) => r.visitors,
+      count: (r) => r.count,
+      bounce: (r) => r.bounceRate,
+    }),
+    column = { sort, onSort: setSort, numeric: true };
   return (
     <table className="an-table">
       <thead>
         <tr>
-          <th scope="col">{dimLabel[dim]}</th>
-          <th scope="col" className="numeric">
-            {first}
-          </th>
+          <SortHeader id="name" sort={sort} onSort={setSort}>
+            {dimLabel[dim]}
+          </SortHeader>
+          <SortHeader id={first} {...column}>
+            {heading[first]}
+          </SortHeader>
           <th scope="col" className="numeric">
             {dim === "event" ? "Conversion" : "Share"}
           </th>
-          <th scope="col" className="numeric">
-            {last}
-          </th>
+          <SortHeader id={last} {...column} className="an-optional">
+            {heading[last]}
+          </SortHeader>
           {bounce && (
-            <th scope="col" className="numeric an-optional">
+            <SortHeader id="bounce" {...column} className="an-optional">
               Bounce rate
-            </th>
+            </SortHeader>
           )}
         </tr>
       </thead>
       <tbody>
         {rows.map((r) => {
-          const app = dim === "app" ? apps.find((a) => a.id === r.value) : undefined;
+          const app = dim === "app" ? apps.find((a) => a.id === r.value) : undefined,
+            on = !!own?.values.includes(r.value),
+            out = on && !!own?.not,
+            locked = full && !on;
           return (
-            <tr key={r.value}>
+            // The whole row can be pressed; the button in it is for the keyboard and screen readers.
+            <tr key={r.value} className={[out ? "is-left-out" : on && "is-chosen", locked && "is-locked"].filter(Boolean).join(" ") || undefined} onClick={locked ? undefined : () => onPick(r.value)}>
               <td>
-                <button
-                  type="button"
-                  className="an-cell-button"
-                  aria-pressed={filters.some((f) => f.dim === dim && f.value === r.value)}
-                  title="Filter by this"
-                  onClick={() => onPick({ dim, value: r.value })}
-                >
+                <button type="button" className="an-cell-button" aria-pressed={on} disabled={locked}>
+                  <Tick on={on} not={out} />
                   {app && <AppSwatch app={app} />}
-                  {valueLabel(dim, r.value, apps)}
+                  <span className="an-cell-label">{valueLabel(dim, r.value, apps)}</span>
+                  {out && <span className="an-out">Left out</span>}
                 </button>
               </td>
               <td className="numeric">{number(amount(r, measure))}</td>
               <td className="numeric muted">{share(amount(r, measure), total)}</td>
-              <td className="numeric">{number(byVisits ? r.visitors : r.count)}</td>
+              <td className="numeric an-optional">{number(byVisits ? r.visitors : r.count)}</td>
               {bounce && <td className="numeric an-optional">{rate(r.bounceRate)}</td>}
             </tr>
           );
@@ -548,6 +591,7 @@ export function DetailTable({
   );
 }
 
+/** Every row of a card, to look up and to choose several from. A choice applies at once. */
 function DetailDialog({
   title,
   tabs,
@@ -557,41 +601,58 @@ function DetailDialog({
   note,
   query,
   client,
+  filters,
+  setFilters,
   apps,
   onClose,
-  onFilter,
 }: {
   title: string;
   tabs: Tab[];
   initial: Dimension;
   total: number;
   measure: Measure;
-  note?: string;
-  query: Query;
-  client: AnalyticsClient;
-  apps: AppConfig[];
   onClose: () => void;
-  onFilter: (filter: Filter) => void;
-}) {
+} & Pick<Parameters<typeof RankCard>[0], "note" | "query" | "client" | "filters" | "setFilters" | "apps">) {
   const dialog = useRef<HTMLDialogElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     search = useRef<HTMLInputElement>(null),
+    wrote = useRef<string | null>(null),
     [dim, setDim] = useState(initial),
     [text, setText] = useState(""),
+    // "is not" can be chosen before there is a value to leave out.
+    [leaving, setLeaving] = useState(false),
     id = useId();
-  const list = useLoader((signal) => client.breakdown(query, dim, BREAKDOWN_MAX, signal), [client, query, dim], {
-      errorMessage: failure,
-    }),
-    data = list.data?.dim === dim ? list.data : null,
-    found = data ? searchRows(data.rows, dim, text, apps) : [];
+  const own = filters.find((f) => f.dim === dim),
+    chosen = own?.values ?? [],
+    not = own ? !!own.not : leaving,
+    // Choosing rows of this list does not change what is in it.
+    open = useQuery({ ...query, filters: withValues(query.filters, dim, []) });
+  const list = useLoader((signal) => everyRow(client, query, dim, { total, measure }, signal), [client, open, dim], { errorMessage: failure }),
+    loaded = list.data?.data.dim === dim ? list.data : null,
+    rows = loaded ? choices(loaded.data, chosen) : [],
+    found = searchRows(rows, dim, text, apps);
+  // Typing should search; on touch screens the keyboard would cover the list, so the heading takes
+  // focus there.
+  const start = () => (matchMedia("(pointer: coarse)").matches ? heading : search).current?.focus();
   useEffect(() => {
-    // showModal traps focus, marks the page inert and closes on Escape.
+    // showModal traps focus, marks the page inert and closes on Escape. It focuses the first
+    // control, a tab or Close.
     dialog.current?.showModal();
-    // It focuses the first control, a tab or Close. Typing should search; on touch screens the
-    // keyboard would cover the list, so the heading takes focus there.
-    (matchMedia("(pointer: coarse)").matches ? heading : search).current?.focus();
+    start();
   }, []);
   const close = useCallback(() => dialog.current?.close(), []);
+  // One opening is one step back in the browser, however many rows it changes. After such a step
+  // the entry is another one, which must not be overwritten.
+  const choose = (values: string[], leave = not) => {
+    setFilters(withValues(filters, dim, values, leave), wrote.current === location.search ? "replace" : "push");
+    wrote.current = location.search;
+  };
+  const turn = (leave: boolean) => {
+    setLeaving(leave);
+    if (own && leave !== not) choose(chosen, leave);
+  };
+  const name = dimLabel[dim],
+    footnote = not && (dim === "page" || dim === "event") ? filterNote(dim) : note;
   return (
     <dialog
       ref={dialog}
@@ -615,6 +676,7 @@ function DetailDialog({
             onPick={(next) => {
               setDim(next);
               setText("");
+              setLeaving(false);
             }}
           />
           <button type="button" className="icon-link an-close" onClick={close}>
@@ -624,48 +686,85 @@ function DetailDialog({
             <span className="sr-only">Close</span>
           </button>
         </div>
-        <input
-          ref={search}
-          type="search"
-          value={text}
-          placeholder={`Search ${dimLabel[dim].toLowerCase()}`}
-          aria-label={`Search ${dimLabel[dim].toLowerCase()}`}
-          onChange={(e) => setText(e.target.value)}
-        />
+        <div className="an-dialog-find">
+          <input
+            ref={search}
+            type="search"
+            value={text}
+            placeholder={`Search ${name.toLowerCase()}`}
+            aria-label={`Search ${name.toLowerCase()}`}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <span className="an-condition">
+            {name}
+            <span className="segmented" role="group" aria-label="Condition">
+              <button type="button" aria-pressed={!not} onClick={() => turn(false)}>
+                is
+              </button>
+              <button type="button" aria-pressed={not} onClick={() => turn(true)}>
+                is not
+              </button>
+            </span>
+          </span>
+        </div>
         <div className="an-dialog-list" tabIndex={0} role="region" aria-label={`${title}: all rows`}>
           {list.error ? (
             <p className="error-message" role="alert">
               {list.error}
             </p>
-          ) : !data ? (
+          ) : !loaded ? (
             <p className="empty" role="status">
               Loading…
             </p>
           ) : found.length ? (
             <DetailTable
-              data={{ ...data, rows: found }}
-              total={total}
+              dim={dim}
+              rows={found}
+              total={loaded.total}
               measure={measure}
               apps={apps}
-              filters={query.filters}
-              onPick={(f) => {
-                onFilter(f);
-                close();
-              }}
+              filters={filters}
+              onPick={(value) => choose(switched(chosen, value))}
             />
           ) : (
             <p className="empty">{text ? `Nothing matches “${text}”.` : "Nothing in this selection."}</p>
           )}
         </div>
-        {note && <p className="muted small">{note}</p>}
-        <p className="muted small" role="status">
-          {data &&
-            (text
-              ? `${plural(found.length, "match", "matches")} in ${plural(data.rows.length, "row")}`
-              : data.truncated
-                ? `The first ${number(data.rows.length)} rows by visitors`
-                : plural(data.rows.length, "row"))}
-        </p>
+        {footnote && <p className="muted small">{footnote}</p>}
+        <div className="an-dialog-foot">
+          <p role="status">
+            {chosen.length > 0 && (
+              <strong>
+                {number(chosen.length)} {not ? "left out" : "chosen"}
+              </strong>
+            )}{" "}
+            <span className="muted small">
+              {isFull(filters, dim)
+                ? "That is as many as filters can hold."
+                : loaded &&
+                  (text
+                    ? `${plural(found.length, "match", "matches")} in ${plural(rows.length, "row")}`
+                    : loaded.data.truncated
+                      ? `The first ${number(rows.length)} rows by visitors`
+                      : plural(rows.length, "row"))}
+            </span>
+          </p>
+          {chosen.length > 0 && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                choose([]);
+                start();
+              }}
+            >
+              Clear
+            </button>
+          )}
+          <button type="button" className="primary" onClick={close}>
+            Done
+          </button>
+        </div>
       </div>
     </dialog>
   );
@@ -709,10 +808,17 @@ export function SetUp({ apps, app, navigate }: Pick<AnalyticsPageProps, "apps" |
         {text}
       </button>
     );
+  const first = apps.filter((a) => appState(a) === "waiting");
+  if (!one && first.length)
+    return (
+      <EmptyState title={firstVisit(first)} action={open("Open settings")}>
+        <p>Paste each app’s script tag into its pages, then open one of them. This page updates by itself.</p>
+      </EmptyState>
+    );
   if (!one)
     return (
       <EmptyState title="No visits yet" action={open(apps.length ? "Set up an app" : "Add an app")}>
-        <p>Add your site’s hostname, then paste one script tag into its pages.</p>
+        <p>Add your app’s hostname, then paste one script tag into its pages.</p>
       </EmptyState>
     );
   if (!one.hosts.length)
@@ -730,7 +836,7 @@ export function SetUp({ apps, app, navigate }: Pick<AnalyticsPageProps, "apps" |
   return (
     <EmptyState title="Waiting for the first visit" action={open("Get the install snippet")}>
       <p>
-        Paste the script tag into the pages of {one.hosts[0]}, then open the site once. This page updates by itself.
+        Paste the script tag into the pages of {one.hosts[0]}, then open it once. This page updates by itself.
       </p>
     </EmptyState>
   );

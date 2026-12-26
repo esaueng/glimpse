@@ -1,5 +1,6 @@
 // What an app's registry entry says about its collection, in words.
 import { LIVE_SECONDS, type AppConfig } from "../../../src/analytics/contract";
+import { number } from "../../data";
 import { ago } from "../../inbox";
 
 export type AppState = "live" | "receiving" | "quiet" | "waiting" | "paused" | "unset";
@@ -20,6 +21,9 @@ export const stateLabel: Record<AppState, string> = {
   paused: "Paused",
   unset: "No hostname yet",
 };
+/** For apps that are set up and have had no visit yet. */
+export const firstVisit = (apps: AppConfig[]) =>
+  `Waiting for the first visit to ${apps.length === 1 ? apps[0]!.name : `${number(apps.length)} apps`}`;
 export const lastSeen = (app: AppConfig, now = Date.now()) => {
   if (!app.lastSeen) return "Never";
   const text = ago(app.lastSeen, now);

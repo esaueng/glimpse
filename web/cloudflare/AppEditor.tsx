@@ -10,7 +10,7 @@ const slug = (name: string) =>
     .slice(0, 80) || "app";
 
 /**
- * Modal editor for an app's name, visibility and budget. It takes focus when it
+ * Modal editor for a cost group's name, visibility and budget. It takes focus when it
  * opens, closes on Escape, Cancel or a successful save, and hands focus back
  * through `restoreFocus` (the invoking button) when it unmounts.
  */
@@ -72,7 +72,7 @@ export function AppEditor({
             });
             close();
           } catch {
-            setError("Could not save app settings. Try again.");
+            setError("Could not save. Try again.");
           } finally {
             setSaving(false);
           }
@@ -81,12 +81,11 @@ export function AppEditor({
         <h2 id={titleId}>{app.id ? `Edit ${app.name}` : "Add cost group"}</h2>
         {!app.id && (
           <p className="panel-note">
-            A name to assign Cloudflare resources to, with its own budget. It does not measure
-            visits: for that, use Add app on the Apps page.
+            A name to collect Cloudflare resources under. To measure visits, add an app in the settings instead.
           </p>
         )}
         <label>
-          {app.id ? "App name" : "Name"}
+          Name
           <input
             ref={nameInput}
             value={name}
@@ -107,7 +106,7 @@ export function AppEditor({
           </select>
         </label>
         <label>
-          Metered usage budget · USD / billing period
+          Budget for usage, USD per billing period
           <input
             type="number"
             min="0.01"
@@ -125,7 +124,7 @@ export function AppEditor({
         )}
         <div className="cf-actions">
           <button className="primary" aria-disabled={saving || undefined}>
-            {saving ? "Saving…" : app.id ? "Save app" : "Save cost group"}
+            {saving ? "Saving…" : app.id ? "Save" : "Add cost group"}
           </button>
           <button type="button" onClick={close}>
             Cancel

@@ -261,7 +261,8 @@ export type Activity = Record<ActivityField, number | null>;
 export type Census = Record<(typeof CENSUS_FIELDS)[number], number> & {
   generation: number;
 } & Partial<Activity>;
-export type CensusRow = Census & { day: string; app: "openzcad" };
+/** `app` says whose snapshot it is: OpenZCAD Beta (`openzcad`) or Stable. */
+export type CensusRow = Census & { day: string; app: "openzcad" | "openzcad-stable" };
 const isCount = (value: unknown): value is number =>
   typeof value === "number" &&
   Number.isSafeInteger(value) &&

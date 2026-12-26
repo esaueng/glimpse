@@ -6,3 +6,4 @@ dist/
 !.env.example
 coverage/
 dist-demo/
+__pycache__/

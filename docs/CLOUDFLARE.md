@@ -47,7 +47,9 @@ Coverage does not configure a deployed Worker or prove scheduled collection.
   other unmatched charges remain **Unassigned**, while staying in account totals.
 - Binding references suggest ownership; multiple owners produce **Shared
   infrastructure**. Names provide fallback suggestions. Manual assignments survive
-  discovery. New apps start **Not classified**, except the three public integrations.
+  discovery. New apps start **Not classified**, except the public ones: OpenZCAD, OpenFEA and OpenLattice3D.
+  A group stands for a Worker. `openzcad-stable` is named OpenZCAD Stable and `openzcad-beta` OpenZCAD Beta, but
+  `openzcad` stays OpenZCAD. Groups that exist keep their names.
 - Counters sum over dates. Storage shows daily peaks and the peak in the selected
   range, never summed or converted into billable GB-months.
 - Forecasts require three reported billing days and extrapolate through the latest

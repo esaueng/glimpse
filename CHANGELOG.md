@@ -11,6 +11,8 @@ what runs. What was checked in production is in the [validation ledger](docs/VAL
 
 ### Changed
 
+- OpenZCAD Beta and Stable are two separate apps, with one filter system on every page
+  ([#56](https://github.com/esaueng/glimpse/pull/56), optional migration `0010`).
 - The Cloudflare monitor checks the account by its ID (`CF_ACCOUNT_ID`) instead of the name "Esau", so it works with any
   account. Its coverage row is now called "Cloudflare connection".
 - Only a signed-in person can change apps and webhook sources. An Access service token gets 403 there. It can still

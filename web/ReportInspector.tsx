@@ -108,141 +108,141 @@ export function ReportInspector({
     }
   }
   return (
-    <section className="panel report-panel">
-      <div className="panel-heading">
-        <div>
-          <h2>User-shared reports</h2>
-          <p>Opened locally. No automatic upload.</p>
-        </div>
-        <div className="report-actions">
-          {demo && (
+    <details className="panel more-panel issues-more">
+      <summary>Open a report someone shared</summary>
+      <div className="report-body">
+        <div className="report-open">
+          <p className="muted small">It is read in this browser and not uploaded.</p>
+          <div className="report-actions">
+            {demo && (
+              <button
+                type="button"
+                onClick={() => {
+                  sequence.current++;
+                  parse(JSON.stringify(sampleReport(app)));
+                }}
+              >
+                Load sample report
+              </button>
+            )}
+            <button type="button" onClick={() => input.current?.click()}>
+              Choose a file
+            </button>
             <button
               type="button"
               onClick={() => {
                 sequence.current++;
-                parse(JSON.stringify(sampleReport(app)));
+                setPaste(!paste);
               }}
+              aria-expanded={paste}
             >
-              Load sample report
+              Paste JSON
             </button>
-          )}
-          <button type="button" onClick={() => input.current?.click()}>
-            Inspect a report
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              sequence.current++;
-              setPaste(!paste);
+          </div>
+          <input
+            ref={input}
+            aria-label="Diagnostic report file"
+            type="file"
+            accept=".json,application/json"
+            className="file-input"
+            onChange={(e) => {
+              void inspect(e.currentTarget.files?.[0]);
+              e.currentTarget.value = "";
             }}
-            aria-expanded={paste}
-          >
-            Paste JSON
-          </button>
+          />
         </div>
-        <input
-          ref={input}
-          aria-label="Diagnostic report file"
-          type="file"
-          accept=".json,application/json"
-          className="file-input"
-          onChange={(e) => {
-            void inspect(e.currentTarget.files?.[0]);
-            e.currentTarget.value = "";
-          }}
-        />
-      </div>
-      {paste && (
-        <form
-          className="report-paste"
-          onSubmit={(e) => {
-            e.preventDefault();
-            sequence.current++;
-            parse(text);
-          }}
-        >
-          <label>
-            Report JSON
-            <textarea
-              value={text}
-              maxLength={65536}
-              onChange={(e) => setText(e.target.value)}
-              spellCheck={false}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "report-error" : undefined}
-            />
-          </label>
-          <div>
-            <button type="submit" disabled={!text.trim()}>
-              Inspect pasted report
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setText("");
-                setPaste(false);
-                setError("");
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-      <p className="sr-only" role="status">
-        {announcement}
-      </p>
-      {error && (
-        <p id="report-error" className="error-message" role="alert">
-          {error}
+        {paste && (
+          <form
+            className="report-paste"
+            onSubmit={(e) => {
+              e.preventDefault();
+              sequence.current++;
+              parse(text);
+            }}
+          >
+            <label>
+              Report JSON
+              <textarea
+                value={text}
+                maxLength={65536}
+                onChange={(e) => setText(e.target.value)}
+                spellCheck={false}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "report-error" : undefined}
+              />
+            </label>
+            <div>
+              <button type="submit" disabled={!text.trim()}>
+                Inspect pasted report
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setText("");
+                  setPaste(false);
+                  setError("");
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+        <p className="sr-only" role="status">
+          {announcement}
         </p>
-      )}
-      {report && (
-        <>
-          <div className="report-status">
-            <strong>{appName(report.app)} · user-shared counts</strong>
-            <span>Current opted-in page only; no event order or identity.</span>
-            <button
-              onClick={() => {
-                sequence.current++;
-                setReport(null);
-                setError("");
-                setText("");
-                setAnnouncement("Report cleared.");
-              }}
-            >
-              Clear report
-            </button>
-          </div>
-          {skipped > 0 && <p className="panel-note">{skippedText(skipped)}</p>}
-          <TableScroll label="Local diagnostic report">
-            <table>
-              <thead>
-                <tr>
-                  <th>Measure</th>
-                  <th>Range or kind</th>
-                  <th className="numeric">Count</th>
-                </tr>
-              </thead>
-              <tbody>
-                {report.rows.length ? (
-                  report.rows.map((r) => (
-                    <tr key={`${r.event}:${r.bucket}`}>
-                      <td title={r.event}>{eventLabel(r.event)}</td>
-                      <td title={r.bucket}>{bucketLabel(r.event, r.bucket)}</td>
-                      <td className="numeric">{number(r.count)}</td>
-                    </tr>
-                  ))
-                ) : (
+        {error && (
+          <p id="report-error" className="error-message" role="alert">
+            {error}
+          </p>
+        )}
+        {report && (
+          <>
+            <div className="report-status">
+              <strong>{appName(report.app)} · user-shared counts</strong>
+              <span>Current opted-in page only; no event order or identity.</span>
+              <button
+                onClick={() => {
+                  sequence.current++;
+                  setReport(null);
+                  setError("");
+                  setText("");
+                  setAnnouncement("Report cleared.");
+                }}
+              >
+                Clear report
+              </button>
+            </div>
+            {skipped > 0 && <p className="panel-note">{skippedText(skipped)}</p>}
+            <TableScroll label="Local diagnostic report">
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan={3}>{skipped ? "No counts to show." : "Report contains no diagnostic counts."}</td>
+                    <th>Measure</th>
+                    <th>Range or kind</th>
+                    <th className="numeric">Count</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
-          </TableScroll>
-        </>
-      )}
-    </section>
+                </thead>
+                <tbody>
+                  {report.rows.length ? (
+                    report.rows.map((r) => (
+                      <tr key={`${r.event}:${r.bucket}`}>
+                        <td title={r.event}>{eventLabel(r.event)}</td>
+                        <td title={r.bucket}>{bucketLabel(r.event, r.bucket)}</td>
+                        <td className="numeric">{number(r.count)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={3}>{skipped ? "No counts to show." : "Report contains no diagnostic counts."}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </TableScroll>
+          </>
+        )}
+      </div>
+    </details>
   );
 }

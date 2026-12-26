@@ -2,6 +2,8 @@
 // together with docs/PRIVACY.md and the code that keeps it.
 import type { ReactNode } from "react";
 import { BASIC_RETENTION_DAYS, DETAILED_RETENTION_DAYS } from "../../src/analytics/contract";
+import { APP_NAMES, BUILTIN_APPS } from "../../src/contract";
+import "../settings.css";
 import { levels, Panel } from "../ui";
 
 const rows: [string, ReactNode, ReactNode][] = [
@@ -60,12 +62,8 @@ export function PrivacyPage() {
               <th>
                 <span className="sr-only">Topic</span>
               </th>
-              <th scope="col">
-                {levels.basic.label}
-              </th>
-              <th scope="col">
-                {levels.detailed.label}
-              </th>
+              <th scope="col">{levels.basic.label}</th>
+              <th scope="col">{levels.detailed.label}</th>
             </tr>
           </thead>
           <tbody>
@@ -83,10 +81,10 @@ export function PrivacyPage() {
           </tbody>
         </table>
       </Panel>
-      <div className="grid-2">
+      <div className="grid-2 privacy">
         <Panel title="Never stored, at either level">
           <ul className="plain-list">
-            <li>IP addresses and user-agent strings</li>
+            <li>IP addresses and user-agent strings. They are used in memory to make the daily hash, then discarded</li>
             <li>Full URLs and query strings, except campaign fields</li>
             <li>Page titles and form input</li>
           </ul>
@@ -98,43 +96,39 @@ export function PrivacyPage() {
             Event names and campaign fields are checked less strictly, and the referring site is stored with its
             full hostname. Do not use personal codes in campaign links.
           </p>
-          <p className="panel-note">
-            The IP address and user agent are used in memory to make the daily hash, then discarded.
-          </p>
         </Panel>
         <Panel title="Turning it off">
           <ul className="plain-list">
             <li>Global Privacy Control and Do Not Track stop both levels</li>
             <li>Visitors can opt out of detailed collection at any time</li>
             <li>You can pause an app, or turn off its detailed level, in Apps. This does not affect the metrics below</li>
-            <li>Deleting an app deletes all of its visits and events</li>
+            <li>Deleting an app deletes all of its visits and events. Built-in apps can be paused, not deleted</li>
           </ul>
         </Panel>
       </div>
-      <Panel title="Product and health metrics" note="OpenZCAD, OpenFEA, OpenLattice3D">
-        <p className="muted">
-          Issues, Performance, Usage and Storage use daily totals that these apps send themselves. They
-          are separate from web analytics and have stricter limits.
+      <Panel title="Product and health metrics" className="privacy" note={BUILTIN_APPS.map((a) => APP_NAMES[a]).join(", ")}>
+        <p>
+          Performance, Usage, Storage and the diagnostics on Issues use daily totals that these apps send themselves.
+          They are separate from web analytics and have stricter limits.
         </p>
         <Facts
           items={[
             [
               "Basic",
-              "API counts, errors and coarse latency. OpenZCAD also reports total cloud accounts, active web logins and visible app starts, with beta and stable apart.",
+              "API counts, errors and coarse latency. OpenZCAD Beta and Stable also report total cloud accounts, active web logins and visible app starts.",
             ],
             [
               "After opt-in",
-              "Allowlisted feature categories, CAD operation kinds, workflow steps, diagnostic codes, size, part-count and lattice-cell ranges, coarse timing distributions and OpenFEA solver outcomes. OpenZCAD cloud totals and account activity counts need a separate account permission that expires after 30 days.",
+              "Allowlisted feature categories, CAD operation kinds, workflow steps, diagnostic codes, ranges of size, part count and lattice cells, coarse timing distributions and OpenFEA solver outcomes. OpenZCAD cloud totals and account activity counts need a separate account permission that expires after 30 days.",
             ],
             [
               "Never included",
-              "Model contents, geometry, filenames, project names, emails, account or project IDs, URLs, raw messages or stacks, cookies, fingerprints, visitor IDs, session IDs or individual histories. Data stays separate per app and OpenZCAD channel.",
+              "Model contents, geometry, filenames, project names, emails, account or project IDs, URLs, raw messages or stacks, cookies, fingerprints, visitor IDs, session IDs or individual histories. Data stays separate per app; OpenZCAD Beta and Stable are separate apps.",
             ],
             [
               "Withdrawing",
               "In the app: OpenZCAD Settings → Privacy, OpenFEA Storage, or OpenLattice3D’s analytics setting. Account statistics are revoked separately in OpenZCAD Settings → Privacy. This stops future collection in that scope; totals already added up cannot be traced back to remove one person. Do Not Track and Global Privacy Control stop browser sending, while the account permission lasts until withdrawn or expired.",
             ],
-            ["Kept for", "90 UTC days."],
             [
               "Reading the numbers",
               "Account snapshots show the latest totals in range. Workspace sessions include reloads and repeat visits, and delivery can fail. Unknown, not received and unsupported do not mean zero. There is no count of unique anonymous users, and combined views do not track people across apps.",
@@ -143,19 +137,28 @@ export function PrivacyPage() {
               "Reports",
               "Optional reports contain only counts from the current opted-in page. Users download and review them before choosing to share. Reports opened here stay in this page and are never uploaded or added to service statistics.",
             ],
+            ["Kept for", "90 UTC days."],
           ]}
         />
       </Panel>
-      <div className="grid-2">
+      <div className="privacy privacy-more">
+        <Panel title="Issue inbox">
+          <p>
+            Worker errors and scans that Cloudflare reports. Stored are the Worker's name, a title, the error type, up
+            to 15 stack frames, counts, times and your notes. Email and IP addresses, tokens and long IDs are removed
+            first; a name in an error message is not recognised. Closed issues are deleted 90 days after they were last
+            seen. Open ones stay.
+          </p>
+        </Panel>
         <Panel title="Infrastructure costs">
-          <p className="muted">
+          <p>
             Costs is authorized separately by the owner. It stores infrastructure resource names and
             IDs, app mappings, aggregate usage and costs for up to 400 days. It does not collect
             customer identities or model data. Public demo data is fictional.
           </p>
         </Panel>
         <Panel title="Consent rules still apply">
-          <p className="muted">
+          <p>
             Collecting without cookies is not automatically exempt from consent rules. Before you
             switch collection on, review the audience and jurisdiction, the notices and how long the
             infrastructure keeps data. This dashboard does not certify legal compliance.

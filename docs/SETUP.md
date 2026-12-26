@@ -8,7 +8,7 @@ Target: the existing Esau Cloudflare account that hosts `openzcad`, `openfea` an
 1. Install with `npm ci`. The dedicated `glimpse` D1 database now exists in the Esau account and its ID is configured in `wrangler.jsonc`. The owner authorized initial setup; `0001_aggregates.sql` is applied and the dashboard is deployed. For future authorized migrations, authenticate Wrangler for this account and run `npx wrangler d1 migrations apply DB --remote`. Future production migrations still require authorization. Local simulation uses `--local`. When recreating this setup elsewhere, create a separate database with `npx wrangler d1 create glimpse` and update its ID; do not reuse an application database.
 2. The primary hostname is `glimpse.esau.app`, attached to Worker `glimpse` for Production only. Its hostname-specific Cloudflare Access application, `Glimpse`, has one Allow policy: the existing `Internal admin tools - Cloudflare` policy (exact owner email **AND** Login Methods = Cloudflare). Only Cloudflare is selected as an available identity provider; One-time PIN, WARP authentication, bypass policies and broad account-member policies are not attached. The current owner identity was checked against the verified Cloudflare profile; do not put the email in this repository. Reusing this policy does not modify the six other applications already using it. `ACCESS_ISSUER` and `ACCESS_AUD` match the live team and this application's audience, and the custom-domain route is checked in. These are public token-validation configuration, not credentials. Keep production `workers_dev` disabled. Preview URLs are enabled only behind the separate `Glimpse previews` Access application described below. When recreating the application, update the audience from its Additional settings and run `npm run types`; protect the hostname before attaching its route. Do not broaden the policy when deploying.
 3. Confirm Access policies and logging/retention for app Workers, edge, Access, D1 backups. Glimpse logging/tracing is disabled. Do not enable raw request or telemetry-body logging. Verify that the intended audience/countries and controller notices support Basic server counters; opt-in remains required for Optional mode regardless of any local analytics exemption.
-4. Before deploying, with authorization, apply pending migrations: `npx wrangler d1 migrations list DB --remote` lists them (and `wrangler.preview-migrations.jsonc` for Preview). Main deploys automatically, so apply a migration before merging code that needs it. The Worker guards this at run time: `/api/stats` (needs `0001`–`0003`), `/api/cloudflare` (`0004`), `/api/issues`, `/api/sources` and `/hooks/*` (`0006`), and `/api/apps`, `/api/analytics/*`, `/t/event` and `/t/forget` (`0008` and `0009`) read Wrangler's `d1_migrations` ledger and return a 503, which on the `/api/*` routes names the missing migration; ingestion RPC is not guarded. `0005_census_activity.sql` is optional for this guard: until it is applied, `/api/stats` keeps serving and lists it in `pendingMigrations` (see [Account activity counts](#account-activity-counts-migration-0005)). Every new migration must be added to `REQUIRED_MIGRATIONS` in `src/migrations.ts`; a test fails otherwise. Then, with authorization, deploy Glimpse using `npx wrangler deploy`. The RPC entrypoints are `OpenZCADIngest` (beta), `OpenZCADStableIngest`, `OpenFEAIngest` and `OpenLattice3DIngest`. They bind a caller to its app and channel; these metrics have no HTTP ingestion route. (Web analytics does: `/t/event`.) The default HTTP handler protects assets, `/mcp` and every `/api/*` route; only `/healthz`, `/hooks/*` and `/t/*` are answered without an Access token. It validates the Access JWT itself, and fails closed for missing configuration. `/healthz` is a data-free liveness response in the Worker; the hostname-wide Access application still requires authentication before any path reaches the Worker, except paths with their own bypass application (`/hooks`, and `/t` once web analytics is opened).
+4. Before deploying, with authorization, apply pending migrations: `npx wrangler d1 migrations list DB --remote` lists them (and `wrangler.preview-migrations.jsonc` for Preview). Main deploys automatically, so apply a migration before merging code that needs it. The Worker guards this at run time: `/api/stats` (needs `0001`–`0003`), `/api/cloudflare` (`0004`), `/api/issues`, `/api/sources` and `/hooks/*` (`0006`), and `/api/apps`, `/api/analytics/*`, `/t/event` and `/t/forget` (`0008` and `0009`) read Wrangler's `d1_migrations` ledger and return a 503, which on the `/api/*` routes names the missing migration; ingestion RPC is not guarded. Three migrations are optional for this guard. Until `0005_census_activity.sql` or `0007_openzcad_channels.sql` is applied, `/api/stats` keeps serving and lists it in `pendingMigrations` (see [Account activity counts](#account-activity-counts-migration-0005)). Until `0010_openzcad_stable_app.sql` is applied, only the web analytics and settings of OpenZCAD Stable return 503 (see [OpenZCAD Beta and Stable](#openzcad-beta-and-stable-migrations-0007-and-0010)). Every new migration must be added to `REQUIRED_MIGRATIONS` in `src/migrations.ts`; a test fails otherwise. Then, with authorization, deploy Glimpse using `npx wrangler deploy`. The RPC entrypoints are `OpenZCADIngest` (OpenZCAD Beta), `OpenZCADStableIngest` (OpenZCAD Stable), `OpenFEAIngest` and `OpenLattice3DIngest`. Each binds its caller to one app; these metrics have no HTTP ingestion route. (Web analytics does: `/t/event`.) The default HTTP handler protects assets, `/mcp` and every `/api/*` route; only `/healthz`, `/hooks/*` and `/t/*` are answered without an Access token. It validates the Access JWT itself, and fails closed for missing configuration. `/healthz` is a data-free liveness response in the Worker; the hostname-wide Access application still requires authentication before any path reaches the Worker, except paths with their own bypass application (`/hooks`, and `/t` once web analytics is opened).
 5. Review and deploy the app integration PRs **after the service exists**. Each needs a `GLIMPSE` service binding to its own entrypoint and a global optional-ingress rate limiter. Both `GLIMPSE_BASIC_ENABLED` and `GLIMPSE_USAGE_ENABLED` start as `false`; keep preview/self-hosted configurations off unless deliberately configured. These flags are independent. Enable Basic only after the deployment-specific review; enable Optional only when notices and consent controls are ready. Browser consent is still required in addition to the Optional deployment switch.
 6. Check without consent that no `/api/glimpse/usage` request occurs. Exercise known API operations and verify Basic counts. Opt in separately in each app, perform exports/solver/feature actions, and verify Optional app-separated counts. Withdraw while an operation is pending and verify subsequent actions cause no optional sends. Reopen and test cross-tab withdrawal. Verify unconfigured/self-hosted deployments work without Glimpse.
 7. Confirm unauthenticated dashboard and API requests return 401 (or the Access login redirect; 503 only if the Access signing-key endpoint is unavailable, or for an authenticated API request while a required migration is missing), authorized requests show counts, app/date/level filters isolate rows, and retention removes expired aggregates. Recheck the daily retention cron and infrastructure backups after 90 days or with controlled staging fixtures.
@@ -107,11 +107,11 @@ Analytics and the Costs page are unaffected. Each step needs authorization:
    Production** (ruleset version 16), beside the `/demo` exception:
    `and not (http.host eq "glimpse.esau.app" and http.request.method eq "POST" and starts_with(http.request.uri.path, "/hooks/"))`.
    The webhook still needs its secret, and every other host, path and method stays challenged.
-4. Open Glimpse → Sources → **Connect Workers Issues** once. Copy the webhook URL and
+4. Open Glimpse → Settings → Connections → **Connect Workers Issues** once. Copy the webhook URL and
    secret; the secret is shown once. Rotate it from the same row. Each click creates a
    separate source, so delete any you do not use.
 5. In Cloudflare → Manage account → Notifications → Destinations, create a **Generic
-   Webhook** with that URL and secret. Cloudflare tests it on save; Sources shows "test
+   Webhook** with that URL and secret. Cloudflare tests it on save; Connections shows "test
    received". **Done in Production:** destination **Glimpse issues**.
 6. Route issues to it with a notification policy of type
    `workers_observability_real_time_issue` (**Real-Time Issue**) and no filters, which
@@ -126,7 +126,7 @@ Analytics and the Costs page are unaffected. Each step needs authorization:
 
 The Issues payload is not documented by Cloudflare. The adapter reads the documented
 notification envelope and likely `data` fields. If a delivery is not recognised,
-Sources shows its key paths (never values); update `src/sources/model.ts` to match.
+Connections shows its key paths (never values); update `src/sources/model.ts` to match.
 Record the first real delivery in the [validation ledger](VALIDATION.md).
 
 ## Web analytics (migration 0008)
@@ -168,6 +168,30 @@ The full checklist with pass criteria is in the [roadmap](ROADMAP.md#web-analyti
 - **Rollback:** pause each app on the Apps page. The tracker keeps getting 202 but nothing is stored.
   Then remove the snippets and the `/t` bypass. Leave the tables in place: the daily job keeps deleting
   expired data as long as this version is deployed. An older version does not delete it.
+
+### Filters in links and the API
+
+The web analytics pages and `/api/analytics/report`, `/audience` and `/breakdown` take filters as `f`, once per value. The
+dimensions are listed in `src/analytics/contract.ts`. URL-encode each value.
+
+| Query | Visits it keeps |
+| --- | --- |
+| `f=country:DE` | From Germany |
+| `f=country:DE&f=country:FR` | From Germany or France |
+| `f=country!:DE&f=country!:FR` | From anywhere else, and those whose country is unknown |
+| `f=country:DE&f=device!:Mobile` | From Germany and not on a phone |
+| `f=page:/pricing` | With a view of `/pricing`. Pageviews then count only that page |
+| `f=page!:/pricing` | Without any view of `/pricing` |
+
+- `event` works like `page`: "is" counts only those events, "is not" keeps visits without any of them.
+- Leaving out a value of an opted-in dimension (`language`, `screen`, `version`, `region`) also leaves out visits without
+  one: a basic visit says nothing about it.
+- Values must match exactly, including upper and lower case. `/api/analytics/breakdown` lists the stored ones.
+- At most 8 dimensions and 30 values in total, each up to 300 characters. D1 allows 100 bound parameters in a query, and
+  a test checks the largest one.
+- A dimension is either kept or left out, not both, and each value is given once. The API answers anything
+  else with 400. The dashboard leaves out what it cannot use and says so.
+- `/api/analytics/overview` and `/live` take no filters.
 
 ## OpenLattice3D rollout
 
@@ -232,8 +256,61 @@ route and its separate Access application; retain the live Access application.
 Main's existing automatic deployment updates the private Worker. Deploy demo
 changes independently using the demo config.
 
-## OpenZCAD beta and stable (migration 0007)
+## OpenZCAD Beta and Stable (migrations 0007 and 0010)
 
-Apply `0007_openzcad_channels.sql` to the collector before pointing the OpenZCAD stable Worker at `OpenZCADStableIngest` or sending the basic account snapshots from either site. The migration adds separate stable tables and a basic snapshot table without rewriting existing beta data. The API defaults to beta for old links. `channel=stable` selects stable OpenZCAD for either OpenZCAD-only or All apps; other apps keep their existing data. A missing migration leaves existing beta data readable and reports the pending migration.
+OpenZCAD Beta (`openzcad`) and OpenZCAD Stable (`openzcad-stable`) are two apps in the dashboard, the API
+and [MCP](MCP.md). They replace one OpenZCAD app with a channel switch. **Ingestion did not change, and nothing new
+is collected:** each Worker keeps its own entrypoint and sends the same metrics into the same tables. Only reading
+and naming changed. Beta keeps all history from before the split.
 
-Verify both channels with the Usage filter after the first hourly OpenZCAD snapshot. Workspace session counts start with the browser release; earlier periods show the data Glimpse received during that range.
+### Separate totals: 0007
+
+`0007_openzcad_channels.sql` adds separate tables for Stable and one for the basic account snapshots, without
+rewriting earlier data. It was applied to Preview and Production by 22 December 2026. In a new installation, apply it
+before pointing the OpenZCAD Stable Worker at `OpenZCADStableIngest` or sending account snapshots from either site.
+
+- Before `0007`: everything else is served. OpenZCAD Stable has no totals, and reads that include
+  either OpenZCAD app name the migration in `pendingMigrations`.
+- After `0007`: each app shows its own totals, and **All apps** lists both.
+
+Choose each of the two apps after the first hourly snapshot to check them. Workspace session counts start with the
+browser release that sends them.
+
+### Stable's own entry: 0010
+
+`0010_openzcad_stable_app.sql` changes rows, not tables. It registers OpenZCAD Stable, without a hostname, so it
+starts no collection. It names the existing entry OpenZCAD Beta, unless somebody renamed it, and moves issues of
+Workers called `openzcad-stable` or starting with `openzcad-stable-` or `openzcad-stable_` from Beta to Stable. If
+an app with the id `openzcad-stable` was already added by hand, it keeps its name, hostnames, key and visits and becomes
+built-in. The migration is optional for the pending-migration guard, so deploy the Worker first:
+
+- Before `0010`: Usage, Performance, Storage and new issues of OpenZCAD Stable work, and so does every other app. Its
+  Traffic, Events and Audience pages and its settings return 503 and name the migration. It cannot have a
+  hostname yet. Its earlier issues are listed under OpenZCAD Beta until they happen again.
+- After `0010`: OpenZCAD Stable works like the other built-in apps. It collects website visits only once you add
+  its hostname, which needs [its own review and notice](PRIVACY.md#before-collection-starts-2) first.
+
+It can also be applied before the deployment, and no data is lost. Until the new Worker runs, the old dashboard then
+shows an error for Stable's totals, and an issue of Stable that happens again goes back to Beta. It moves to Stable
+with its next occurrence after the deployment.
+
+With authorization, after the deployment. `apply` runs every pending migration, so read the list first:
+
+```sh
+npx wrangler d1 migrations list DB --remote
+npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.jsonc
+npx wrangler d1 migrations apply DB --remote
+```
+
+Check that the list no longer names `0010`, that the Apps page shows both apps with "No hostname yet", and that
+Traffic opens for OpenZCAD Stable. Rollback: leave the rows in place. An older Worker still serves Beta and every
+other app, with the limits above. Record the result in the [validation ledger](VALIDATION.md).
+
+### Links from before the split
+
+A dashboard link with `app=openzcad&channel=stable` opens OpenZCAD Stable. `/api/stats` no longer takes `channel`: it
+answers 400 with a message to reload the page, so a tab that was open during the deployment never shows Beta's
+numbers as Stable's. Scripts use `app=openzcad` or `app=openzcad-stable`.
+
+Reload tabs that were open during the deployment: until then, **All apps** in such a tab counts Stable's numbers as
+Beta's.

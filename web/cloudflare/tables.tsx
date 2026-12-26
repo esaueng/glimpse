@@ -1,150 +1,123 @@
-import type { CloudflareData } from "../../src/cloudflare/model";
-import {
-  formatDay,
-  formatMoney,
-  formatQuantity,
-  formatStamp,
-} from "./format";
-import { CfTable, Cell, Row } from "./table";
+import type { CloudflareData, Coverage, Subscription } from "../../src/cloudflare/model";
+import { formatDay, formatMoney, formatQuantity, formatStamp } from "./format";
+import { LocalTable, type Column } from "./table";
 
-export function ProductUsage({
-  charges,
-  currency,
-}: {
-  charges: CloudflareData["charges"];
-  currency: string;
-}) {
-  const grouped = new Map<
-    string,
-    {
-      family: string;
-      description: string;
-      unit: string;
-      quantity: number;
-      cost: number;
-    }
-  >();
+type ProductRow = {
+  key: string;
+  family: string;
+  description: string;
+  unit: string;
+  quantity: number;
+  cost: number;
+};
+const productRows = (charges: CloudflareData["charges"]) => {
+  const rows = new Map<string, ProductRow>();
   for (const c of charges) {
     const key = JSON.stringify([c.family, c.description, c.unit]),
-      prior = grouped.get(key);
-    grouped.set(key, {
-      family: c.family,
-      description: c.description,
-      unit: c.unit,
-      quantity: (prior?.quantity ?? 0) + c.quantity,
-      cost: (prior?.cost ?? 0) + c.cost,
-    });
+      row = rows.get(key) ?? { key, family: c.family, description: c.description, unit: c.unit, quantity: 0, cost: 0 };
+    rows.set(key, { ...row, quantity: row.quantity + c.quantity, cost: row.cost + c.cost });
   }
-  const rows = [...grouped.values()].sort(
-    (a, b) => b.cost - a.cost || a.description.localeCompare(b.description),
-  );
+  return rows;
+};
+
+/** Charges by product and metric. With `share`, what part of each the shown app or groups caused. */
+export function ProductUsage({
+  charges,
+  share,
+  currency,
+  empty,
+}: {
+  charges: CloudflareData["charges"];
+  share?: CloudflareData["charges"];
+  currency: string;
+  empty: string;
+}) {
+  const account = productRows(charges),
+    rows = [...(share ? productRows(share) : account).values()];
+  if (!rows.length) return <p className="empty">{empty}</p>;
+  const money = (id: string, label: string, of: (row: ProductRow) => number): Column<ProductRow> => ({
+    id,
+    label,
+    numeric: true,
+    by: of,
+    cell: (r) => formatMoney(of(r), currency),
+  });
   return (
-    <>
-      <p className="panel-note">
-        Quantities and usage charges as reported by Cloudflare. Included usage
-        is reflected in costs; subscription fees are separate.
-      </p>
-      <CfTable
-        tall
-        label="Product usage and costs"
-        columns={[
-          { label: "Product" },
-          { label: "Metric" },
-          { label: "Reported quantity", numeric: true },
-          { label: "Usage cost", numeric: true },
-        ]}
-      >
-        {rows.map((r) => (
-          <Row key={`${r.family}:${r.description}:${r.unit}`}>
-            <Cell label="Product" kind="title">
-              {r.family}
-            </Cell>
-            <Cell label="Metric">{r.description}</Cell>
-            <Cell label="Reported quantity" numeric>
-              {formatQuantity(r.quantity, r.unit, r.description)}
-            </Cell>
-            <Cell label="Usage cost" numeric>
-              {formatMoney(r.cost, currency)}
-            </Cell>
-          </Row>
-        ))}
-      </CfTable>
-      {!rows.length && (
-        <p className="empty">No billing quantities received for these dates.</p>
-      )}
-    </>
+    <LocalTable
+      label="Cost by product"
+      initial={{ key: "cost", dir: "desc" }}
+      rows={rows}
+      rowKey={(r) => r.key}
+      columns={[
+        { id: "product", label: "Product", by: (r) => r.family, cell: (r) => r.family },
+        { id: "metric", label: "Charge", by: (r) => r.description, cell: (r) => r.description },
+        ...(share
+          ? [money("cost", "Estimated cost", (r) => r.cost), money("account", "Whole account", (r) => account.get(r.key)?.cost ?? 0)]
+          : [
+              money("cost", "Cost", (r) => r.cost),
+              // Requests, rows and seconds have no common order, so this column does not sort.
+              { id: "quantity", label: "Quantity", numeric: true, cell: (r: ProductRow) => formatQuantity(r.quantity, r.unit, r.description) },
+            ]),
+      ]}
+    />
   );
 }
 
-export function SubscriptionsTable({
-  subscriptions,
-}: {
-  subscriptions: CloudflareData["subscriptions"];
-}) {
-  return (
-    <CfTable
-      label="Subscriptions"
-      columns={[
-        { label: "Plan" },
-        { label: "Amount", numeric: true },
-        { label: "Cycle" },
-        { label: "Renews" },
-      ]}
-    >
-      {subscriptions.map((s) => (
-        <Row key={s.id}>
-          <Cell label="Plan" kind="title">
-            {s.name}
-          </Cell>
-          <Cell label="Amount" numeric>
-            {s.amount === null
-              ? "Unavailable"
-              : formatMoney(s.amount, s.currency)}
-          </Cell>
-          <Cell label="Cycle">{s.frequency}</Cell>
-          <Cell label="Renews" className="cf-nowrap">
-            {s.renews ? formatDay(s.renews) : "—"}
-          </Cell>
-        </Row>
-      ))}
-    </CfTable>
-  );
-}
+export const SubscriptionsTable = ({ subscriptions }: { subscriptions: Subscription[] }) => (
+  <LocalTable
+    label="Subscriptions"
+    initial={{ key: "amount", dir: "desc" }}
+    rows={subscriptions}
+    rowKey={(s) => s.id}
+    columns={[
+      { id: "plan", label: "Plan", by: (s) => s.name, cell: (s) => s.name },
+      { id: "cycle", label: "Billed", by: (s) => s.frequency, cell: (s) => s.frequency },
+      { id: "renews", label: "Renews", by: (s) => s.renews, cell: (s) => (s.renews ? formatDay(s.renews) : "—"), className: () => "cf-nowrap" },
+      {
+        id: "amount",
+        label: "Amount",
+        numeric: true,
+        by: (s) => s.amount,
+        cell: (s) => (s.amount === null ? "Unavailable" : formatMoney(s.amount, s.currency)),
+      },
+    ]}
+  />
+);
 
-export function CoverageTable({
-  coverage,
-}: {
-  coverage: CloudflareData["coverage"];
-}) {
-  return (
-    <CfTable
-      label="Cloudflare API coverage"
+const statuses: Record<Coverage["status"], { label: string; rank: number }> = {
+  ok: { label: "OK", rank: 0 },
+  unsupported: { label: "Not supported", rank: 1 },
+  unavailable: { label: "Unavailable", rank: 2 },
+};
+export const CoverageTable = ({ coverage }: { coverage: Coverage[] }) =>
+  coverage.length ? (
+    <LocalTable
+      label="Data sources"
+      // Problems first.
+      initial={{ key: "status", dir: "desc" }}
+      rows={coverage}
+      rowKey={(c) => c.source}
       columns={[
-        { label: "Source" },
-        { label: "Status" },
-        { label: "Last successful collection · UTC" },
-        { label: "Details" },
+        { id: "source", label: "Source", by: (c) => c.source, cell: (c) => c.source },
+        {
+          id: "status",
+          label: "Status",
+          first: "desc",
+          by: (c) => statuses[c.status].rank,
+          cell: (c) => statuses[c.status].label,
+          className: (c) => (c.status === "ok" ? undefined : "warn-text"),
+        },
+        {
+          id: "success",
+          label: "Last collected (UTC)",
+          first: "desc",
+          by: (c) => c.lastSuccess,
+          cell: (c) => (c.lastSuccess ? formatStamp(c.lastSuccess) : "Never"),
+          className: () => "cf-nowrap",
+        },
+        { id: "details", label: "Details", cell: (c) => c.message },
       ]}
-    >
-      {coverage.map((c) => (
-        <Row key={c.source}>
-          <Cell label="Source" kind="title">
-            {c.source}
-          </Cell>
-          <Cell
-            label="Status"
-            className={c.status === "ok" ? undefined : "warn-text"}
-          >
-            {c.status}
-          </Cell>
-          <Cell label="Last success · UTC" className="cf-nowrap">
-            {c.lastSuccess ? formatStamp(c.lastSuccess) : "Never"}
-          </Cell>
-          <Cell label="Details" kind="stack">
-            {c.message}
-          </Cell>
-        </Row>
-      ))}
-    </CfTable>
+    />
+  ) : (
+    <p className="empty">Waiting for the first scheduled collection.</p>
   );
-}

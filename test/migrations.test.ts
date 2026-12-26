@@ -27,17 +27,22 @@ describe("REQUIRED_MIGRATIONS", () => {
     ]);
     expect(requiredFor("cloudflare")).toEqual(["0004_cloudflare.sql"]);
     expect(requiredFor("census_activity")).toEqual(["0005_census_activity.sql"]);
+    expect(requiredFor("openzcad_channels")).toEqual(["0007_openzcad_channels.sql"]);
+    expect(requiredFor("analytics")).toEqual(["0008_web_analytics.sql", "0009_first_visit.sql"]);
+    expect(requiredFor("openzcad_stable_app")).toEqual(["0010_openzcad_stable_app.sql"]);
   });
   it("never lets an optional surface's migration block a page", () => {
-    const blocking = ["stats", "cloudflare"] as const;
+    const blocking = ["stats", "cloudflare", "issues", "analytics", "web_retention"] as const;
     for (const surface of OPTIONAL_SURFACES)
       for (const name of requiredFor(surface))
         for (const page of blocking) expect(requiredFor(page)).not.toContain(name);
-    // Optional migrations may add nullable columns or isolated tables.
+    // Optional migrations may add nullable columns, isolated tables or rows. 0010 also corrects two
+    // labels, a name and the app of an issue, which the code before and after it both read.
     for (const surface of OPTIONAL_SURFACES)
       for (const name of requiredFor(surface))
         for (const statement of migrationSql(name).split(";").filter((s) => s.trim())) {
           if (/^\s*CREATE TABLE /i.test(statement)) continue;
+          if (name === "0010_openzcad_stable_app.sql" && /^\s*(INSERT INTO apps\(|UPDATE apps SET name = |UPDATE issues SET app = )/.test(statement)) continue;
           expect(statement).toMatch(/^\s*ALTER TABLE \w+ ADD COLUMN /i);
           expect(statement).not.toMatch(/NOT NULL/i);
         }
@@ -237,6 +242,22 @@ describe("pending-migration guard on authenticated API paths", () => {
       await GLIMPSE.snapshot({ ...census, ...activity, generation: 2 }),
     ).toEqual({ accepted: true });
     expect((await optional()).census[0]).toMatchObject(activity);
+  });
+  it("serves every app but OpenZCAD Stable's web pages while optional 0010 is pending", async () => {
+    const db = await mf.getD1Database("DB", "collector"),
+      web = (app: string) => get(`/api/analytics/report?app=${app}&from=${today}&to=${today}`);
+    expect(await pending(await web("openzcad"))).toEqual(requiredFor("analytics"));
+    for (const name of ["0006_issues.sql", "0008_web_analytics.sql", "0009_first_visit.sql"]) await applyMigration(db, name);
+    for (const app of ["all", "openzcad", "openfea"]) expect((await web(app)).status, app).toBe(200);
+    expect(await pending(await web("openzcad-stable"))).toEqual(["0010_openzcad_stable_app.sql"]);
+    // Its totals and issues do not need the entry.
+    for (const path of [`/api/stats?app=openzcad-stable&from=${today}&to=${today}`, "/api/issues?app=openzcad-stable"]) {
+      const response = await get(path);
+      expect(response.status, path).toBe(200);
+      expect(await response.json()).not.toHaveProperty("pendingMigrations");
+    }
+    await applyMigration(db, "0010_openzcad_stable_app.sql");
+    expect((await web("openzcad-stable")).status).toBe(200);
   });
   it("caches a satisfied schema per isolate instead of re-reading the ledger", async () => {
     const db = await mf.getD1Database("DB", "collector");
