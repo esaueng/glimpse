@@ -270,7 +270,7 @@ function AppUsage({ data, app }: { data: Loaded; app: BuiltinApp }) {
             empty="No feature categories in this range."
             items={
               sum(categoryCounts)
-                ? categories.map((bucket, i) => ({ label: capitalize(bucket), value: categoryCounts[i]! })).sort((a, b) => b.value - a.value)
+                ? categories.map((bucket, i) => ({ label: bucketLabel("feature_category", bucket), value: categoryCounts[i]! })).sort((a, b) => b.value - a.value)
                 : []
             }
           />

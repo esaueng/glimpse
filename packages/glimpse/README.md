@@ -191,8 +191,9 @@ Prints the first problem of the file and ends with exit code 1. With `--since` i
 again, such as a new event under an old notice. For a pull request, also the one that adds the file:
 
 ```sh
-if git cat-file -e origin/main:glimpse.json; then
-  git show origin/main:glimpse.json > old.json
+git fetch --quiet --depth=1 origin main
+if git cat-file -e FETCH_HEAD:glimpse.json; then
+  git show FETCH_HEAD:glimpse.json > old.json
   npm run check:glimpse -- --since old.json
 fi
 ```

@@ -222,7 +222,9 @@ export function AppEvents({
         <div className="planned-change">
           <div>
             <p>
-              <strong>This is another version of the app’s list than you last looked at.</strong>{" "}
+              <strong>
+                {link.unseen ? "Nobody has looked through this version of the app’s list yet." : "This is another version of the app’s list than you last looked at."}
+              </strong>{" "}
               {!waiting.length && "Nothing in it waits for approval. "}
               {link.changed.length ? "These say something else now, and people are asked again:" : "Look through it below."}
             </p>

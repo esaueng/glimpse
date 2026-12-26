@@ -75,17 +75,24 @@ type FileRow = { app: string; hash: string; last_seen: string; reviewed_at: stri
 type Decision = { app: string; event: string; value: string; purpose: Purpose; allowed: number };
 type Count = { app: string; event: string; value: string; count: number; today: number };
 
-// Of each app the version in use, which is the last one here, and the one somebody looked at last.
-const FILES = `SELECT f.app, f.hash, f.last_seen, f.reviewed_at, f.body FROM apps a CROSS JOIN app_files f ON f.app=a.id AND f.hash IN (
-    (SELECT hash FROM app_files WHERE app=a.id ORDER BY last_seen DESC, rowid DESC LIMIT 1),
-    (SELECT hash FROM app_files WHERE app=a.id AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1))
-  WHERE ?1 IS NULL OR a.id=?1 ORDER BY f.last_seen, f.rowid`;
+// Of each app the version in use, which is the last one here, with what it is compared with: the
+// version that somebody looked at last, and those that came since. People agreed to these too.
+const FILES = `WITH f AS (SELECT rowid AS id, hash, last_seen, reviewed_at,
+    ROW_NUMBER() OVER (PARTITION BY app ORDER BY last_seen DESC, rowid DESC) AS age,
+    ROW_NUMBER() OVER (PARTITION BY app ORDER BY reviewed_at DESC, last_seen DESC, rowid DESC) AS looked
+    FROM app_files WHERE ?1 IS NULL OR app=?1)
+  SELECT b.app, f.hash, f.last_seen, f.reviewed_at, b.body FROM f JOIN app_files b ON b.rowid=f.id
+  WHERE f.age=1 OR (f.reviewed_at IS NULL AND f.age<=10) OR (f.reviewed_at IS NOT NULL AND f.looked=1) ORDER BY f.age DESC`;
 
-/** What is different from the version that somebody looked at last, apart from new events and values. */
-function news(before: GlimpseFile | null, file: GlimpseFile): Pick<AppLink, "warnings" | "changed"> {
-  if (!before) return { warnings: [], changed: [] };
-  // Where people are not asked again, a warning names it already.
-  return { warnings: compare(before, file), changed: reworded(before, file).filter((event) => file.events[event]!.notice > before.notice) };
+/** What a version says differently from the ones before it, apart from new events and values. */
+function news(rows: FileRow[], file: GlimpseFile): Pick<AppLink, "warnings" | "changed"> {
+  const before = rows.flatMap((r) => parseFile(JSON.parse(r.body)) ?? []),
+    // The same complaint about several versions differs only in the notice to use. The newest is the right one.
+    warnings = new Map(before.flatMap((old) => compare(old, file).map((text) => [text.split(/ notice \d/)[0], text]))),
+    differs = before.flatMap((old) => reworded(old, file).map((event) => ({ event, asked: file.events[event]!.notice > old.notice }))),
+    // Where people are not asked again, a warning names it already.
+    silent = new Set(differs.filter((d) => !d.asked).map((d) => d.event));
+  return { warnings: [...warnings.values()], changed: [...new Set(differs.map((d) => d.event))].filter((event) => !silent.has(event)) };
 }
 
 /** What each app (or only `id`) says it counts, with the decisions about it. Apps that sent no list are not in it. */
@@ -110,9 +117,7 @@ export async function links(db: D1Database, id: string | null, now: Date): Promi
       file = parseFile(JSON.parse(current.body));
     // Kept by a version of Glimpse with other rules.
     if (!file) continue;
-    // The only other row there can be is the version that somebody looked at last.
-    const before = rows.length > 1 ? parseFile(JSON.parse(rows[0]!.body)) : null,
-      events = Object.entries(file.events).map(([event, rule]) => ({
+    const events = Object.entries(file.events).map(([event, rule]) => ({
         event,
         purpose: rule.purpose,
         says: rule.says,
@@ -135,7 +140,7 @@ export async function links(db: D1Database, id: string | null, now: Date): Promi
       file: current.hash,
       seen: current.last_seen,
       unseen: current.reviewed_at === null,
-      ...news(before, file),
+      ...news(rows.slice(0, -1), file),
       full: counts.results.reduce((n, c) => n + (c.app === app ? c.today : 0), 0) >= APP_DAILY_LIMIT,
       name: file.name,
       notice: file.notice,
@@ -174,12 +179,11 @@ export async function decide(db: D1Database, app: string, decision: Record<strin
   if (typeof hash !== "string") throw new Refused("Say which version of the list you looked at.");
   const stopped = names(stop),
     erased = names(erase),
-    { results } = await db
-      .prepare("SELECT hash, body FROM app_files WHERE app=?1 AND (hash=?2 OR hash=(SELECT hash FROM app_files WHERE app=?1 AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1))")
-      .bind(app, hash)
-      .all<{ hash: string; body: string }>(),
-    stored = (body: string | undefined) => (body === undefined ? null : parseFile(JSON.parse(body))),
-    file = stored(results.find((r) => r.hash === hash)?.body);
+    [found, versions] = (await db.batch([db.prepare("SELECT body FROM app_files WHERE app=? AND hash=?").bind(app, hash), db.prepare(FILES).bind(app)])) as [
+      D1Result<{ body: string }>,
+      D1Result<FileRow>,
+    ],
+    file = found.results[0] ? parseFile(JSON.parse(found.results[0].body)) : null;
   if (!file) throw new Refused("Glimpse does not have this version of the app's list. Reload the page and try again.", 409);
   const pairs = new Map<string, readonly [event: string, value: string, purpose: Purpose, allowed: 0 | 1]>();
   for (const [given, allowed] of [[allow, 1], [leave, 0]] as const) {
@@ -196,7 +200,9 @@ export async function decide(db: D1Database, app: string, decision: Record<strin
       }
     }
   }
-  const { warnings, changed } = news(stored(results.find((r) => r.hash !== hash)?.body), file),
+  // A version that arrived in the meantime is not what the person looked at.
+  const place = versions.results.findIndex((r) => r.hash === hash),
+    { warnings, changed } = news(versions.results.filter((r, i) => r.hash !== hash && (r.reviewed_at !== null || i < place)), file),
     looked = !(pairs.size || stopped.length || erased.length) || !(warnings.length || changed.length),
     at = now.toISOString(),
     inList = "event IN (SELECT value FROM json_each(?2))";
@@ -217,7 +223,15 @@ export async function decide(db: D1Database, app: string, decision: Record<strin
             db.prepare(`DELETE FROM daily_counts WHERE app=?1 AND level='optional' AND ${inList}`).bind(app, JSON.stringify(erased)),
           ]
         : []),
-      ...(looked ? [db.prepare("UPDATE app_files SET reviewed_at=?3 WHERE app=?1 AND hash=?2").bind(app, hash, at)] : []),
+      ...(looked ? [
+            // The versions before it are settled with it, but stay behind it.
+            db
+              .prepare(
+                `UPDATE app_files SET reviewed_at=CASE WHEN hash=?2 THEN ?3 ELSE first_seen END
+                WHERE app=?1 AND (hash=?2 OR (reviewed_at IS NULL AND (last_seen, rowid) < (SELECT last_seen, rowid FROM app_files WHERE app=?1 AND hash=?2)))`,
+              )
+              .bind(app, hash, at),
+          ] : []),
     ]);
   } catch (error) {
     if (/malformed JSON/i.test(String(error))) throw new Refused("Stop an event before you delete its totals.");

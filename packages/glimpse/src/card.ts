@@ -26,7 +26,10 @@ const colours = (...[background, text, muted, line, button, accent]: string[]) =
 @media (prefers-color-scheme: dark) { .auto { ${DARK} } }
 * { box-sizing: border-box }
 .card { display: flex; flex-direction: column; width: 36em; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); padding: 0; overflow: hidden; font: .9375em/1.45 system-ui, sans-serif; color: var(--text); background: var(--background); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 34px #0a122233; overflow-wrap: anywhere }
-.asking { position: fixed; z-index: var(--glimpse-layer, 2147483647); bottom: var(--glimpse-bottom, max(12px, env(safe-area-inset-bottom))); width: 26em; max-height: min(44em, calc(100dvh - var(--glimpse-top, 12px) - var(--glimpse-bottom, 12px))) }
+.asking { position: fixed; z-index: var(--glimpse-layer, 2147483647); bottom: var(--glimpse-bottom, max(12px, env(safe-area-inset-bottom))); width: 26em; max-height: min(44em, calc(100vh - var(--glimpse-top, 12px) - var(--glimpse-bottom, 12px))); overflow: auto }
+/* Too low for the text and the buttons: then all of it scrolls. */
+.asking .body { min-height: 9em }
+@supports (height: 1dvh) { .asking { max-height: min(44em, calc(100dvh - var(--glimpse-top, 12px) - var(--glimpse-bottom, 12px))) } }
 .left { left: max(12px, env(safe-area-inset-left)) }
 .right { right: max(12px, env(safe-area-inset-right)) }
 .wait { opacity: 0; pointer-events: none }

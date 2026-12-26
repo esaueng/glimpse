@@ -390,6 +390,24 @@ describe("the app's list", () => {
     expect((await save({ file })).link).toMatchObject({ unseen: false, warnings: [], changed: [] });
   });
 
+  it("compares with every version since the last look, because people agreed to those too", async () => {
+    await propose(db, APP, lattice, now);
+    await save({ file: (await link()).file });
+    const saved = { ...lattice.events.export_completed!, says: "That you saved a file", notice: 3 };
+    await propose(db, APP, version({ slices, export_completed: saved }), later(1));
+    const second = await link();
+    await save({ file: second.file, allow: { slices: ["few", "many"] } });
+    // The third says something else about both, and asks nobody who said yes to the second.
+    await propose(db, APP, version({ slices: { ...slices, says: "Every slice" }, export_completed: { ...saved, says: "Every file" } }), later(2));
+    const third = await link();
+    expect(third.warnings).toEqual([expect.stringMatching(/"export_completed" has another sentence.* notice 4 /), expect.stringMatching(/"slices" has another sentence.* notice 4 /)]);
+    expect(third).toMatchObject({ unseen: true, changed: [] });
+    // A decision about the second version says nothing about the third.
+    await save({ file: second.file });
+    expect((await link()).warnings).toHaveLength(2);
+    expect((await save({ file: third.file })).link).toMatchObject({ unseen: false, warnings: [], changed: [] });
+  });
+
   it("asks again for everything of an event that gets another purpose", async () => {
     await propose(db, APP, version({ project_size: { ...lattice.events.project_size!, purpose: "performance", notice: 3 } }), now);
     const moved = await link();
