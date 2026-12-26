@@ -20,6 +20,7 @@ import { analyticsApi } from "./analytics/api";
 import { track } from "./analytics/collect";
 import { TRACK_PREFIX } from "./analytics/contract";
 import { appsApi } from "./analytics/registry";
+import { APPROVED, noApprovals, propose, send } from "./events";
 export async function record(
   env: Pick<Env, "DB">,
   app: App,
@@ -31,12 +32,23 @@ export async function record(
   if (!m) throw new Error("Invalid metric");
   const table = channel === "stable" ? "daily_counts_stable" : "daily_counts";
   // Receipt-day only. No client timestamps, raw event table, or identifying dimensions.
-  await env.DB.prepare(
-    `INSERT INTO ${table}(day,app,level,event,bucket,count) VALUES(?,?,?,?,?,1)
+  const add = (row: string) =>
+    env.DB.prepare(
+      `INSERT INTO ${table}(day,app,level,event,bucket,count) ${row}
     ON CONFLICT(day,app,level,event,bucket) DO UPDATE SET count=count+1`,
-  )
-    .bind(now.toISOString().slice(0, 10), app, m.level, m.event, m.bucket)
-    .run();
+    )
+      .bind(now.toISOString().slice(0, 10), app, m.level, m.event, m.bucket)
+      .run();
+  if (app === "openlattice3d" && m.level === "optional")
+    try {
+      // The same approvals as for send(), so that Stop also holds for an older version of the app.
+      await add(`SELECT ?1,?2,?3,?4,?5,1 WHERE ${APPROVED}`);
+      return;
+    } catch (error) {
+      // Migration 0012 is optional (src/migrations.ts). Until it is applied, the fixed list decides alone.
+      if (!noApprovals(error)) throw error;
+    }
+  await add("VALUES(?,?,?,?,?,1)");
 }
 export async function snapshot(
   env: Pick<Env, "DB">,
@@ -122,6 +134,13 @@ export class OpenFEAIngest extends WorkerEntrypoint<Env> {
 export class OpenLattice3DIngest extends WorkerEntrypoint<Env> {
   async record(value: unknown) {
     await record(this.env, "openlattice3d", value);
+  }
+  // For @esaueng/glimpse: totals of approved events, and the app's list for a person to approve.
+  async send(items: unknown) {
+    await send(this.env.DB, "openlattice3d", items);
+  }
+  async propose(file: unknown) {
+    await propose(this.env.DB, "openlattice3d", file);
   }
 }
 const headers = {

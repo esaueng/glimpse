@@ -37,6 +37,7 @@ export const liveAnalytics: AnalyticsClient = {
   createApp: async (app) => (await write("/api/apps", app)).json(),
   updateApp: (id, patch) => act(id, { action: "update", ...patch }),
   savePolicy: (id, change) => act(id, { action: "policy", ...change }),
+  decideEvents: (id, decision) => act(id, { action: "events", ...decision }),
   rotateKey: (id) => act(id, { action: "rotate-key" }),
   deleteApp: async (id) => {
     await write(`/api/apps/${encodeURIComponent(id)}`, { action: "delete", confirm: id } satisfies AppAction);

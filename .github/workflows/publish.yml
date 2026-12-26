@@ -1,0 +1,37 @@
+name: Publish package
+# Puts @esaueng/glimpse on npm as a staged version. It is not public until the owner has approved it
+# there with their second factor. No npm token: npm trusts this file in this environment.
+# The first version has to be published by a person, who then runs once:
+#   npm trust github @esaueng/glimpse --file publish.yml --repo esaueng/glimpse --env npm --allow-stage-publish
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-package
+  cancel-in-progress: false
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    environment: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No dependency cache here: another workflow could have written to it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.15.0
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build:package
+      # Staging needs a newer npm than the one that comes with Node.
+      - run: npm install --global --ignore-scripts npm@12.2.3
+      - run: npm stage publish
+        working-directory: packages/glimpse

@@ -31,6 +31,7 @@ const app = (over: Partial<AppConfig> = {}): AppConfig => ({
   counted: true,
   refusals: [],
   refusedHost: null,
+  link: null,
   ...over,
 });
 const ago = (days: number) => new Date(Date.now() - days * 86400_000).toISOString();
@@ -248,6 +249,9 @@ describe("Privacy page", () => {
     expect(text).toContain("the diagnostics on Issues use daily totals");
     expect(text).toContain("up to 15 stack frames");
     expect(text).toContain("Closed issues are deleted 90 days after they were last seen");
+  });
+  it("says that new events of an app wait for a person", () => {
+    expect(text).toContain("waits in Apps until a person approves it, and nothing about it is stored before");
   });
   it("names every kind of range that is accepted after opt-in", () => {
     expect(text).toContain("ranges of size, part count and lattice cells");

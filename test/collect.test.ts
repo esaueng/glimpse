@@ -742,7 +742,7 @@ describe("counting", () => {
       await post(message, { at: "2026-12-23T00:00:00Z" });
       expect(await rows("counts WHERE day='2026-12-23'", "count(*) AS n")).toEqual([{ n: 1 }]);
     }
-  });
+  }, 20_000); // More than 300 messages through D1, one after the other: over 5 seconds on a busy CI runner.
 
   it("does not call a visit direct when its origin came before the yes", async () => {
     await use({ ...visitsPolicy, fields: { ...visitsPolicy.fields, source: "ask" }, since: { source: 1 } });

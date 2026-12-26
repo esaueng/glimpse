@@ -127,6 +127,10 @@ describe("failure figures", () => {
       ["Import", 2, [2, 0, 0]],
     ]);
   });
+  it("shows codes and values that only the app's own list has", () => {
+    const rows = [row("openlattice3d", "error_disk_full", 7), row("openlattice3d", "error_import", 5, "stl"), row("openlattice3d", "error_import", 2)];
+    expect(codeRows(rows, ["openfea", "openlattice3d"]).map(({ total, by }) => [total, by])).toEqual([[7, [null, 7]], [7, [0, 7]]]);
+  });
   it("lists the cloud statuses that occurred", () => {
     const rows = [row("openzcad", "cloud_status", 5, "conflict"), row("openzcad-stable", "cloud_status", 7, "conflict"), row("openzcad-stable", "cloud_status", 1, "network")];
     expect(cloudRows(rows, ["openzcad", "openzcad-stable"]).map(({ label, total, by }) => [label, total, by])).toEqual([

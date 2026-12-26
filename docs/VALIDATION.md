@@ -6,8 +6,8 @@ are tracked in the [roadmap](ROADMAP.md).
 
 ## Current state
 
-Last recorded production check: **26 December 2026 UTC**, of migration `0010`, the deployment and signed-out access only
-([record](#openzcad-beta-and-stable-rollout--26-december-2026)). Web analytics was checked on 22 December 2026, and the
+Last recorded production check: **26 December 2026 UTC**, of migrations `0010` and `0011`, the deployments and signed-out access only
+([record](#totals-and-settings-per-site-rollout--26-december-2026)). Web analytics was checked on 22 December 2026, and the
 last broader check was on 16 October 2026.
 
 - **Verified on 16 October 2026:** the Access-protected dashboard at
@@ -23,8 +23,8 @@ last broader check was on 16 October 2026.
   [roadmap open items](ROADMAP.md#open-rollout-and-verification-items).
 - **Deployed, not collecting:** web analytics ([22 December 2026](#web-analytics-rollout--22-december-2026)). No app has a
   hostname. A test visit was stored and erased. Its pages behind the sign-in and other browsers than Chromium are unchecked.
-- **Written, not deployed:** totals and settings per site ([ADR 0003](decisions/0003-totals-only.md), 26 December 2026). Migration `0011` and the
-  secret `VISITOR_SECRET` are set nowhere, and nothing of it was checked in Production or Preview. The records below describe the version before it.
+- **Deployed, not collecting:** totals and settings per site ([26 December 2026](#totals-and-settings-per-site-rollout--26-december-2026)).
+  No app has a hostname yet. The pages behind the sign-in and the scheduled jobs of this version are unchecked.
 - **Still unverified:** account-permission expiry and withdrawal propagation,
   retention cron execution, hourly census delivery, anonymous Access behaviour
   past the zone bot challenge, and infrastructure log/backup retention.
@@ -32,6 +32,35 @@ last broader check was on 16 October 2026.
 Test counts, flag values and "not deployed" statements in the history below
 describe their own date. Where a later entry changed them, the statement is
 marked **Superseded**.
+
+## One package for apps, rollout — 26 December 2026
+
+**Production and Preview, the migration only**, each authorized by the owner. The merge and the npm package are still open. Times are UTC. Rules:
+[ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md).
+
+| Step | Result |
+| --- | --- |
+| Restore points | Noted for both databases before the migration: Preview 18:21, Production 18:37 |
+| Migration `0012` | Applied through the Cloudflare API from the pull request's branch, before the merge: Preview 18:21, Production 18:37, with an entry in `d1_migrations`. The file's SHA-256 was compared first |
+| State after, both | `app_files` exists and is empty. `approvals` holds the 36 values of OpenLattice3D: 15 for usage, 11 for diagnostics, 10 for performance. No other table changed its number of rows; `daily_counts` on Production still has 1,630. Every value that OpenLattice3D has sent there so far is among the 36 |
+
+**Not checked:** the new Worker with this migration, on Preview or Production; its pages need the sign-in.
+
+## Totals and settings per site, rollout — 26 December 2026
+
+**Production and Preview**, each step authorized by the owner. Times are UTC. Rules: [ADR 0003](decisions/0003-totals-only.md).
+
+| Step | Result |
+| --- | --- |
+| Restore points | Noted for both databases before the migration: Preview 06:09, Production 06:39 |
+| Migration `0011` | Applied through the Cloudflare API from the pull request's branch, before the merge: Preview 06:09, Production 06:39, with an entry in `d1_migrations`. The file's SHA-256 was compared first |
+| State after, both | `counts`, `seen`, `policies`, `refusals` and `merged` exist. The four built-in apps have a policy that counts nothing. The service data was unchanged. Production has 1,630 rows in `daily_counts` and 228 in `daily_counts_stable`; both tables are empty on Preview. (Corrected later the same day: this said that the 228 rows were on Preview) |
+| `VISITOR_SECRET` | Set for Production and for Previews, with different random values. The version that ran before the merge is `c2784229`; it is the way back |
+| Deployment | #60, merged as `e03d612`; live as Worker version `2acfe863`. All checks of that commit passed. Bindings, secrets and both cron triggers are kept |
+| Signed out | `/` and `/api/apps` ask for the sign-in; `/t/<site key>.js` 200 with 12,220 bytes; the old `/t/script.js` and the public page of an app without a hostname 404, both as intended |
+
+**Not checked:** Settings → Apps and the other pages after sign-in, the hourly and nightly jobs on this version, screen
+readers, and browsers other than Chromium.
 
 ## OpenZCAD Beta and Stable, rollout — 26 December 2026
 

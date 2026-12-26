@@ -2,7 +2,7 @@
 // daily aggregates, so the thresholds are testable and stated in one place.
 import { BUCKETS, BUILTIN_APPS, type BuiltinApp, type Row } from "../src/contract";
 import { appName, bucketCounts, diagnosticCount, errorCodes, missesStable, number, percent, total, type Loaded } from "./data";
-import { diagnosticLabels, label } from "./labels";
+import { diagnosticLabel } from "./labels";
 
 /** Server-error share of API requests at which an app is degraded, then failing. */
 export const ERROR_RATE = { degraded: 0.01, failing: 0.05 } as const;
@@ -193,7 +193,7 @@ export function attention(data: Loaded, scope: string): Attention[] {
     items.push({
       id: `code:${code.event}`,
       severity: "info",
-      title: `Diagnostic · ${label(diagnosticLabels, code.event)}`,
+      title: `Diagnostic · ${diagnosticLabel(code.event)}`,
       // One app in view needs no name, and all of them need no list.
       detail: [
         `${number(code.count)} reports`,

@@ -4,7 +4,7 @@ import type { BuiltinApp, Row } from "../src/contract";
 import { EXPANDED } from "../src/expanded";
 import { LineChart, TableScroll } from "./charts";
 import { appName, dailyTotals, errorCodes, grouped, isErrorCode, isUnfinished, number, percent, total, type Loaded, type Stats } from "./data";
-import { cloudStatusLabels, diagnosticHints, diagnosticLabels, label } from "./labels";
+import { cloudStatusLabels, diagnosticHints, diagnosticLabel, label } from "./labels";
 import { ReportInspector } from "./ReportInspector";
 import { senders } from "./scope";
 import { appTone } from "./shell/tones";
@@ -237,18 +237,20 @@ function KindTable({ title, kind, rows, apps }: { title: string; kind: string; r
     </TableScroll>
   );
 }
-const perApp = (rows: Row[], apps: BuiltinApp[], event: string, bucket: string) =>
-  apps.map((app) =>
-    reports(app, event) ? rows.reduce((n, r) => n + (r.app === app && r.event === event && r.bucket === bucket ? r.count : 0), 0) : null,
-  );
+/** Null for an app that cannot send it. An app that lists its own events can send more than the fixed list says. */
+const perApp = (rows: Row[], apps: BuiltinApp[], event: string, bucket?: string) =>
+  apps.map((app) => {
+    const mine = rows.filter((r) => r.app === app && r.event === event && (bucket === undefined || r.bucket === bucket));
+    return mine.length || reports(app, event) ? mine.reduce((n, r) => n + r.count, 0) : null;
+  });
 /** Diagnostic codes received from these apps. */
 export const codeRows = (rows: Row[], apps: BuiltinApp[]): Counted[] =>
   errorCodes(rows).map((c) => ({
     id: c.event,
-    label: label(diagnosticLabels, c.event),
+    label: diagnosticLabel(c.event),
     hint: diagnosticHints[c.event as keyof typeof diagnosticHints] ?? c.event,
     total: c.count,
-    by: perApp(rows, apps, c.event, "none"),
+    by: perApp(rows, apps, c.event),
   }));
 /** Failed cloud requests by status, without the statuses that did not occur. */
 export const cloudRows = (rows: Row[], apps: BuiltinApp[]): Counted[] =>

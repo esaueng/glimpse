@@ -2,6 +2,7 @@
 // API. What a site may send, and the messages it sends, are in ./policy.ts. Imported by the Worker and the dashboard, so no Worker or DOM types here.
 // Decision records: docs/decisions/0002-general-purpose-analytics.md and 0003-totals-only.md
 import { DAY, isoDay, validDay } from "../dates";
+import type { Purpose } from "../../packages/glimpse/src/file";
 import type { Policy, Preset } from "./policy";
 
 /** Public, Access-bypassed prefix. Everything a visitor's browser touches lives under it. */
@@ -68,6 +69,47 @@ export interface AppConfig {
   refusals: { reason: RefusalReason; count: number }[];
   /** The last hostname that used this app's key without being registered, and the UTC day. Kept for 30 days. */
   refusedHost: { host: string; at: string } | null;
+  /** What the app itself says it counts (its glimpse.json), or null while it has not sent that. */
+  link: AppLink | null;
+}
+/**
+ * The list an app sent with @esaueng/glimpse and what a person decided about it. Independent of
+ * `collecting`, `hosts` and `policy`, which are about website visits. See ../events.ts.
+ */
+export interface AppLink {
+  /** Identifies this version of the list. Send it back with a decision. */
+  file: string;
+  /** When a message with this list last arrived, to the hour. ISO time. */
+  seen: string;
+  /** Nobody has looked at this version yet. */
+  unseen: boolean;
+  /** Against the version somebody last looked at: what it says differently without asking people again. */
+  warnings: string[];
+  /** Events that say something else than in that version, and for which people are asked again. */
+  changed: string[];
+  /** Today's daily limit is reached, so nothing more of this app is counted before midnight UTC. */
+  full: boolean;
+  name: string;
+  notice: number;
+  purposes: Partial<Record<Purpose, string>>;
+  never: readonly string[];
+  events: AppLinkEvent[];
+  /** Approved, but not in the form that this version of the list has. An older version of the app may still send them. */
+  others: string[];
+}
+/** Optional totals of one app and UTC day. Stops a runaway or a misused app, not a person. */
+export const APP_DAILY_LIMIT = 20_000;
+export interface AppLinkEvent {
+  event: string;
+  purpose: Purpose;
+  /** The sentence people read. */
+  says: string;
+  notice: number;
+  /** Every value it can carry, with a person's decision; one entry "none" for an event without values. */
+  values: { value: string; state: "waiting" | "counted" | "left out"; /** In the last 30 days. */ count: number }[];
+  /** For ranges: the label and its exclusive upper limit. */
+  ranges?: Readonly<Record<string, number | null>>;
+  unit?: string;
 }
 /** What GET /api/apps says about this installation. */
 export interface Setup {
@@ -94,9 +136,23 @@ export interface PolicyChange {
   /** Also delete these totals. Only what the new policy no longer collects. */
   erase?: Erasable[];
 }
+/** A person's decision about what an app sends. Only what is named changes. */
+export interface LinkDecision {
+  /** `link.file` as it was shown. */
+  file: string;
+  /** Values that count from now on, by event. */
+  allow?: Record<string, string[]>;
+  /** Values that are not counted, and no longer wait. */
+  leave?: Record<string, string[]>;
+  /** Events that stop with all of their values, whatever version of the app sends them. */
+  stop?: string[];
+  /** Also delete the totals of these events. Only events that are not counted after this decision. */
+  erase?: string[];
+}
 export type AppAction =
   | ({ action: "update" } & AppPatch)
   | ({ action: "policy" } & PolicyChange)
+  | ({ action: "events" } & LinkDecision)
   | { action: "rotate-key" }
   /** Deletes the app and all of its totals. `confirm` must equal the app id. */
   | { action: "delete"; confirm: string };

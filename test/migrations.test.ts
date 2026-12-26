@@ -33,6 +33,7 @@ describe("REQUIRED_MIGRATIONS", () => {
     expect(requiredFor("web_retention")).toEqual(["0008_web_analytics.sql"]);
     expect(requiredFor("web_counts")).toEqual(["0011_counts.sql"]);
     expect(requiredFor("openzcad_stable_app")).toEqual(["0010_openzcad_stable_app.sql"]);
+    expect(requiredFor("app_events")).toEqual(["0012_app_events.sql"]);
   });
   it("never lets an optional surface's migration block a page", () => {
     const blocking = ["stats", "cloudflare", "issues", "analytics", "web_retention", "web_counts"] as const;
@@ -46,6 +47,8 @@ describe("REQUIRED_MIGRATIONS", () => {
         for (const statement of migrationSql(name).split(";").filter((s) => s.trim())) {
           if (/^\s*CREATE TABLE /i.test(statement)) continue;
           if (name === "0010_openzcad_stable_app.sql" && /^\s*(INSERT INTO apps\(|UPDATE apps SET name = |UPDATE issues SET app = )/.test(statement)) continue;
+          // The rows of a table that the same migration adds.
+          if (name === "0012_app_events.sql" && /^\s*WITH sent\(.*INSERT INTO approvals\(/.test(statement)) continue;
           expect(statement).toMatch(/^\s*ALTER TABLE \w+ ADD COLUMN /i);
           expect(statement).not.toMatch(/NOT NULL/i);
         }
