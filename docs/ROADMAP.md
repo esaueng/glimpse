@@ -29,7 +29,7 @@ Rules for this page:
 | Dashboard redesign, timeframe picker, refresh fix, query reuse (#21, #22, #24, #25) | Merged 19–21 Oct 2026. Main deploys through Workers Builds, but no production check is recorded | — | Not yet recorded |
 | Cloudflare usage and cost page (#26) | Merged 24 Oct 2026. Production state not recorded | — | Not yet recorded |
 | Cloudflare monitor enabled in production configuration (#27) | Verified: `0004` applied, both secrets present, hourly runs succeed for all 24 sources. Billing totals and app classification are not checked; see open item 1 | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
-| Public demo at `/demo` | Verified: serves the build of `6d005bf` with `connect-src 'none'`. It deploys manually and separately from main | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
+| Public demo at `/demo` | Verified: serves the build of `c0eba27` with `connect-src 'none'`. It deploys manually and separately from main | 26 Dec 2026 | [Rollout](VALIDATION.md#openzcad-beta-and-stable-rollout--26-december-2026) |
 | Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Deployed with migrations `0008` and `0009`; `/t` is public. ADR accepted. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
 | Hosted CI and branch protection | Workflows exist for `verify`, `commit-privacy`, `secret-scan`, `history-privacy` and `dependency-review`. Repository visibility and required checks are repository settings and are reported, not recorded here; see [publication review](PUBLICATION.md#ongoing-checks) | — | Reported |
 
