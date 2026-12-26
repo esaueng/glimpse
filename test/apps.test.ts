@@ -113,6 +113,7 @@ describe("app registry", () => {
       counted: false,
       refusals: [],
       refusedHost: null,
+      link: null,
     });
     expect(await app("/api/apps", { name: "Cafe planner", hosts: [], preset: "ask", color: "pink" }, 201)).toMatchObject({ id: "cafe-planner-2", color: "pink", policy: presetPolicy("ask") });
     expect((await app("/api/apps", { name: "All", hosts: [] }, 201)).id).toBe("all-2");

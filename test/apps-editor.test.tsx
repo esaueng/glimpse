@@ -18,7 +18,7 @@ const html = (node: ReactElement) => renderToStaticMarkup(node),
   words = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const app = (over: Partial<AppConfig> = {}): AppConfig => ({
   id: "shop", name: "Shop", siteKey: "gl_00112233445566aa", hosts: ["shop.example.com"], color: "teal", collecting: true, builtin: false,
-  createdAt: "2026-12-01T00:00:00Z", lastSeen: null, policy: presetPolicy("visits"), policyVersion: 1, pending: null, counted: true, refusals: [], refusedHost: null,
+  createdAt: "2026-12-01T00:00:00Z", lastSeen: null, policy: presetPolicy("visits"), policyVersion: 1, pending: null, counted: true, refusals: [], refusedHost: null, link: null,
   ...over,
 });
 const editor = (over: Partial<AppConfig> = {}, secret = true) =>

@@ -108,6 +108,10 @@ export function PrivacyPage() {
               "Allowlisted feature categories, CAD operation kinds, workflow steps, diagnostic codes, ranges of size, part count and lattice cells, coarse timing distributions and OpenFEA solver outcomes. OpenZCAD cloud totals and account activity counts need a separate account permission that expires after 30 days.",
             ],
             [
+              "New events",
+              "An app can send Glimpse its own list of what it counts after opt-in; OpenLattice3D is the first. An event or value that is new on it waits in Apps until a person approves it, and nothing about it is stored before.",
+            ],
+            [
               "Never included",
               "Model contents, geometry, filenames, project names, emails, account or project IDs, URLs, raw messages or stacks, cookies, fingerprints, visitor IDs, session IDs or individual histories. Data stays separate per app; OpenZCAD Beta and Stable are separate apps.",
             ],

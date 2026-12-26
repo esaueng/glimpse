@@ -5,7 +5,7 @@ previously spread across the README and `docs/`. It separates what has recorded
 evidence from what is only merged or planned. Written 12 November 2026 against
 main `e5f529e`; nothing here was checked against production while writing it. Web
 analytics (ADR 0002) was added on 22 December 2026 and checked in production that day. Totals and settings per
-site (ADR 0003) were added on 26 December 2026 and are not deployed yet.
+site (ADR 0003) were added and deployed on 26 December 2026.
 
 Rules for this page:
 
@@ -32,7 +32,7 @@ Rules for this page:
 | Cloudflare monitor enabled in production configuration (#27) | Verified: `0004` applied, both secrets present, hourly runs succeed for all 24 sources. Billing totals and app classification are not checked; see open item 1 | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
 | Public demo at `/demo` | Verified: serves the build of `c0eba27` with `connect-src 'none'`. It deploys manually and separately from main | 26 Dec 2026 | [Rollout](VALIDATION.md#openzcad-beta-and-stable-rollout--26-december-2026) |
 | Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | The version with visit records: deployed with migrations `0008` and `0009`; `/t` is public. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
-| Totals and settings per site ([ADR 0003](decisions/0003-totals-only.md)) | Decided and written. Migration `0011`, the secret `VISITOR_SECRET` and the deployment are open; see the checklist below | — | Not yet recorded |
+| Totals and settings per site ([ADR 0003](decisions/0003-totals-only.md)) | Deployed with migration `0011` and the secret `VISITOR_SECRET`. No app has a hostname, so nothing is collected | 26 Dec 2026 | [Rollout](VALIDATION.md#totals-and-settings-per-site-rollout--26-december-2026) |
 | Hosted CI and branch protection | Workflows exist for `verify`, `commit-privacy`, `secret-scan`, `history-privacy` and `dependency-review`. Repository visibility and required checks are repository settings and are reported, not recorded here; see [publication review](PUBLICATION.md#ongoing-checks) | — | Reported |
 
 ## Web analytics rollout
@@ -44,11 +44,11 @@ Done on 22 December 2026, for the first version: [ADR 0002](decisions/0002-gener
 with an Access bypass and a Managed Challenge exception ([record](VALIDATION.md#web-analytics-rollout--22-december-2026)). Both exceptions stay.
 
 - [x] 1. Decide what replaces visit records. [ADR 0003](decisions/0003-totals-only.md), 26 December 2026.
-- [ ] 2. Note a D1 restore point of Preview and Production.
-- [ ] 3. Apply `0011_counts.sql` to Preview, then to Production, from the pull request's branch and before merging: `main` does not have
+- [x] 2. Note a D1 restore point of Preview and Production.
+- [x] 3. Apply `0011_counts.sql` to Preview, then to Production, from the pull request's branch and before merging: `main` does not have
   the file yet, and it deploys by itself.
-- [ ] 4. Set `VISITOR_SECRET` for Production and for Previews, with different values. Then note the ID of the version that runs, for the way back.
-- [ ] 5. Merge. Check that the existing pages still work, that Settings → Apps lists the four
+- [x] 4. Set `VISITOR_SECRET` for Production and for Previews, with different values. Then note the ID of the version that runs, for the way back.
+- [ ] 5. ~~Merge~~ (done, [record](VALIDATION.md#totals-and-settings-per-site-rollout--26-december-2026)). Check that the existing pages still work, that Settings → Apps lists the four
   built-in apps with "No hostname yet", that **Nothing** is selected in each when opened, and that the page does not say that the secret is missing.
 - [ ] 6. Choose the first site and write down its visitors' countries. A small, ordinary website: OpenZCAD, OpenFEA
   and OpenLattice3D must change their notices first ([why](PRIVACY.md#before-collection-starts-2)).
@@ -64,13 +64,29 @@ with an Access bypass and a Managed Challenge exception ([record](VALIDATION.md#
 **Undo:** pause the app on the Apps page, which stops counting within a minute. Then remove the
 tag, and the bypass if no app uses it. See [SETUP.md](SETUP.md#way-back).
 
+## One package for apps
+
+[ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md): `@esaueng/glimpse`, first in OpenLattice3D. Tick a step only when its result is in
+[VALIDATION.md](VALIDATION.md). All of them need the owner. Commands are in [SETUP.md](SETUP.md#one-package-for-apps-migration-0012).
+
+- [x] 1. Decide who approves, how long an earlier yes lasts, whether there is an ID, and where the package lives. 26 December 2026.
+- [ ] 2. Approve the sentences and the text of OpenLattice3D's card.
+- [ ] 3. Note a restore point; apply `0012_app_events.sql` to Preview, then to Production.
+- [ ] 4. Merge Glimpse. Check that OpenLattice3D's totals still arrive.
+- [ ] 5. Create the npm account and the organization `esaueng`, publish version 0.1.0, and allow this repository to prepare the next ones.
+- [ ] 6. Merge OpenLattice3D's pull request. Check on the live site: nothing is sent before a yes; an earlier yes still counts; Global Privacy Control stops everything.
+- [ ] 7. Look through its list in Glimpse. Stop one event and confirm that its total no longer grows.
+- [ ] 8. From 26 June 2027, or six months after step 6: confirm that people with an earlier yes are asked again.
+
+Then OpenFEA and OpenZCAD move, one at a time, and Glimpse learns to show the totals of an app that is not built in.
+
 ## Next steps for web analytics
 
 Not started, in rough order. Items marked * change what is stored or sent and need a privacy review first.
 
 | Item | Note |
 | --- | --- |
-| Detail with a yes * | Step 3 of the plan: a random ID, returning visits, language, screen class, region and app version, only for people who say yes, each as its own line. Needs its own decision: [ADR 0003](decisions/0003-totals-only.md) left it out |
+| Detail with a yes * | A random ID, returning visits, language, screen class, region and app version, only for people who say yes, each as its own line. Not planned: the owner left the ID out on 26 December 2026 ([ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md)) |
 | Goals | Name an event or page as a goal and show how often it was reached beside the number of visits. Funnels need more than totals |
 | Email reports and alerts * | Weekly summary; alert on a traffic spike or when an app stops sending. Needs an email sender |
 | CSV export | Download what a page shows |

@@ -106,7 +106,7 @@ describe("readable labels and formats", () => {
     expect(eventLabel("lattice_cells")).toBe("Cells per generated lattice");
     expect(bucketLabel("lattice_cells", "lt_1k")).toBe("<1k cells");
     expect(bucketLabel("lattice_cells", "gte_100k")).toBe("≥100k cells");
-    expect(bucketLabel("lattice_cells", "gte_1m")).toBe("gte_1m");
+    expect(bucketLabel("lattice_cells", "gte_1m")).toBe("≥1m cells");
   });
   it("uses one byte precision and true minus signs", () => {
     expect(bytes(7 * 2 ** 30)).toBe("7.0 GiB");

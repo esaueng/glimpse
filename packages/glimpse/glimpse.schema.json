@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "glimpse.json",
+  "description": "Everything an app may count about the people who said yes, in plain words. \"glimpse check glimpse.json\" also checks what an editor cannot.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["app", "name", "notice", "purposes", "never", "events"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "app": { "description": "The app's id in Glimpse.", "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$" },
+    "name": { "description": "The name people know.", "allOf": [{ "$ref": "#/definitions/text" }], "maxLength": 60 },
+    "notice": { "description": "The number of the notice people are shown now. It only goes up, also when an event is removed.", "allOf": [{ "$ref": "#/definitions/notice" }] },
+    "purposes": {
+      "description": "What each tick box covers, in a few words. One for every purpose that is used.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "usage": { "description": "Shown under \"What I use\".", "allOf": [{ "$ref": "#/definitions/text" }] },
+        "diagnostics": { "description": "Shown under \"What goes wrong\".", "allOf": [{ "$ref": "#/definitions/text" }] },
+        "performance": { "description": "Shown under \"How long things take\".", "allOf": [{ "$ref": "#/definitions/text" }] }
+      }
+    },
+    "never": { "description": "What is never sent.", "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/definitions/text" } },
+    "events": {
+      "description": "Each event by its name.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 100,
+      "propertyNames": { "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,39}$" },
+      "additionalProperties": { "$ref": "#/definitions/event" }
+    }
+  },
+  "definitions": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^(?!\\s)[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*(?<!\\s)$"
+    },
+    "notice": { "type": "integer", "minimum": 1, "maximum": 9999 },
+    "value": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$", "not": { "const": "none" } },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["purpose", "says", "notice"],
+      "not": { "required": ["values", "ranges"] },
+      "dependencies": { "unit": ["ranges"] },
+      "properties": {
+        "purpose": { "description": "The tick box it belongs to.", "enum": ["usage", "diagnostics", "performance"] },
+        "says": { "description": "The sentence people read before they say yes.", "allOf": [{ "$ref": "#/definitions/text" }] },
+        "notice": { "description": "The number of the notice it was first shown in, or last changed in.", "allOf": [{ "$ref": "#/definitions/notice" }] },
+        "values": {
+          "description": "The only values it can carry. Without values or ranges it carries none.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/value" }
+        },
+        "ranges": {
+          "description": "Turns a number into one of these labels. Each holds what is below its limit; exactly one has no limit (null).",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 200,
+          "propertyNames": { "$ref": "#/definitions/value" },
+          "additionalProperties": { "type": ["number", "null"] }
+        },
+        "unit": {
+          "description": "What the numbers of the ranges are, for people: \"ms\", \"bytes\", or a word such as \"parts\".",
+          "allOf": [{ "$ref": "#/definitions/text" }],
+          "maxLength": 20
+        }
+      }
+    }
+  }
+}

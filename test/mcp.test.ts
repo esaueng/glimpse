@@ -8,9 +8,10 @@ import { applyMigrations, MIGRATION_FILES } from "./d1-migrations";
 const origin = "https://glimpse.test";
 const WEB_MIGRATIONS = ["0008_web_analytics.sql", "0009_first_visit.sql", "0011_counts.sql"],
   CHANNELS = "0007_openzcad_channels.sql",
-  STABLE_APP = "0010_openzcad_stable_app.sql";
-/** 0010 builds on the issue inbox and the app registry, so it is never applied without them. */
-const without = (...names: string[]) => MIGRATION_FILES.filter((f) => ![...names, STABLE_APP].includes(f));
+  STABLE_APP = "0010_openzcad_stable_app.sql",
+  APP_EVENTS = "0012_app_events.sql";
+/** 0010 builds on the issue inbox and the app registry, and 0012 on the registry, so they are never applied without them. */
+const without = (...names: string[]) => MIGRATION_FILES.filter((f) => ![...names, STABLE_APP, APP_EVENTS].includes(f));
 const issuer = "https://test.cloudflareaccess.com";
 let mf: Miniflare, token: string, serviceToken: string;
 type Init = { method?: string; body?: string; headers?: Record<string, string> };

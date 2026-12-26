@@ -878,7 +878,7 @@ describe("OpenLattice3D targeted subset (ADR 0001 Option B)", () => {
     expect(metric(opt("cloud_status", "server"), "openzcad")).not.toBeNull();
     expect(metric(opt("cloud_status", "server"), "openfea")).toBeNull();
   });
-  it("accepts OpenLattice3D local reports with the same per-app scope", () => {
+  it("accepts whatever could be in OpenLattice3D's own list from its local reports, and nothing more for the other apps", () => {
     const rows = Object.entries(LATTICE_SUBSET).flatMap(([event, buckets]) =>
       buckets.map((bucket) => ({ event, bucket, count: 3 })),
     );
@@ -886,20 +886,20 @@ describe("OpenLattice3D targeted subset (ADR 0001 Option B)", () => {
     const report = { schema: 2, app: "openlattice3d", rows };
     const nothing = (app: string) => ({ report: { schema: 2, app, rows: [] }, skipped: 1 });
     expect(parseReport(report)).toEqual({ report, skipped: 0 });
-    for (const event of LATTICE_REJECTED)
-      expect(
-        parseReport({
-          schema: 2,
-          app: "openlattice3d",
-          rows: [{ event, bucket: EXPANDED[event]![0], count: 1 }],
-        }),
-      ).toEqual(nothing("openlattice3d"));
+    // An event that this version of Glimpse has never heard of, and one of the first six.
     for (const row of [
-      { event: "feature_category", bucket: "solve", count: 1 },
-      { event: "lattice_cells", bucket: "gte_1m", count: 1 },
+      { event: "slice_preview", bucket: "gte_1m", count: 1 },
       { event: "generation_failed", bucket: "none", count: 1 },
     ])
-      expect(parseReport({ schema: 2, app: "openlattice3d", rows: [row] })).toEqual(nothing("openlattice3d"));
+      expect(parseReport({ ...report, rows: [row] })).toEqual({ report: { ...report, rows: [row] }, skipped: 0 });
+    for (const row of [
+      { event: "my part.stl", bucket: "none", count: 1 },
+      { event: "1st_event", bucket: "none", count: 1 },
+      { event: "error_worker", bucket: "me@example.com", count: 1 },
+      { event: "error_worker", bucket: "", count: 1 },
+      { event: "e".repeat(41), bucket: "none", count: 1 },
+    ])
+      expect(parseReport({ ...report, rows: [row] })).toEqual(nothing("openlattice3d"));
     for (const app of ["openzcad", "openfea"])
       expect(
         parseReport({

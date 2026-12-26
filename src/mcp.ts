@@ -5,6 +5,7 @@
 // change an issue's status or note, recorded with the role "agent".
 import { APP_NAMES, BUCKETS, BUILTIN_APPS, type BuiltinApp } from "./contract";
 import { logFailure } from "./errors";
+import { links } from "./events";
 import { missingForApp, missingMigrations } from "./migrations";
 import { STATUSES, type Status } from "./sources/model";
 import { getIssue, listIssues, listSources, setNote, setStatus } from "./sources/store";
@@ -124,7 +125,7 @@ const tools = [
     name: "list_apps",
     title: "List apps",
     description:
-      "Every app registered for web analytics: id, name, hostnames, whether it is collecting, the UTC hour it last counted a page (lastSeen), and what it collects: preset (visits: everything from everyone; ask: everything only with a yes; pages: pages and referring sites; none; or custom) and, for each field and declared event, all (everyone), ask (only visitors who said yes) or off. No tool changes this: a person does it on the Apps page. Use the id with get_traffic and get_breakdown.",
+      "Every app registered for web analytics: id, name, hostnames, whether it is collecting, the UTC hour it last counted a page (lastSeen), and what it collects: preset (visits: everything from everyone; ask: everything only with a yes; pages: pages and referring sites; none; or custom) and, for each field and declared event, all (everyone), ask (only visitors who said yes) or off. An app that lists its own events also has eventsWaiting: how many of them a person has yet to approve; nothing about what waits is stored. No tool changes this: a person does it on the Apps page. Use the id with get_traffic and get_breakdown.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -370,7 +371,13 @@ async function call(db: D1Database, name: string, raw: unknown, now: Date): Prom
     case "list_apps": {
       args(raw, []);
       await need(db, "analytics");
-      return { apps: await readApps(db, now) };
+      const [apps, lists] = await Promise.all([readApps(db, now), links(db, null, now)]);
+      return {
+        apps: apps.map((a) => {
+          const list = lists.get(a.id);
+          return { ...a, ...(list && { eventsWaiting: list.events.filter((e) => e.values.some((v) => v.state === "waiting")).length }) };
+        }),
+      };
     }
     case "get_traffic": {
       const a = args(raw, ["app", "days", "top"]);

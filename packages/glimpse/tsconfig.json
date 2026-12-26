@@ -1,0 +1,15 @@
+{
+  // For editors, and for the types that build.mjs writes. One place checks the browser, the Worker
+  // and the command together; tsconfig.web.json and tsconfig.worker.json check their part strictly.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "rootDir": "src",
+    "outDir": "dist",
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true
+  },
+  "include": ["src"]
+}

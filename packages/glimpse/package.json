@@ -1,0 +1,51 @@
+{
+  "name": "@esaueng/glimpse",
+  "version": "0.1.0",
+  "description": "Counts what people do in your app after they say yes, in daily totals in your own Glimpse.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/esaueng/glimpse/tree/main/packages/glimpse#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/esaueng/glimpse.git",
+    "directory": "packages/glimpse"
+  },
+  "bugs": {
+    "url": "https://github.com/esaueng/glimpse/issues"
+  },
+  "keywords": ["analytics", "privacy", "consent", "cloudflare-workers"],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./card": {
+      "types": "./dist/card.d.ts",
+      "default": "./dist/card.js"
+    },
+    "./worker": {
+      "types": "./dist/worker.d.ts",
+      "default": "./dist/worker.js"
+    },
+    "./file": {
+      "types": "./dist/file.d.ts",
+      "default": "./dist/file.js"
+    },
+    "./glimpse.schema.json": "./glimpse.schema.json",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "glimpse": "dist/cli.js"
+  },
+  "files": ["dist", "glimpse.schema.json", "NOTICE"],
+  "scripts": {
+    "prepack": "node build.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

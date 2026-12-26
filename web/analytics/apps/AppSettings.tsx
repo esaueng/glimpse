@@ -1,5 +1,5 @@
 // Settings for one app: identity, hostnames, what is collected, and the destructive actions.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COLORS, type AppConfig, type AppPatch } from "../../../src/analytics/contract";
 import { asked } from "../../../src/analytics/policy";
 import { Switch } from "../../ui";
@@ -7,18 +7,24 @@ import type { AnalyticsClient } from "../client";
 import { mergeHosts, parseHosts } from "./hosts";
 
 /** Asks again in place before something that cannot be undone. */
-function Confirm({
+export function Confirm({
   action,
+  about,
   explanation,
   button,
   phrase,
+  children,
   onConfirm,
 }: {
   action: string;
+  /** Which one, where several stand on a page. Only read out. */
+  about?: string;
   explanation: string;
   button: string;
   /** Text that must be typed first. */
   phrase?: string;
+  /** Something to choose with it. Gone, and so back as it was, when this closes. */
+  children?: ReactNode;
   onConfirm: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false),
@@ -40,6 +46,7 @@ function Confirm({
     return (
       <button ref={trigger} type="button" className="quiet" onClick={() => setOpen(true)}>
         {action}
+        {about && <span className="sr-only"> {about}</span>}
       </button>
     );
   const ready = !phrase || typed.trim() === phrase;
@@ -47,7 +54,7 @@ function Confirm({
     <form
       className="confirm"
       role="group"
-      aria-label={action}
+      aria-label={about ? `${action} ${about}` : action}
       onKeyDown={(e) => {
         if (e.key === "Escape") close();
       }}
@@ -64,6 +71,7 @@ function Confirm({
       }}
     >
       <p>{explanation}</p>
+      {children}
       {phrase && (
         <label>
           <span>

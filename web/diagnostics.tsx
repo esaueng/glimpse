@@ -4,7 +4,7 @@ import type { BuiltinApp, Row } from "../src/contract";
 import { EXPANDED } from "../src/expanded";
 import { LineChart, TableScroll } from "./charts";
 import { appName, dailyTotals, errorCodes, grouped, isErrorCode, isUnfinished, number, percent, total, type Loaded, type Stats } from "./data";
-import { cloudStatusLabels, diagnosticHints, diagnosticLabels, label } from "./labels";
+import { cloudStatusLabels, diagnosticHints, diagnosticLabel, label } from "./labels";
 import { ReportInspector } from "./ReportInspector";
 import { senders } from "./scope";
 import { appTone } from "./shell/tones";
@@ -245,7 +245,7 @@ const perApp = (rows: Row[], apps: BuiltinApp[], event: string, bucket: string) 
 export const codeRows = (rows: Row[], apps: BuiltinApp[]): Counted[] =>
   errorCodes(rows).map((c) => ({
     id: c.event,
-    label: label(diagnosticLabels, c.event),
+    label: diagnosticLabel(c.event),
     hint: diagnosticHints[c.event as keyof typeof diagnosticHints] ?? c.event,
     total: c.count,
     by: perApp(rows, apps, c.event, "none"),

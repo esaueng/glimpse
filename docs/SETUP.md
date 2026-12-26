@@ -130,6 +130,49 @@ notification envelope and likely `data` fields. If a delivery is not recognised,
 Connections shows its key paths (never values); update `src/sources/model.ts` to match.
 Record the first real delivery in the [validation ledger](VALIDATION.md).
 
+## One package for apps (migration 0012)
+
+`0012_app_events.sql` belongs to [ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md). It adds two tables: `app_files` (the
+lists that apps send) and `approvals` (what a person decided about each value). It enters the 36 values that OpenLattice3D
+already sends as approved. It changes no existing table and no total.
+
+**Status: not applied anywhere when this was written (26 December 2026).** The owner's steps, in this order:
+
+1. Note a restore point and apply the migration to Preview, then to Production, from the pull request's branch and before the merge. The commands are the same as
+   [below](#1-restore-point-and-migration); the list must name `0012_app_events.sql`.
+2. Merge. Glimpse works with or without the migration: until it is applied, OpenLattice3D is counted as before and the Apps page shows nothing new.
+3. Publish the package ([below](#publish-the-package)).
+4. Merge OpenLattice3D's own pull request, which uses the published version. **Glimpse must be live first:** an older Glimpse does not know the new messages, and they are lost.
+5. Open OpenLattice3D, say yes on the card, and make a lattice. Within the hour its list appears under Settings → Apps → OpenLattice3D → **From the app itself**. Look through it and press **Looks right**.
+
+**Way back.** Deploy the version of OpenLattice3D from before; its messages still work. People who had agreed are then asked again, because the
+new version took their old answer over. Glimpse itself can also go back: the older version does not read the two tables, but it no
+longer obeys a Stop.
+
+### Publish the package
+
+npm lets GitHub publish only a package that exists already, so a person publishes the first version. Once, on your own computer:
+
+1. Create an account on [npmjs.com](https://www.npmjs.com/signup), with two-factor authentication, and an organization named `esaueng` (free for public packages).
+2. In a checkout of `main`:
+
+```sh
+npm ci
+npm run build:package
+npm login
+npm publish ./packages/glimpse
+```
+
+3. Allow this repository to prepare later versions. Each one still waits for you, and your second factor, on npmjs.com:
+
+```sh
+npx npm@12.2.3 trust github @esaueng/glimpse --file publish.yml --repo esaueng/glimpse --env npm --allow-stage-publish
+```
+
+4. On GitHub, create the environment `npm` under **Settings → Environments** and allow only the branch `main`.
+
+For a later version: raise the number in `packages/glimpse/package.json`, merge, run the workflow **Publish package**, and approve the version on npmjs.com.
+
 ## Totals and settings per site (migration 0011)
 
 `0011_counts.sql` belongs to [ADR 0003](decisions/0003-totals-only.md). It adds the tables `counts` (daily totals), `seen` (nameless codes of the
@@ -137,7 +180,7 @@ day), `policies` (what each site may send), `refusals` and `merged`, and two col
 record. The built-in apps get the setting "Nothing" and any other app gets "Visits". It also empties the day of each app's first visit, because
 comparisons now start with the first total.
 
-**Status: not applied anywhere when this was written (26 December 2026).** Results belong in the [validation ledger](VALIDATION.md). The owner's steps, in this order:
+**Status: applied to Preview and Production on 26 December 2026** ([record](VALIDATION.md#totals-and-settings-per-site-rollout--26-december-2026)). For another installation, in this order:
 
 ### 1. Restore point and migration
 

@@ -1,7 +1,8 @@
 // The app registry behind /api/apps. Apps are data: adding one needs no deployment.
 import { BUILTIN_APPS, isBuiltinApp } from "../contract";
 import { DAY, isoDay } from "../dates";
-import { migrationPending, missingForApp } from "../migrations";
+import { decide, links, Refused } from "../events";
+import { migrationPending, missingForApp, missingMigrations } from "../migrations";
 import { writeBody } from "../sources/api";
 import { APP_ID, COLORS, RESERVED_APP_IDS, type AppConfig, type Color, type Erasable, type RefusalReason, type Setup } from "./contract";
 import { hostMatches, MAX_HOSTS, normalizeHost } from "./hosts";
@@ -94,11 +95,14 @@ type Row = {
 const SELECT = `SELECT a.*, (SELECT day||'T'||value||':00:00Z' FROM counts WHERE app=a.id AND kind='hour' AND count>0 ORDER BY day DESC, value DESC LIMIT 1) AS last FROM apps a`;
 
 async function read(db: D1Database, id: string | null, now: Date): Promise<AppConfig[]> {
-  const [apps, policies, refusals] = (await db.batch([
-      db.prepare(`${SELECT} WHERE ?1 IS NULL OR a.id=?1 ORDER BY a.name COLLATE NOCASE, a.id`).bind(id),
-      db.prepare(POLICIES).bind(seconds(now), id),
-      recentRefusals(db, now),
-    ])) as [D1Result<Row>, D1Result<PolicyRow>, D1Result<{ app: string; reason: RefusalReason; count: number }>],
+  const [[apps, policies, refusals], lists] = await Promise.all([
+      db.batch([
+        db.prepare(`${SELECT} WHERE ?1 IS NULL OR a.id=?1 ORDER BY a.name COLLATE NOCASE, a.id`).bind(id),
+        db.prepare(POLICIES).bind(seconds(now), id),
+        recentRefusals(db, now),
+      ]) as unknown as Promise<[D1Result<Row>, D1Result<PolicyRow>, D1Result<{ app: string; reason: RefusalReason; count: number }>]>,
+      links(db, id, now),
+    ]),
     of = <T extends { app: string }>(rows: T[], app: string) => rows.filter((r) => r.app === app);
   return apps.results.map((r) => {
     const hosts = JSON.parse(r.hosts) as string[],
@@ -120,6 +124,7 @@ async function read(db: D1Database, id: string | null, now: Date): Promise<AppCo
       refusals: of(refusals.results, r.id).map(({ reason, count }) => ({ reason, count })),
       // For up to a minute after a hostname was added, an isolate may still refuse it and write it again.
       refusedHost: r.refused_host && r.refused_at && !hostMatches(hosts, r.refused_host) ? { host: r.refused_host, at: r.refused_at } : null,
+      link: lists.get(r.id) ?? null,
     };
   });
 }
@@ -343,6 +348,12 @@ export async function appsApi(request: Request, env: Pick<Env, "DB"> & SecretEnv
       await savePolicy(db, app, rest, now);
       return json(await getApp(db, id, now));
     }
+    if (action === "events") {
+      const missing = await missingMigrations(db, "app_events");
+      if (missing.length) return migrationPending(missing);
+      await decide(db, id, rest, now);
+      return json(await getApp(db, id, now));
+    }
     if (action === "rotate-key") {
       fields(rest, []);
       await db.prepare("UPDATE apps SET site_key=? WHERE id=?").bind(newKey(), id).run();
@@ -365,6 +376,7 @@ export async function appsApi(request: Request, env: Pick<Env, "DB"> & SecretEnv
     return fail("Unknown action.", 400);
   } catch (error) {
     if (error instanceof Invalid) return fail(error.message, 400);
+    if (error instanceof Refused) return fail(error.message, error.status);
     if (error instanceof Conflict) return fail("Someone else changed this in the meantime. Reload the page and try again.", 409);
     throw error;
   }

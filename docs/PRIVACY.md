@@ -1,10 +1,11 @@
 # Glimpse privacy and consent review
 
-This page covers four things with different rules:
+This page covers five things with different rules:
 
 | Part | Where | Status |
 | --- | --- | --- |
 | Service-binding metrics of OpenZCAD (Beta and Stable), OpenFEA and OpenLattice3D | [Two distinct purposes](#two-distinct-purposes) to [ADR 0001 review](#review-openlattice3d-targeted-subset-adr-0001) | Reviewed; dates below |
+| Apps that use `@esaueng/glimpse` | [Apps that use the package](#apps-that-use-the-package) | Decided with ADR 0004 (26 December 2026). Not deployed when this was written |
 | Issue inbox and agent access | [Workers Issues review](#review-issue-inbox-workers-issues-webhook) | Recorded 15 November 2026 |
 | Cloudflare infrastructure monitor | Rest of this introduction, and [CLOUDFLARE.md](CLOUDFLARE.md) | Review pending |
 | Web analytics for any site | [Web analytics](#web-analytics) | Decided with ADR 0002 (22 December 2026) and ADR 0003 (26 December 2026). Each site still needs its own review |
@@ -293,6 +294,43 @@ out and counted; its text is not shown.
    download.
 3. Glimpse deployed with this allowlist before the OpenLattice3D adapter
    ships; earlier Glimpse versions reject these events. The order was not recorded.
+
+## Apps that use the package
+
+*For the data of an app itself, sent with `@esaueng/glimpse`. OpenLattice3D is the first; until it has moved, nothing uses this. Decision: [ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md).*
+
+The limits of the [strict data boundary](#strict-data-boundary) stay: fixed names, daily totals, 90 days, no ID, no
+free text. This is what changes.
+
+| Step | What happens | What it cannot do |
+| --- | --- | --- |
+| The question | A card lists every sentence of the app's `glimpse.json` under three purposes, with nothing ticked. Yes and No are equally easy | Count anything before a yes, also not "for later" |
+| The answer | Kept in the browser as `glimpse:app:<app>`: the notice agreed to for each purpose, and the last day. Six months for a yes and for a no | Be renewed or widened without the person |
+| A count | The browser checks the answer, the browser's privacy signal and the file, and waits about two seconds to send what belongs together | Carry anything but `[event, value, how often]` |
+| The app's own server | Checks the origin, the privacy signal, the size, the file and the rate limit. Passes event, value, purpose and number to Glimpse through a private binding | Pass on headers, addresses, cookies or an IP address |
+| Glimpse | Adds each item to the total of its day if a person has approved exactly this event, value and purpose | Store anything about an item that is not approved, not even that it came |
+
+- **Privacy signals.** Global Privacy Control and Do Not Track stop everything, in the browser and again on the server. So does
+  the Off switch of a Glimpse website tag at the same address.
+- **A no takes effect at once,** in every open tab. What waits is dropped and a request on its way is stopped if that is still possible. A total that was already added to cannot be
+  taken back, because nothing says whose count it was. The card says this before the yes.
+- **What a page has sent** can be seen and downloaded while the page is open. It is kept in memory only and is gone with the page or a no.
+- **One message can carry several counts.** While it travels, it shows what one page did within about two seconds. The app's server and Glimpse store no such link.
+- **The app's file itself** is stored in Glimpse, with the hour in which it was last used. It holds the app's own texts and nothing about people. A message has to arrive before Glimpse learns
+  about a new version, so the first person with a yes makes it appear.
+- **Not enforced by Glimpse:** that a person really agreed. It can check only what the app's server sends.
+
+### Answers from before the package
+
+OpenLattice3D's `granted-v1` covers the six original events and `granted-v2` all of today's list. The new version takes
+the answer over once, with exactly that scope, and removes the old entry. It ends six months after that day. An answer to one
+app never covers another app or website visits.
+
+### Before an app moves
+
+1. The app's owner approves the sentences, and checks that they describe every value listed under them.
+2. Its own privacy text names the three purposes, Glimpse as the place where totals are kept, 90 days, and how to stop.
+3. `glimpse check` runs in the app's tests against the version that is live, so that a changed sentence cannot pass without a new notice.
 
 ## Review: issue inbox (Workers Issues webhook)
 

@@ -1,4 +1,5 @@
 // The words of the Apps page for what a site sends: presets, fields, reasons and dates.
+import type { Purpose } from "../../../packages/glimpse/src/file";
 import type { AppConfig, Erasable, RefusalReason } from "../../../src/analytics/contract";
 import { fieldNames, presetOf, sendsAnything, type Field, type Policy, type Preset, type Who } from "../../../src/analytics/policy";
 import { DAY } from "../../../src/dates";
@@ -70,3 +71,10 @@ export const moment = (iso: string) =>
 export const DAYS_SHOWN = 7;
 export const isRecent = (app: AppConfig, now = Date.now()) =>
   app.refusedHost !== null && Math.floor(now / DAY) - Math.floor(Date.parse(app.refusedHost.at) / DAY) < DAYS_SHOWN;
+
+/** What each tick box of an app is about, for the person who approves. */
+export const purposeWords: Record<Purpose, string> = {
+  usage: "What people use",
+  diagnostics: "What goes wrong",
+  performance: "How long things take",
+};
