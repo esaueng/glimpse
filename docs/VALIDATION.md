@@ -6,8 +6,9 @@ are tracked in the [roadmap](ROADMAP.md).
 
 ## Current state
 
-Last recorded production check: **22 December 2026 UTC**, of web analytics and the migration ledger only. The last
-broader check was on 16 October 2026.
+Last recorded production check: **26 December 2026 UTC**, of migration `0010`, the deployment and signed-out access only
+([record](#openzcad-beta-and-stable-rollout--26-december-2026)). Web analytics was checked on 22 December 2026, and the
+last broader check was on 16 October 2026.
 
 - **Verified on 16 October 2026:** the Access-protected dashboard at
   `glimpse.esau.app` and its isolated Preview environment; Glimpse migrations
@@ -29,6 +30,22 @@ broader check was on 16 October 2026.
 Test counts, flag values and "not deployed" statements in the history below
 describe their own date. Where a later entry changed them, the statement is
 marked **Superseded**.
+
+## OpenZCAD Beta and Stable, rollout — 26 December 2026
+
+**Production and Preview**, authorized by the owner. Times are UTC.
+
+| Step | Result |
+| --- | --- |
+| Deployment | #56, merged as `2656b5e` at 00:59; live in the same minute as Worker version `889c3607`. All checks of that commit passed |
+| State before | Both ledgers had `0001`–`0009`. `apps` had the three built-in apps, without hostnames. `issues` had none for OpenZCAD |
+| Migration `0010` | Applied through the Cloudflare API after the deployment, Preview at 01:03:43 and Production at 01:03:52, with an entry in `d1_migrations` |
+| State after, both | `openzcad-stable` added as **OpenZCAD Stable**, built-in, amber, without a hostname. `openzcad` renamed to **OpenZCAD Beta**. One row added, one renamed, no issue moved. Nothing new is collected |
+| Signed out | `/`, `/api/apps` and `/api/stats` 403; `/mcp` 401; `/t/script.js` 200, same bytes as the repository |
+
+**Not checked:** the dashboard after sign-in, including that Traffic opens for OpenZCAD Stable and that the earlier totals of
+both apps read the same as before. No restore point was noted before the migration. The public demo was not deployed again
+and shows the earlier design.
 
 ## Web analytics, rollout — 22 December 2026
 
