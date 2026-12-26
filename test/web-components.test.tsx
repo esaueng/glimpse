@@ -341,7 +341,7 @@ const load = (app: string, from = "2026-11-01"): Loaded => {
 const APPS = Object.keys(APP_NAMES) as BuiltinApp[];
 /** The first table of a page: its headings, and the cells of each row by app name. */
 function comparison(out: string) {
-  const text = (cell: string) => cell.replace(/<[^>]+>/g, ""),
+  const text = (cell: string) => cell.split(/<[^>]+>/).join(""),
     table = out.slice(out.indexOf("<table>"), out.indexOf("</table>")),
     cells = (row: string) => [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((m) => text(m[1]!)),
     [head, ...rows] = [...table.matchAll(/<tr>(.*?)<\/tr>/g)].map((m) => cells(m[1]!));
