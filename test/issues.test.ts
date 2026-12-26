@@ -5,6 +5,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { applyMigrations, MIGRATION_FILES } from "./d1-migrations";
 import { cloudflareIssues } from "../src/sources/model";
 import { frames, scrub, shape } from "../src/sources/scrub";
+import { appFor } from "../src/sources/store";
 
 describe("scrub", () => {
   it("removes identifying values and keeps the explanation", () => {
@@ -183,6 +184,55 @@ describe("Cloudflare Workers Issues adapter", () => {
   });
 });
 
+describe("the app of a Worker", () => {
+  let mf: Miniflare;
+  const names: [worker: string | null, app: string | null][] = [
+    ["openzcad", "openzcad"],
+    ["openzcad-api", "openzcad"],
+    ["openzcad_jobs", "openzcad"],
+    ["openzcad-beta", "openzcad"],
+    ["openzcad-stable", "openzcad-stable"],
+    ["OpenZCAD-Stable", "openzcad-stable"],
+    ["openzcad-stable-api", "openzcad-stable"],
+    ["openzcad-stable_jobs", "openzcad-stable"],
+    // Only a whole word counts.
+    ["openzcad-stables", "openzcad"],
+    ["openzcadstable", null],
+    ["openfea", "openfea"],
+    ["openlattice3d-api", "openlattice3d"],
+    ["blog", null],
+    ["", null],
+    [null, null],
+  ];
+  const database = async (binding: string) => (await mf.getD1Database(binding)) as unknown as D1Database;
+  beforeAll(async () => {
+    mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", compatibilityDate: "2026-10-15", d1Databases: ["DB", "EMPTY"] }));
+    await applyMigrations(await database("DB"));
+  }, 30000);
+  afterAll(() => mf?.dispose());
+
+  it("comes from the Worker's name, and Stable's Workers are not Beta's", async () => {
+    // Also without the tables of the Costs page.
+    for (const binding of ["DB", "EMPTY"]) for (const [worker, app] of names) expect(await appFor(await database(binding), worker), `${binding} ${worker}`).toBe(app);
+  });
+  it("follows the group chosen on the Costs page, except that a name says more than the OpenZCAD group", async () => {
+    const db = await database("DB");
+    await db.exec("INSERT INTO cf_apps(id,name) VALUES('openzcad','OpenZCAD'),('openzcad-stable','OpenZCAD Stable'),('openfea','OpenFEA'),('blog','Blog');");
+    for (const [worker, group, app, active = 1] of [
+      ["cad-api", "openzcad-stable", "openzcad-stable"],
+      ["cad-web", "openzcad", "openzcad"],
+      ["openzcad-api", "openzcad-stable", "openzcad-stable"],
+      ["openzcad-stable-api", "openzcad", "openzcad-stable"],
+      ["openzcad-stable-solver", "openfea", "openfea"],
+      ["openzcad-stable", "blog", "openzcad-stable"],
+      ["openzcad-old", "openfea", "openzcad", 0],
+    ] as [string, string, string, number?][]) {
+      await db.prepare("INSERT INTO cf_resources(id,native_id,name,kind,app,active,seen_at) VALUES('Workers:'||?1,?1,?1,'Workers',?2,?3,'2026-12-22')").bind(worker, group, active).run();
+      expect(await appFor(db, worker), worker).toBe(app);
+    }
+  });
+});
+
 describe("webhook and inbox service", () => {
   let mf: Miniflare, token: string;
   const origin = "https://glimpse.test";
@@ -246,7 +296,8 @@ describe("webhook and inbox service", () => {
     await applyMigrations(await mf.getD1Database("DB", "glimpse"));
     await applyMigrations(
       await mf.getD1Database("DB", "pending"),
-      MIGRATION_FILES.filter((f) => f !== "0006_issues.sql"),
+      // 0010 moves issues, so it is never applied without the inbox.
+      MIGRATION_FILES.filter((f) => f !== "0006_issues.sql" && f !== "0010_openzcad_stable_app.sql"),
     );
   }, 30000);
   afterAll(() => mf?.dispose());
@@ -285,6 +336,24 @@ describe("webhook and inbox service", () => {
     expect(sources.sources[0]).toMatchObject({ id, received: 2, rejected: 2, last_status: "ok: 1 issue" });
     expect(JSON.stringify(sources)).not.toContain(secret);
     expect(sources.sources[0]).not.toHaveProperty("secret_hash");
+  });
+
+  it("lists Stable's issues under Stable, and moves an earlier one there when it happens again", async () => {
+    const { id: source, secret } = (await (
+      await api("/api/sources", { method: "POST", body: JSON.stringify({ kind: "cloudflare-issues", name: "Stable" }) })
+    ).json()) as Record<string, string>;
+    const crash = { text: "Stable crash", data: { issue: { id: "s1", script_name: "openzcad-stable" } } },
+      titles = async (app: string) => ((await (await api(`/api/issues?app=${app}`)).json()) as { issues: { title: string }[] }).issues.map((i) => i.title);
+    await deliver(source, secret, crash);
+    expect(await titles("openzcad-stable")).toEqual(["Stable crash"]);
+    expect(await titles("openzcad")).not.toContain("Stable crash");
+    // As it was stored before the two were told apart.
+    const db = await mf.getD1Database("DB", "glimpse");
+    await db.prepare("UPDATE issues SET app='openzcad' WHERE service='openzcad-stable'").run();
+    expect(await titles("openzcad-stable")).toEqual([]);
+    await deliver(source, secret, crash);
+    expect(await titles("openzcad-stable")).toEqual(["Stable crash"]);
+    await db.exec("DELETE FROM issues WHERE service='openzcad-stable';");
   });
 
   it("reopens resolved issues on a new occurrence but keeps ignored ones ignored", async () => {

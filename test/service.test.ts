@@ -14,6 +14,7 @@ import {
   thresholdActivity,
 } from "../src/expanded";
 import type { Stats } from "../web/data";
+import { MAX_SERVER_MESSAGE } from "../web/api";
 import { dateRange, metric } from "../src/contract";
 let mf: Miniflare;
 let token: string;
@@ -208,6 +209,7 @@ describe("privacy contract", () => {
       "from=2026-02-30",
       "from=2020-01-01",
       "app=unknown",
+      "app=openzcad&channel=stable",
       "level=all",
       "from=2026-10-15&to=2026-10-14",
       "from=2026-10-01&from=2026-10-02",
@@ -1047,7 +1049,7 @@ describe("census activity counts", () => {
   });
 });
 
-it("receives both channels through fixed RPC bindings and returns separate counters and snapshots", async () => {
+it("receives both releases of OpenZCAD through fixed RPC bindings and returns them as two apps", async () => {
   type Binding = {
     GLIMPSE: {
       record(v: unknown): Promise<void>;
@@ -1061,6 +1063,8 @@ it("receives both channels through fixed RPC bindings and returns separate count
   await beta.record(counter);
   await stable.record(counter);
   await stable.record(counter);
+  // The entrypoint says which release it is; a caller cannot.
+  await expect(async () => await stable.record({ ...counter, app: "openzcad-stable" })).rejects.toThrow("Invalid metric");
   const basics = { generation: 3, accounts: 4, signedInAccounts: 2, signInSessions: 3 };
   expect(await beta.adoptionSnapshot(basics)).toEqual({ accepted: true });
   expect(await stable.adoptionSnapshot({ ...basics, accounts: 7 })).toEqual({ accepted: true });
@@ -1068,18 +1072,47 @@ it("receives both channels through fixed RPC bindings and returns separate count
   await expect(async () => await stable.adoptionSnapshot({ ...basics, accountId: "private" })).rejects.toThrow("Invalid adoption snapshot");
   await expect(async () => await stable.adoptionSnapshot({ ...basics, signedInAccounts: 5 })).rejects.toThrow("Invalid adoption snapshot");
   expect(await stable.snapshot({ ...validCensus, generation: 1 })).toEqual({ accepted: true });
+  // Stored as before: under the product, in tables of its own.
+  const db = await mf.getD1Database("DB", "collector");
+  for (const table of ["daily_counts_stable", "daily_census_stable"])
+    expect((await db.prepare(`SELECT DISTINCT app FROM ${table}`).all()).results).toEqual([{ app: "openzcad" }]);
+
   const read = async (query: string) => {
     const response = await stats(query);
     expect(response.status).toBe(200);
     return await response.json() as Stats;
   };
+  const sessions = (data: Stats) => data.rows.filter((r) => r.event === "workspace_session").map((r) => [r.app, r.count]);
+  const accounts = { day: today, signedInAccounts: 2, signInSessions: 3 },
+    betaAdoption = { ...accounts, app: "openzcad", accounts: 4 },
+    stableAdoption = { ...accounts, app: "openzcad-stable", accounts: 7 };
   const betaStats = await read("&app=openzcad");
-  const stableStats = await read("&app=openzcad&channel=stable");
-  expect(betaStats.adoption).toEqual([{ day: today, accounts: 4, signedInAccounts: 2, signInSessions: 3 }]);
-  expect(stableStats.adoption).toEqual([{ day: today, accounts: 7, signedInAccounts: 2, signInSessions: 3 }]);
-  expect(betaStats.rows.find((r) => r.event === "workspace_session")?.count).toBe(1);
-  expect(stableStats.rows.find((r) => r.event === "workspace_session")?.count).toBe(2);
-  const stableOptional = await read("&app=openzcad&level=optional&channel=stable");
-  expect(stableOptional.census).toEqual([{ day: today, app: "openzcad", ...validCensus, generation: 1 }]);
+  const stableStats = await read("&app=openzcad-stable");
+  const allStats = await read("&app=all");
+  expect(stableStats.range.app).toBe("openzcad-stable");
+  expect(betaStats.adoption).toEqual([betaAdoption]);
+  expect(stableStats.adoption).toEqual([stableAdoption]);
+  expect(allStats.adoption).toEqual([betaAdoption, stableAdoption]);
+  expect(sessions(betaStats)).toEqual([["openzcad", 1]]);
+  expect(sessions(stableStats)).toEqual([["openzcad-stable", 2]]);
+  expect(sessions(allStats)).toEqual([["openzcad", 1], ["openzcad-stable", 2]]);
+  const stableOptional = await read("&app=openzcad-stable&level=optional");
+  expect(stableOptional.census).toEqual([{ day: today, app: "openzcad-stable", ...validCensus, generation: 1 }]);
   expect(stableOptional).not.toHaveProperty("adoption");
+  expect((await read("&app=all&level=optional")).census.map((c) => c.app)).toEqual(["openzcad", "openzcad-stable"]);
+});
+
+it("tells a dashboard that still asks for a channel to reload, instead of answering for the wrong app", async () => {
+  for (const query of ["&app=openzcad&channel=stable", "&app=openzcad&channel=beta", "&channel=stable", "&app=openzcad-stable&channel=stable&level=optional"]) {
+    const response = await stats(query);
+    expect(response.status, query).toBe(400);
+    const { error, ...rest } = (await response.json()) as { error: string };
+    expect(error).toContain("two apps");
+    expect(error).toContain("Reload the dashboard");
+    expect(error).toContain("app=openzcad-stable");
+    // Longer messages are cut where they are shown.
+    expect(error.length).toBeLessThanOrEqual(MAX_SERVER_MESSAGE);
+    expect(rest).toEqual({});
+  }
+  expect((await mf.dispatchFetch("https://glimpse.test/api/stats?app=openzcad&channel=stable")).status).toBe(401);
 });

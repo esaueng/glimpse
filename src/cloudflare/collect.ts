@@ -1,4 +1,4 @@
-import { APP_NAMES, type App } from "../contract";
+import { APP_NAMES } from "../contract";
 import { logFailure } from "../errors";
 import {
   ApiError,
@@ -38,9 +38,11 @@ import {
 } from "./store";
 import { alerts } from "./model";
 import type { MonitorEnv } from "./env";
-// Known public apps share the analytics contract's display names.
+// Known public apps share the analytics contract's display names. Cost groups are named after
+// Workers, and a Worker called just `openzcad` does not say which release it serves.
+const PUBLIC_APPS: Record<string, string> = { ...APP_NAMES, openzcad: "OpenZCAD", "openzcad-beta": APP_NAMES.openzcad };
 const publicApp = (id: string): string | undefined =>
-  Object.hasOwn(APP_NAMES, id) ? APP_NAMES[id as App] : undefined;
+  Object.hasOwn(PUBLIC_APPS, id) ? PUBLIC_APPS[id] : undefined;
 type Status = Coverage["status"];
 const unsupported = (error: unknown) =>
   error instanceof ApiError && error.status === 422;

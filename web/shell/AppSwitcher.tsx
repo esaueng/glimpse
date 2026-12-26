@@ -5,7 +5,10 @@ import { appHint, appState } from "../analytics/apps/status";
 import { AppSwatch } from "../ui";
 
 type Option = { id: string; app?: AppConfig; name: string; hint: string };
-const ADD = "+add";
+/** With fewer apps than this the whole list is in view and a search box would only be in the way. */
+const SEARCH_FROM = 9;
+/** Said beside an app only when it is worth knowing before opening it. */
+const hint = (app: AppConfig) => (["live", "waiting", "paused"].includes(appState(app)) ? appHint(app) : "");
 
 export function matchApps(apps: AppConfig[], text: string): AppConfig[] {
   const query = text.trim().toLowerCase();
@@ -16,15 +19,12 @@ export function AppSwitcher({
   apps,
   app,
   onChoose,
-  onAdd,
   onOpen,
 }: {
   apps: AppConfig[];
   /** Selected app id, or "all". */
   app: string;
   onChoose: (app: string) => void;
-  /** Absent while the registry cannot be reached. */
-  onAdd?: () => void;
   /** Called when the list opens, so its hints can be brought up to date. */
   onOpen?: () => void;
 }) {
@@ -37,11 +37,12 @@ export function AppSwitcher({
     list = useRef<HTMLUListElement>(null),
     id = useId();
   const current = apps.find((a) => a.id === app),
+    searchable = apps.length >= SEARCH_FROM,
+    typed = useRef({ text: "", at: 0 }),
     found = matchApps(apps, text),
     options: Option[] = [
       ...(text.trim() ? [] : [{ id: "all", name: "All apps", hint: "" }]),
-      ...found.map((a) => ({ id: a.id, app: a, name: a.name, hint: appHint(a) })),
-      ...(onAdd ? [{ id: ADD, name: "Add app", hint: "" }] : []),
+      ...found.map((a) => ({ id: a.id, app: a, name: a.name, hint: hint(a) })),
     ];
   // Reset with the opening itself, so the first key press never acts on an earlier search.
   const show = () => {
@@ -58,13 +59,12 @@ export function AppSwitcher({
     if (!option) return;
     // Choosing moves on to another page or app, which takes focus from here.
     close();
-    if (option.id === ADD) onAdd?.();
-    else onChoose(option.id);
+    onChoose(option.id);
   };
   useEffect(() => {
     if (!open) return;
     // On touch screens the keyboard would cover the list, so focus starts on the list itself.
-    (matchMedia("(pointer: coarse)").matches ? list : input).current?.focus();
+    (matchMedia("(pointer: coarse)").matches || !input.current ? list : input).current?.focus();
     const outside = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) close(false);
     };
@@ -96,6 +96,16 @@ export function AppSwitcher({
       e.preventDefault();
       e.stopPropagation();
       close();
+    } else if (e.target === list.current && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Without the search box, letters go to the app that starts with them.
+      const key = e.key.toLowerCase(),
+        soon = e.timeStamp - typed.current.at < 700,
+        // The same letter again moves on to the next such app.
+        text = soon && typed.current.text !== key ? typed.current.text + key : key,
+        from = text === key ? active + 1 : active,
+        to = options.map((_, i) => (from + i) % options.length).find((i) => options[i]!.name.toLowerCase().startsWith(text));
+      typed.current = { text, at: e.timeStamp };
+      if (to !== undefined) setActive(to);
     }
   };
   return (
@@ -133,24 +143,26 @@ export function AppSwitcher({
       </button>
       {open && (
         <div className="switcher-panel" onKeyDown={onKeyDown}>
-          <input
-            ref={input}
-            type="search"
-            role="combobox"
-            aria-expanded="true"
-            aria-controls={`${id}-list`}
-            aria-activedescendant={`${id}-${active}`}
-            aria-autocomplete="list"
-            aria-label="Find an app"
-            placeholder="Find an app"
-            autoComplete="off"
-            spellCheck={false}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setActive(0);
-            }}
-          />
+          {searchable && (
+            <input
+              ref={input}
+              type="search"
+              role="combobox"
+              aria-expanded="true"
+              aria-controls={`${id}-list`}
+              aria-activedescendant={`${id}-${active}`}
+              aria-autocomplete="list"
+              aria-label="Find an app"
+              placeholder="Find an app"
+              autoComplete="off"
+              spellCheck={false}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setActive(0);
+              }}
+            />
+          )}
           <ul
             ref={list}
             id={`${id}-list`}
@@ -165,25 +177,13 @@ export function AppSwitcher({
                 id={`${id}-${i}`}
                 role="option"
                 aria-selected={option.id === app}
-                className={[
-                  "switcher-option",
-                  i === active && "is-active",
-                  option.id === ADD && "switcher-add",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
+                className={i === active ? "switcher-option is-active" : "switcher-option"}
                 onPointerMove={() => setActive(i)}
                 onClick={() => choose(option)}
               >
-                {option.id === ADD ? (
-                  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                ) : (
-                  <AppSwatch app={option.app} />
-                )}
+                <AppSwatch app={option.app} />
                 <span className="switcher-name">{option.name}</span>
-                {option.app && (
+                {option.app && option.hint && (
                   <span className={`switcher-hint ${appState(option.app)}`}>{option.hint}</span>
                 )}
                 {option.id === app && (

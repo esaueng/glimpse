@@ -464,7 +464,7 @@ describe("tracking service", () => {
     );
     db = await mf.getD1Database("DB", "glimpse");
     await applyMigrations(db);
-    await applyMigrations(await mf.getD1Database("DB", "pending"), MIGRATION_FILES.filter((f) => !["0008_web_analytics.sql", "0009_first_visit.sql"].includes(f)));
+    await applyMigrations(await mf.getD1Database("DB", "pending"), MIGRATION_FILES.filter((f) => f < "0008"));
     const insert = "INSERT INTO apps(id,name,site_key,hosts,color,detailed,created_at) VALUES(?,?,?,?,?,?,?)";
     await db.prepare(insert).bind("web", "Web", KEY, '["app.example.com","*.example.org"]', "blue", 1, "2026-12-01T00:00:00Z").run();
     await db.prepare(insert).bind("plain", "Plain", PLAIN, '["app.example.com","localhost"]', "green", 0, "2026-12-01T00:00:00Z").run();

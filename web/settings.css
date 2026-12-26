@@ -1,0 +1,396 @@
+/* Settings: apps, connections and privacy. */
+
+/* One line per app or connection, under headings that sort. The page sets the columns. */
+.set-panel {
+  gap: 0;
+  padding: 6px;
+}
+.set-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.set-list > li {
+  border-top: 1px solid var(--line-soft);
+}
+.set-list h2 {
+  font: inherit;
+  letter-spacing: 0;
+}
+.set-row {
+  display: grid;
+  grid-template-columns: var(--columns);
+  align-items: center;
+  gap: var(--s1) var(--s4);
+  min-height: 44px;
+  padding: 6px var(--s3);
+}
+.set-row > * {
+  min-width: 0;
+}
+.set-head {
+  min-height: 36px;
+  padding-block: 0;
+  font-size: calc(12 * var(--text-px));
+  font-weight: 500;
+  color: var(--faint);
+}
+button.set-row {
+  width: 100%;
+  border-radius: var(--control-radius);
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+}
+button.set-row:hover {
+  background: var(--hover);
+}
+.set-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.set-name strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.set-text {
+  font-size: calc(13 * var(--text-px));
+  color: var(--text-soft);
+}
+.set-note {
+  padding: var(--s2) var(--s3);
+}
+.set-list + .set-note {
+  border-top: 1px solid var(--line-soft);
+}
+
+/* Whether data arrives. */
+.source-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(13 * var(--text-px));
+  font-variant-numeric: tabular-nums;
+}
+.source-state i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+  forced-color-adjust: none;
+}
+.source-state:is(.live, .receiving) i {
+  background: var(--ok);
+}
+.source-state.quiet i {
+  background: var(--warn);
+}
+.source-state.waiting i {
+  background: var(--accent);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.source-state.paused i {
+  background: transparent;
+  border: 1.5px solid var(--faint);
+}
+
+/* Apps */
+.apps {
+  --columns: minmax(0, 4fr) minmax(0, 5fr) 124px 158px 16px;
+}
+.apps .swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.col-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-list .col-host {
+  font-size: calc(13 * var(--text-px));
+  color: var(--text-soft);
+}
+.set-list .col-level {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.set-list .col-seen {
+  display: flex;
+}
+.apps .chevron {
+  transition: transform var(--fast) var(--ease);
+}
+.apps [aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+.app-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+  padding: var(--s1) var(--s3) var(--s5) 32px;
+}
+
+/* Connections */
+.connections {
+  --columns: minmax(0, 2fr) minmax(0, 5fr) 136px 116px;
+}
+.set-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s3);
+  font-size: calc(13 * var(--text-px));
+}
+.set-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: 0 var(--s3) var(--s3);
+}
+.setup dl,
+.setup dd {
+  margin: 0;
+}
+.setup dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: var(--s3) var(--s4);
+}
+.setup dt {
+  margin-bottom: var(--s1);
+  font-size: calc(12 * var(--text-px));
+  color: var(--muted);
+}
+.setup ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: calc(13 * var(--text-px));
+  color: var(--text-soft);
+}
+.agents {
+  gap: var(--s2);
+}
+.agents .panel-meta {
+  flex: 0 1 460px;
+}
+.plain-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-soft);
+}
+.plain-list li::marker {
+  color: var(--faint);
+}
+.plain-list b {
+  font-weight: 500;
+  color: var(--text);
+}
+.planned {
+  gap: 0;
+}
+.planned > .plain-list {
+  padding-top: var(--s2);
+}
+
+/* Privacy */
+.compare {
+  table-layout: fixed;
+}
+.compare th,
+.compare td {
+  padding: 7px var(--s5) 7px 0;
+  vertical-align: top;
+  font-size: calc(13 * var(--text-px));
+}
+.compare thead th {
+  padding-top: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+.compare tbody th {
+  border-bottom-color: var(--line-soft);
+  color: var(--muted);
+}
+.compare tbody tr:last-child > * {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.compare tbody tr:hover {
+  background: none;
+}
+.compare th:first-child {
+  width: 160px;
+}
+.privacy p,
+.privacy li {
+  font-size: calc(13 * var(--text-px));
+  color: var(--text-soft);
+}
+.privacy .panel,
+.panel.privacy {
+  gap: 10px;
+}
+.privacy-more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 272px), 1fr));
+  gap: 16px;
+}
+.facts {
+  columns: 2 380px;
+  column-gap: var(--s6);
+  margin: 0;
+}
+.facts > div {
+  break-inside: avoid;
+  padding: 9px 0;
+  border-top: 1px solid var(--line-soft);
+}
+.facts dt {
+  margin-bottom: 2px;
+  font-size: calc(12 * var(--text-px));
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  font-size: calc(13 * var(--text-px));
+  color: var(--text-soft);
+}
+.facts > div:last-child {
+  padding-bottom: 0;
+}
+
+/* Leaves room for a page's own button beside the settings tabs. */
+@media (max-width: 760px) {
+  .settings-tabs {
+    min-width: 0;
+  }
+  .settings-tabs ul {
+    flex-wrap: wrap;
+  }
+  .settings-tabs button {
+    padding-inline: 8px;
+  }
+}
+/* Small windows: a line of two halves, and the comparison one topic at a time. */
+@container page (max-width: 760px) {
+  .set-row {
+    padding-block: 10px;
+  }
+  .set-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding-block: 0;
+  }
+  .set-head > :is(.col-host, .col-data) {
+    display: none;
+  }
+  .apps {
+    --columns: minmax(0, 1fr) auto 16px;
+  }
+  .apps .set-list .set-row {
+    grid-template-areas: "name level open" "host seen seen";
+    column-gap: 10px;
+  }
+  .apps .set-name {
+    grid-area: name;
+  }
+  .set-list .col-level {
+    grid-area: level;
+    justify-self: end;
+  }
+  .apps .chevron {
+    grid-area: open;
+  }
+  .set-list .col-host {
+    grid-area: host;
+  }
+  .set-list .col-seen {
+    grid-area: seen;
+    justify-self: end;
+  }
+  .app-detail {
+    padding-left: var(--s3);
+  }
+  .connections {
+    --columns: minmax(0, 1fr) auto;
+  }
+  .connections .source-state {
+    grid-area: 1 / 2;
+    justify-self: end;
+  }
+  .set-actions button {
+    min-height: 44px;
+    margin-block: -10px;
+  }
+  .compare,
+  .compare tbody,
+  .compare tr,
+  .compare tbody th {
+    display: block;
+  }
+  .compare thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .compare tbody tr {
+    padding: var(--s2) 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .compare tbody tr:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .compare tbody th {
+    width: auto;
+    padding: 0 0 2px;
+    border: 0;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .compare td {
+    display: grid;
+    grid-template-columns: 68px minmax(0, 1fr);
+    padding: 2px 0;
+    border: 0;
+  }
+  .compare td::before {
+    content: attr(data-label);
+    font-size: calc(12 * var(--text-px));
+    line-height: 1.6;
+    color: var(--muted);
+  }
+}
+/* Large text on a small screen: every part of a row gets its own line. */
+@container page (max-width: 22rem) {
+  .apps {
+    --columns: minmax(0, 1fr) 16px;
+  }
+  .connections {
+    --columns: minmax(0, 1fr);
+  }
+  .apps .set-list .set-row {
+    grid-template-areas: "name open" "host host" "level level" "seen seen";
+  }
+  .set-list .set-row > :is(.col-level, .col-seen) {
+    justify-self: start;
+  }
+  .connections .set-row > * {
+    grid-area: auto / 1;
+    justify-self: start;
+  }
+}

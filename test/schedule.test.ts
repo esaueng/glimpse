@@ -21,7 +21,9 @@ describe("scheduled triggers", () => {
 describe("web analytics retention", () => {
   const now = new Date("2026-12-22T03:31:00Z"),
     WEB = "0008_web_analytics.sql",
-    FIRST = "0009_first_visit.sql";
+    FIRST = "0009_first_visit.sql",
+    CHANNELS = "0007_openzcad_channels.sql",
+    STABLE_APP = "0010_openzcad_stable_app.sql";
   let mf: Miniflare, db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
   const env = () => ({ DB: db }) as never;
   const day = (ago: number) => new Date(now.getTime() - ago * 86400000).toISOString().slice(0, 10);
@@ -40,7 +42,7 @@ describe("web analytics retention", () => {
   beforeAll(async () => {
     mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", compatibilityDate: "2026-10-15", d1Databases: ["DB"] }));
     db = await mf.getD1Database("DB");
-    await applyMigrations(db, MIGRATION_FILES.filter((f) => f !== WEB && f !== FIRST));
+    await applyMigrations(db, MIGRATION_FILES.filter((f) => ![CHANNELS, WEB, FIRST, STABLE_APP].includes(f)));
   }, 30000);
   afterAll(() => mf?.dispose());
 
@@ -88,6 +90,25 @@ describe("web analytics retention", () => {
     expect(await db.prepare("SELECT COUNT(*) AS n FROM events WHERE visit='detailed-89' AND at=1 AND props='{}'").first("n")).toBe(1);
     expect((await db.prepare("SELECT mark FROM erased").all()).results).toEqual([{ mark: "recent" }]);
     expect((await db.prepare("SELECT day FROM visitor_salts").all()).results).toEqual([{ day: day(0) }]);
+  });
+
+  it("removes expired totals of OpenZCAD Beta and Stable, once Stable has tables", async () => {
+    const old = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10),
+      kept = new Date(Date.now() - 88 * 86400000).toISOString().slice(0, 10);
+    const add = (table: string) =>
+      db.prepare(`INSERT INTO ${table} VALUES(?1,'openzcad','basic','api_request','none',1),(?2,'openzcad','basic','api_request','none',1)`).bind(old, kept).run();
+    const days = async (table: string) => (await db.prepare(`SELECT day FROM ${table}`).all<{ day: string }>()).results.map((r) => r.day);
+    await add("daily_counts");
+    await retain(env(), now);
+    expect(await days("daily_counts")).toEqual([kept]);
+    await applyMigration(db, CHANNELS);
+    await applyMigration(db, STABLE_APP);
+    await add("daily_counts_stable");
+    await db.prepare("INSERT INTO daily_openzcad_adoption VALUES(?1,'stable',1,1,1,1),(?2,'stable',2,1,1,1)").bind(old, kept).run();
+    await retain(env(), now);
+    expect(await days("daily_counts_stable")).toEqual([kept]);
+    expect(await days("daily_openzcad_adoption")).toEqual([kept]);
+    await db.exec("DELETE FROM daily_counts;");
   });
 
   it("does not depend on the older tables, and they do not depend on it", async () => {

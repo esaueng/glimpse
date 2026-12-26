@@ -1,0 +1,233 @@
+/* Overview. Tokens come from web/style.css, shared pieces ("an-") from analytics.css. */
+
+/* The numbers, and beside them what needs a look; the lists of one app follow under the numbers. */
+.ov-top {
+  display: grid;
+  gap: 16px;
+}
+.ov-top > * {
+  min-width: 0;
+}
+/* Its headline numbers go by the width of the panel, not of the page. */
+.ov-top > .an-main {
+  container: an / inline-size;
+}
+.ov-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ov-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.an-row.ov-row {
+  grid-template-columns: minmax(0, 1fr) 4rem 3.2rem;
+}
+.ov-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 0;
+}
+.ov-head .link-button {
+  margin-left: auto;
+}
+.ov-reason {
+  font-size: calc(13 * var(--text-px));
+  color: var(--text-soft);
+}
+
+/* Needs attention */
+.ov-attention {
+  gap: 8px;
+}
+.ov-attention ul {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.ov-attention li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.ov-attention li button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-height: 0;
+  padding: 7px 8px;
+  border: 0;
+  background: transparent;
+  font-size: calc(12 * var(--text-px));
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ov-attention li button:hover {
+  background: var(--hover);
+}
+.ov-attention strong {
+  font-size: calc(13 * var(--text-px));
+  font-weight: 550;
+  color: var(--text);
+}
+.ov-attention b {
+  font-weight: 600;
+}
+.ov-attention b.critical {
+  color: var(--error-text);
+}
+.ov-attention b.warning {
+  color: var(--warn);
+}
+.ov-more {
+  align-self: flex-start;
+}
+
+/* Health of one app */
+.ov-health {
+  gap: 8px;
+}
+.ov-health dl {
+  margin: 0;
+}
+.ov-health dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  font-size: calc(13 * var(--text-px));
+}
+.ov-health dt {
+  color: var(--muted);
+}
+.ov-health dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Apps side by side */
+.ov-apps {
+  gap: 8px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+/* Collapsed borders would stay behind when the names stick. */
+.ov-apps table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ov-apps thead th {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-bottom: 0;
+}
+.ov-apps tbody :is(th, td) {
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 0;
+}
+.ov-apps tbody tr {
+  height: 42px;
+  cursor: pointer;
+}
+.ov-apps td {
+  white-space: nowrap;
+}
+.ov-apps tbody th {
+  min-width: 11rem;
+  font-size: inherit;
+  color: var(--text);
+}
+.ov-apps td strong {
+  font-size: calc(14 * var(--text-px));
+  font-weight: 600;
+}
+.ov-apps .an-app-name button {
+  min-height: 0;
+  padding: 4px 0;
+  background: transparent;
+  font-weight: 600;
+  text-align: left;
+}
+.ov-apps tr:hover .an-app-name button {
+  text-decoration: underline;
+  text-decoration-color: var(--control);
+  text-underline-offset: 3px;
+}
+.ov-trend {
+  width: 26%;
+  min-width: 8rem;
+}
+th.ov-trend,
+td.ov-trend {
+  padding-left: 20px;
+}
+.ov-trend > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov-trend-note {
+  font-size: calc(11 * var(--text-px));
+  color: var(--faint);
+}
+
+@container an (min-width: 62rem) {
+  .ov-top.has-side {
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 28%);
+  }
+  /* Read out in full it is longer than the numbers, which keep their own height then. */
+  .ov-top:has(.ov-more[aria-expanded="true"]) {
+    align-items: start;
+  }
+  .has-side > :is(.ov-side, .ov-attention) {
+    grid-column: 2;
+  }
+  /* On its own beside the numbers, it ends where they do. */
+  .ov-side:last-child > :only-child {
+    flex: 1;
+  }
+  .ov-top.has-side:has(> .ov-lists) {
+    grid-template-rows: auto 1fr;
+  }
+  .has-side:has(> .ov-lists) > .ov-side {
+    grid-row: 1 / 3;
+  }
+}
+@container an (max-width: 62rem) {
+  .ov-apps tbody th {
+    min-width: 0;
+  }
+  .ov-trend {
+    display: none;
+  }
+}
+@container an (max-width: 50rem) {
+  /* The name stays while the figures scroll beside it. */
+  .ov-apps :is(thead, tbody) th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+  .ov-apps tbody th {
+    max-width: 8.5rem;
+  }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .ov-apps tbody tr {
+    height: 48px;
+  }
+  .ov-attention li button {
+    min-height: 44px;
+  }
+}

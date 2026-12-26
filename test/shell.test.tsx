@@ -5,7 +5,6 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig, Filter } from "../src/analytics/contract";
-import { AppsPage } from "../web/analytics/AppsPage";
 import { nameFromHost, parseHosts } from "../web/analytics/apps/hosts";
 import { installSnippet } from "../web/analytics/apps/snippet";
 import { appHint, appState } from "../web/analytics/apps/status";
@@ -20,10 +19,11 @@ import {
   pages,
   readPlace,
   viewForApp,
+  withBuiltins,
 } from "../web/shell/nav";
 import { NotForApp, RegistryUnavailable } from "../web/shell/notices";
 import { PrivacyPage } from "../web/shell/PrivacyPage";
-import { Sidebar } from "../web/shell/Sidebar";
+import { SettingsTabs, TopBar } from "../web/shell/TopBar";
 
 const html = (node: ReactElement) => renderToStaticMarkup(node);
 const now = new Date("2026-12-22T12:00:00Z");
@@ -50,30 +50,38 @@ describe("page map and URL", () => {
     expect(readPlace("?view=cloudflare", now).view).toBe("costs");
     expect(readPlace("?view=nope", now).view).toBe("home");
     expect(readPlace("", now)).toMatchObject({ view: "home", range: { app: "all", preset: "30d" }, notice: "" });
-    expect(readPlace("?app=openzcad&channel=stable&view=performance", now).range).toMatchObject({
-      app: "openzcad",
-      channel: "stable",
-    });
+    expect(readPlace("?app=openzcad&channel=stable&view=performance", now).range.app).toBe("openzcad-stable");
   });
-  it("covers all apps on the overview, even from an older link to one app", () => {
-    expect(readPlace("?app=openfea&range=7d&view=home", now).range).toMatchObject({ app: "all", preset: "7d" });
+  it("keeps the chosen app on the overview", () => {
+    expect(readPlace("?app=openfea&range=7d&view=home", now).range).toMatchObject({ app: "openfea", preset: "7d" });
   });
   it("reads filters on analytics pages only", () => {
-    expect(readPlace("?view=events&f=country:DE", now).filters).toEqual([{ dim: "country", value: "DE" }]);
+    expect(readPlace("?view=events&f=country:DE", now).filters).toEqual([{ dim: "country", values: ["DE"] }]);
     expect(readPlace("?view=usage&f=country:DE", now)).toMatchObject({ filters: [], notice: "" });
     expect(readPlace("?view=traffic&f=bad", now).notice).toMatch(/ignored/);
+    // One app cannot be filtered by app; that is said rather than applied out of sight.
+    expect(readPlace("?view=traffic&app=openfea&f=app:openzcad&f=country:DE", now)).toMatchObject({
+      filters: [{ dim: "country", values: ["DE"] }],
+      notice: expect.stringMatching(/ignored/),
+    });
+    expect(readPlace("?view=traffic&f=app:openzcad", now)).toMatchObject({ filters: [{ dim: "app", values: ["openzcad"] }], notice: "" });
   });
   it("reads the event being looked at, which is not a filter", () => {
-    expect(readPlace("?view=events&event=Sign%20up&f=country:DE", now)).toMatchObject({ event: "Sign up", filters: [{ dim: "country", value: "DE" }] });
+    expect(readPlace("?view=events&event=Sign%20up&f=country:DE", now)).toMatchObject({ event: "Sign up", filters: [{ dim: "country", values: ["DE"] }] });
     // Links from before this, and a filter carried over from Traffic, open the same event.
     expect(readPlace("?view=events&f=event:Signup", now)).toMatchObject({ event: "Signup", filters: [] });
-    expect(readPlace("?view=traffic&f=event:Signup", now)).toMatchObject({ event: null, filters: [{ dim: "event", value: "Signup" }] });
+    expect(readPlace("?view=traffic&f=event:Signup", now)).toMatchObject({ event: null, filters: [{ dim: "event", values: ["Signup"] }] });
     expect(readPlace("?view=traffic&event=Signup", now).event).toBeNull();
+    // Beside an event a filter by one is a filter, so the page's own links open as they were left.
+    expect(readPlace("?view=events&event=Export&f=event:Signup", now)).toMatchObject({ event: "Export", filters: [{ dim: "event", values: ["Signup"] }] });
+    // One event can be looked at; leaving one out, or several, is a filter there too.
+    expect(readPlace("?view=events&f=event!:Signup", now)).toMatchObject({ event: null, filters: [{ dim: "event", not: true }] });
+    expect(readPlace("?view=events&f=event:Signup&f=event:Export", now)).toMatchObject({ event: null, filters: [{ dim: "event", values: ["Signup", "Export"] }] });
   });
   it("carries filters across analytics pages and drops them elsewhere", () => {
     const filters: Filter[] = [
-        { dim: "country", value: "DE" },
-        { dim: "page", value: "/" },
+        { dim: "country", values: ["DE"] },
+        { dim: "page", values: ["/"] },
       ],
       from = readPlace("?view=traffic&app=docs", now);
     expect(carriedFilters(filters, from, "events", "docs")).toEqual(filters);
@@ -85,13 +93,13 @@ describe("page map and URL", () => {
 
 describe("choosing an app", () => {
   const builtin = builtinApps[0]!;
-  it("stays on a page that applies and otherwise opens the app's traffic", () => {
+  it("stays on a page that applies, otherwise opens traffic, and leaves settings", () => {
     expect(viewForApp("events", app())).toBe("events");
-    expect(viewForApp("issues", app())).toBe("issues");
+    expect(viewForApp("issues", app())).toBe("traffic");
     expect(viewForApp("usage", app())).toBe("traffic");
     expect(viewForApp("usage", builtin)).toBe("usage");
-    expect(viewForApp("home", app())).toBe("traffic");
-    expect(viewForApp("costs", app())).toBe("traffic");
+    expect(viewForApp("home", app())).toBe("home");
+    expect(viewForApp("costs", app())).toBe("costs");
     expect(viewForApp("traffic", undefined)).toBe("traffic");
     expect(viewForApp("apps", undefined)).toBe("home");
   });
@@ -110,31 +118,48 @@ describe("choosing an app", () => {
   });
 });
 
-describe("Sidebar", () => {
-  const sidebar = (selected: string, view: (typeof pages)[number]["id"] = "traffic") =>
-    html(
-      <Sidebar
-        view={view}
-        app={selected}
-        apps={[...builtinApps, app()]}
-        demo={false}
-        onView={() => {}}
-        onApp={() => {}}
-      />,
-    );
-  it("groups the pages and marks the current one", () => {
-    const out = sidebar("all");
-    for (const { title } of pages) expect(out).toContain(`</svg>${title}</button>`);
-    expect(out).toMatch(/aria-current="page"[^>]*><svg[^>]*><path[^>]*><\/path><\/svg>Traffic/);
+describe("built-in apps", () => {
+  it("lists OpenZCAD Beta and Stable as two apps", () => {
+    expect(builtinApps.map((a) => a.name)).toEqual(["OpenZCAD Beta", "OpenZCAD Stable", "OpenFEA", "OpenLattice3D"]);
+    expect(new Set(builtinApps.map((a) => a.color)).size).toBe(4);
+  });
+  it("fills in what the registry does not have yet, and changes nothing once it does", () => {
+    const [beta, stable, ...others] = builtinApps,
+      before = [{ ...beta!, name: "OpenZCAD", hosts: ["cad.example.com"] }, ...others, app()],
+      listed = withBuiltins(before);
+    expect(listed.map((a) => a.name)).toEqual(["Field Guide", "OpenFEA", "OpenLattice3D", "OpenZCAD Beta", "OpenZCAD Stable"]);
+    expect(listed.find((a) => a.id === "openzcad")!.hosts).toEqual(["cad.example.com"]);
+    // A name the owner chose stays.
+    expect(withBuiltins([{ ...beta!, name: "My CAD" }, ...others]).map((a) => a.name)).toContain("My CAD");
+    const complete = [{ ...beta!, name: "OpenZCAD" }, stable!, ...others];
+    expect(withBuiltins(complete)).toBe(complete);
+  });
+});
+
+describe("TopBar", () => {
+  const bar = (selected: string, view: (typeof pages)[number]["id"] = "traffic") =>
+    html(<TopBar view={view} app={selected} apps={[...builtinApps, app()]} onView={() => {}} onApp={() => {}} />);
+  it("shows every page as a tab, marks the current one and keeps settings apart", () => {
+    const out = bar("all");
+    for (const { title, group } of pages)
+      (group === "settings" ? expect(out).not : expect(out)).toContain(`>${title}</button>`);
+    expect(out).toContain('aria-current="page">Traffic</button>');
+    expect(out).toContain('aria-label="Settings"');
     expect(out).toContain('aria-haspopup="listbox"');
     expect(out).toContain("All apps");
+    expect(html(<SettingsTabs view="sources" onView={() => {}} />)).toMatch(/>Apps<.*aria-current="page">Connections<.*>Privacy</);
   });
   it("leaves out pages the selected app has no data for, except the one being shown", () => {
-    const out = sidebar("docs");
+    const out = bar("docs");
     expect(out).toContain("Field Guide");
-    for (const title of ["Usage", "Storage", "Performance", ">Product<"]) expect(out).not.toContain(title);
-    expect(sidebar("docs", "usage")).toContain("</svg>Usage</button>");
-    expect(sidebar("openfea")).toContain("</svg>Usage</button>");
+    for (const title of ["Usage", "Storage", "Performance", "Issues"]) expect(out).not.toContain(`>${title}</button>`);
+    expect(bar("docs", "usage")).toContain(">Usage</button>");
+    expect(bar("openzcad-stable")).toContain(">Usage</button>");
+  });
+  it("marks the gear, not a tab, on a settings page", () => {
+    const out = bar("all", "apps");
+    expect(out.match(/aria-current/g)).toHaveLength(1);
+    expect(out).toMatch(/aria-label="Settings"[^>]*aria-current="page"/);
   });
 });
 
@@ -146,14 +171,16 @@ describe("Dashboard", () => {
     const never = () => new Promise<never>(() => {});
     return html(<Dashboard loadStats={never} analytics={{ ...client, apps: never }} />);
   };
-  it("shows the OpenZCAD channel only where its own data is in scope", () => {
-    expect(open("?view=performance")).toContain('aria-label="OpenZCAD channel"');
-    expect(open("?view=performance&app=openzcad")).toContain('aria-label="OpenZCAD channel"');
-    expect(open("?view=performance&app=openfea")).not.toContain("OpenZCAD channel");
-    expect(open("?view=traffic&app=openzcad")).not.toContain("OpenZCAD channel");
-    // On the overview it belongs to the health part, not to the page.
-    expect(open("?view=home")).not.toContain("OpenZCAD channel");
-    expect(open("?view=costs")).not.toContain("OpenZCAD channel");
+  it("has no channel switch and offers to add an app only in Settings", () => {
+    for (const { id } of pages) {
+      const out = open(`?view=${id}&app=openzcad`);
+      expect(out).not.toMatch(/channel/i);
+      if (id !== "apps") expect(out).not.toContain("Add app");
+    }
+  });
+  it("offers filters on the web analytics pages", () => {
+    for (const { id, group } of pages)
+      (group === "web" ? expect(open(`?view=${id}`)) : expect(open(`?view=${id}`)).not).toContain('aria-label="Filters"');
   });
   it("offers a timeframe only on pages that use one", () => {
     for (const view of ["home", "traffic", "events", "audience", "usage"])
@@ -163,7 +190,8 @@ describe("Dashboard", () => {
   });
   it("names the page and calls Sources Connections", () => {
     expect(open("?view=sources")).toMatch(/<h1[^>]*>Connections<\/h1>/);
-    expect(open("")).toMatch(/<h1[^>]*>Overview<\/h1>/);
+    expect(open("")).toMatch(/<h1[^>]*>Overview, All apps<\/h1>/);
+    expect(open("?app=openzcad&channel=stable&view=usage")).toMatch(/<h1[^>]*>Usage, OpenZCAD Stable<\/h1>/);
   });
 });
 
@@ -229,71 +257,6 @@ describe("adding an app", () => {
     );
     expect(script).toContain("script[data-site]");
     for (const call of ["optIn", "optOut"]) expect(script).toContain(`glimpse.${call} =`);
-  });
-});
-
-describe("Apps page", () => {
-  const page = (apps: AppConfig[], selected = "all", adding = false) =>
-    html(
-      <AppsPage
-        client={client}
-        apps={apps}
-        app="all"
-        from="2026-12-01"
-        to="2026-12-22"
-        filters={[]}
-        setFilters={() => {}}
-        event={null}
-        setEvent={() => {}}
-        openDay={() => {}}
-        refreshApps={() => {}}
-        navigate={() => {}}
-        revision={0}
-        onStatus={() => {}}
-        demo={false}
-        selected={selected}
-        adding={adding}
-        setAdding={() => {}}
-        onApps={() => {}}
-      />,
-    );
-  it("lists each app with its hosts, status and whether detailed collection is on", () => {
-    const out = page([
-      app({ detailed: true }),
-      app({ id: "b", name: "B", lastSeen: null }),
-      app({ id: "c", name: "C", hosts: [], lastSeen: null }),
-      app({ id: "d", name: "D", collecting: false }),
-    ]);
-    for (const text of ["docs.example.com", "Waiting for first visit", "No hostname yet", "Paused"])
-      expect(out).toContain(text);
-    expect(out.match(/class="badge detailed"/g)).toHaveLength(1);
-    expect(out.match(/class="badge">Basic</g)).toHaveLength(3);
-    expect(out).not.toContain("app-detail");
-  });
-  it("opens the selected app with its snippet and settings", () => {
-    const out = page([app()], "docs");
-    expect(out).toContain("data-site=&quot;gl_0123456789abcdef&quot;");
-    expect(out).toContain('role="switch"');
-    expect(out).toContain("Delete app");
-  });
-  it("says an app is paused, however recent its last visit is", () => {
-    const shown = (over: Partial<AppConfig>) => page([app(over)], "docs"),
-      recent = new Date().toISOString();
-    expect(shown({ lastSeen: recent })).toContain("Receiving visits.");
-    expect(shown({ lastSeen: recent, collecting: false })).not.toContain("Receiving visits.");
-    expect(shown({ lastSeen: recent, collecting: false })).toContain("Paused, so new visits are not stored.");
-    expect(shown({ lastSeen: "2026-01-01T00:00:00Z" })).toContain("No recent visits.");
-  });
-  it("has a place for messages that outlives the form or row they are about", () => {
-    expect(page([])).toMatch(/class="apps-message" role="status"/);
-  });
-  it("offers no snippet before there is a hostname, and no delete for built-in apps", () => {
-    const out = page([{ ...builtinApps[0]!, siteKey: `gl_${"01234567"}89abcdef` }], "openzcad");
-    expect(out).not.toContain("data-site");
-    expect(out).toContain("Start with one website");
-    expect(out).toContain("Replace site key");
-    expect(out).not.toContain("Delete app");
-    expect(page([], "all", true)).toContain("Website address");
   });
 });
 

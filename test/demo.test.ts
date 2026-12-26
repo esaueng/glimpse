@@ -9,7 +9,7 @@ import {
   CENSUS_FIELDS,
   thresholdActivity,
 } from "../src/expanded";
-import { metric } from "../src/contract";
+import { BUILTIN_APPS, metric, productOf } from "../src/contract";
 const now = new Date("2026-10-15T12:00:00Z");
 const range = {
   app: "all",
@@ -21,13 +21,15 @@ describe("synthetic demo", () => {
   it("generates deterministic valid aggregate rows and snapshots for all apps", () => {
     const data = demoStats(range, now);
     expect(data).toEqual(demoStats(range, now));
-    expect(new Set(data.rows.map((r) => r.app)).size).toBe(3);
+    expect(new Set(data.rows.map((r) => r.app))).toEqual(new Set(BUILTIN_APPS));
     expect(data.rows.length).toBeGreaterThan(100);
     for (const { app, level, event, bucket, count } of data.rows) {
-      expect(metric({ level, event, bucket }, app)).not.toBeNull();
+      expect(metric({ level, event, bucket }, productOf(app))).not.toBeNull();
       expect(count).toBeGreaterThan(0);
     }
-    expect(data.census).toHaveLength(15);
+    for (const app of ["openzcad", "openzcad-stable"])
+      expect(data.census.filter((row) => row.app === app)).toHaveLength(15);
+    expect(data.census).toHaveLength(30);
     for (const row of data.census) {
       expect(
         census(
@@ -47,9 +49,9 @@ describe("synthetic demo", () => {
     }
     const appsSending = (event: string) =>
       [...new Set(data.rows.filter((r) => r.event === event).map((r) => r.app))].sort();
-    // Every new diagnostic code appears for all three apps (OpenLattice3D since ADR 0001).
+    // Every new diagnostic code appears for every app (OpenLattice3D since ADR 0001).
     for (const event of ["error_unresponsive", "error_gpu_lost", "error_out_of_memory", "error_worker"])
-      expect(appsSending(event)).toEqual(["openfea", "openlattice3d", "openzcad"]);
+      expect(appsSending(event)).toEqual([...BUILTIN_APPS].sort());
     // OpenLattice3D's subset is in the demo, and nothing outside it.
     for (const event of ["export_latency", "project_size", "feature_category", "error_render"])
       expect(appsSending(event)).toContain("openlattice3d");
@@ -65,7 +67,7 @@ describe("synthetic demo", () => {
     ).toEqual(new Set(["create", "import", "export", "measure", "other"]));
   });
   it("filters by app, collection and dates without inventing unsupported metrics", () => {
-    for (const app of ["openzcad", "openfea", "openlattice3d"])
+    for (const app of BUILTIN_APPS)
       for (const level of ["basic", "optional"]) {
         const data = demoStats({ ...range, app, level, from: range.to }, now);
         expect(data.rows.length).toBeGreaterThan(0);
@@ -74,12 +76,23 @@ describe("synthetic demo", () => {
             (r) => r.app === app && r.level === level && r.day === range.to,
           ),
         ).toBe(true);
-        expect(data.census.length).toBe(
-          app === "openzcad" && level === "optional" ? 1 : 0,
-        );
+        const snapshot = productOf(app) === "openzcad" ? [app] : [];
+        expect(data.census.map((row) => row.app)).toEqual(level === "optional" ? snapshot : []);
+        expect((data.adoption ?? []).map((row) => row.app)).toEqual(level === "basic" ? snapshot : []);
       }
     expect(() => demoStats({ ...range, from: "2026-01-01" }, now)).toThrow();
     expect(() => demoStats({ ...range, app: "unknown" }, now)).toThrow();
+  });
+  it("gives an app the same figures alone and among all apps", () => {
+    for (const level of ["basic", "optional"]) {
+      const all = demoStats({ ...range, level }, now);
+      for (const app of BUILTIN_APPS) {
+        const one = demoStats({ ...range, app, level }, now);
+        expect(one.rows).toEqual(all.rows.filter((r) => r.app === app));
+        expect(one.census).toEqual(all.census.filter((r) => r.app === app));
+        expect(one.adoption ?? []).toEqual((all.adoption ?? []).filter((r) => r.app === app));
+      }
+    }
   });
   it("has no database, service binding, cron, or public workers.dev endpoint", () => {
     const config = readJsonConfig("wrangler.demo.jsonc");

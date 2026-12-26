@@ -3,19 +3,17 @@
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { comparisonOf, type AppConfig, type Overview, type Query, type Report, type Totals } from "../src/analytics/contract";
+import { comparisonOf, MAX_FILTER_VALUES, MAX_FILTERS, DIMENSIONS, type Filter, type Query, type Report } from "../src/analytics/contract";
 import { DAY, isoDay } from "../src/dates";
 import { AudienceReport, heat, Retention } from "../web/analytics/AudiencePage";
 import { demoAnalytics } from "../web/analytics/demo";
-import { EventDetail, EventList, eventMetrics } from "../web/analytics/EventsPage";
-import { change, comparedWith, countryName, duration, languageName, oneDecimal, pointLabel, pointTitle, rangeLabel, share, toggleFilter, valueLabel } from "../web/analytics/format";
+import { detailMetrics, EventDetail, EventList, eventMetrics, EventsPage } from "../web/analytics/EventsPage";
+import { change, comparedWith, countryName, duration, languageName, oneDecimal, pointLabel, pointTitle, rangeLabel, share, toggleFilter, valueLabel, withValues, isFull } from "../web/analytics/format";
 import { liveAnalytics } from "../web/analytics/live";
-import { arrange, combine, combinePrevious, combineSeries, OverviewContent } from "../web/analytics/OverviewPage";
-import { EmptyState, LoadError, measured, Metrics, mixesApps, RankRows, searchRows, SetUp, Toolbar } from "../web/analytics/parts";
+import { choices, DetailTable, EmptyState, everyRow, LoadError, measured, Metrics, mixesApps, RankCard, RankRows, searchRows, SetUp } from "../web/analytics/parts";
 import { isPartial, TrafficPage, trafficMetrics, TrafficReport, unfinishedDay } from "../web/analytics/TrafficPage";
 import { axisLabels, scale, TrendChart } from "../web/analytics/TrendChart";
-import type { Loaded } from "../web/data";
-import { demoStats } from "../web/demo-data";
+import type { Sort } from "../web/table";
 
 const now = new Date("2026-12-22T15:20:00Z"),
   day = (ago: number) => isoDay(new Date(now.getTime() - ago * DAY)),
@@ -27,7 +25,10 @@ const now = new Date("2026-12-22T15:20:00Z"),
   text = (node: ReactElement) => html(node).replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
   nothing = () => {},
   page = { client, apps, setFilters: nothing, navigate: nothing, openDay: nothing, filters: [] as Query["filters"] },
-  events = { event: null, setEvent: nothing, refreshApps: nothing };
+  events = { event: null, setEvent: nothing, refreshApps: nothing },
+  compare = { on: true, set: nothing },
+  is = (dim: Filter["dim"], ...values: string[]): Filter => ({ dim, values }),
+  isNot = (dim: Filter["dim"], ...values: string[]): Filter => ({ dim, values, not: true });
 
 describe("formats", () => {
   it("writes durations", () => {
@@ -66,13 +67,31 @@ describe("formats", () => {
     expect(pointTitle("2026-12-22T23")).toBe("Dec 22, 23:00–24:00");
     expect(rangeLabel({ from: "2026-12-22", to: "2026-12-22" })).toBe("Dec 22");
   });
-  it("makes a row a switch: add, replace, remove", () => {
-    const de = { dim: "country", value: "DE" } as const,
-      fr = { dim: "country", value: "FR" } as const,
-      mobile = { dim: "device", value: "Mobile" } as const;
-    expect(toggleFilter([mobile], de)).toEqual([mobile, de]);
-    expect(toggleFilter([mobile, de], fr)).toEqual([mobile, fr]);
-    expect(toggleFilter([mobile, de], de)).toEqual([mobile]);
+  it("makes a row a switch: add, join, remove", () => {
+    const de = is("country", "DE"),
+      mobile = is("device", "Mobile");
+    expect(toggleFilter([mobile], "country", "DE")).toEqual([mobile, de]);
+    // A second country joins the first and keeps its place.
+    expect(toggleFilter([de, mobile], "country", "FR")).toEqual([is("country", "DE", "FR"), mobile]);
+    expect(toggleFilter([is("country", "DE", "FR"), mobile], "country", "DE")).toEqual([is("country", "FR"), mobile]);
+    expect(toggleFilter([mobile, de], "country", "DE")).toEqual([mobile]);
+    // Pressing a row asks to see it, also where others were left out.
+    expect(toggleFilter([mobile, isNot("country", "DE", "FR")], "country", "JP")).toEqual([mobile, is("country", "JP")]);
+  });
+  it("sets the values of one field, and drops a filter without any", () => {
+    const mobile = is("device", "Mobile");
+    expect(withValues([mobile], "country", ["DE"], true)).toEqual([mobile, isNot("country", "DE")]);
+    expect(withValues([isNot("country", "DE"), mobile], "country", ["DE"])).toEqual([is("country", "DE"), mobile]);
+    expect(withValues([mobile, is("country", "DE")], "country", [])).toEqual([mobile]);
+    expect(withValues([mobile], "country", [])).toEqual([mobile]);
+  });
+  it("knows when one more value would be too many for a query", () => {
+    const many = is("country", ...Array.from({ length: MAX_FILTER_VALUES - 1 }, (_, i) => `c${i}`));
+    expect(isFull([many], "country")).toBe(false);
+    expect(isFull([many, is("device", "Mobile")], "country")).toBe(true);
+    const fields = DIMENSIONS.slice(0, MAX_FILTERS).map((dim) => is(dim, "x"));
+    expect(isFull(fields, DIMENSIONS[0])).toBe(false);
+    expect(isFull(fields, DIMENSIONS[MAX_FILTERS]!)).toBe(true);
   });
   it("finds rows by the name shown and by the stored value", () => {
     const rows = ["DE", "US"].map((value) => ({ value, visitors: 1, count: 1 }));
@@ -84,8 +103,8 @@ describe("formats", () => {
 
 describe("comparison", () => {
   it("names the earlier dates and the time they are counted to", () => {
-    expect(comparedWith(comparisonOf(range, now))).toMatch(/^Changes are from Oct 19 – Nov 17, counting Nov 17 up to \d\d:\d\d UTC\.$/);
-    expect(comparedWith({ from: "2026-12-01", to: "2026-12-07", until: null })).toBe("Changes are from Dec 1 – Dec 7.");
+    expect(comparedWith(comparisonOf(range, now))).toBe("Compared with Oct 19 – Nov 17, up to 15:20 UTC.");
+    expect(comparedWith({ from: "2026-12-01", to: "2026-12-07", until: null })).toBe("Compared with Dec 1 – Dec 7.");
   });
 });
 
@@ -113,6 +132,23 @@ describe("TrendChart", () => {
     expect(out).toContain("an-line partial");
     expect(out).toContain("<th class=\"numeric\">Previous period</th>");
     expect(out.match(/<tr>/g)).toHaveLength(4);
+  });
+  it("lets the key switch the earlier period on and off", () => {
+    const chart = (on: boolean, current = [3, 0, 9]) =>
+      html(<TrendChart label="Visitors" current={points(current)} previous={points([1, 40, 3])} compare={{ on, set: nothing }} names={{ current: "Now", previous: "Before" }} />);
+    expect(chart(true)).toMatch(/<button[^>]*aria-pressed="true"[^>]*>.*?Compare with <\/span>Before<\/button>/);
+    expect(chart(true)).toContain("an-line previous");
+    // Off, neither the line, the scale, the readout nor the table has it. The key stays.
+    const off = chart(false);
+    expect(off).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*?Before<\/button>/);
+    expect(off).not.toContain("an-line previous");
+    expect(off).not.toMatch(/previous period/i);
+    expect(off).toContain('top:0%">10<');
+    expect(chart(true)).toContain('top:0%">40<');
+    // Also where the earlier period is all there is to see.
+    expect(chart(false, [0, 0, 0])).toContain('aria-pressed="false"');
+    // Without a switch the key only names the line.
+    expect(html(<TrendChart label="Visitors" current={points([1])} previous={points([2])} names={{ current: "Now", previous: "Before" }} />)).not.toContain("aria-pressed");
   });
   it("offers to open a day only where days can be opened", () => {
     const chart = (onPick?: (day: string) => void) => html(<TrendChart label="Visitors" current={points([3, 4])} names={{ current: "Now" }} onPick={onPick} />);
@@ -142,7 +178,7 @@ describe("TrendChart", () => {
 describe("Traffic", async () => {
   const report = await client.report(query());
   const render = (r: Report, app = "all", filters: Query["filters"] = []) => (
-    <TrafficReport report={r} metric="visitors" setMetric={nothing} {...page} app={app} filters={filters} />
+    <TrafficReport report={r} metric="visitors" setMetric={nothing} compare={compare} {...page} app={app} filters={filters} />
   );
   it("shows the totals, one chart and the ranked lists", () => {
     const out = html(render(report)),
@@ -150,18 +186,24 @@ describe("Traffic", async () => {
     for (const n of [report.totals.visitors, report.totals.visits, report.totals.pageviews]) expect(out).toContain(n.toLocaleString());
     for (const title of ["Apps", "Sources", "Pages", "Countries", "Devices", "Events"]) expect(out).toContain(`<h2>${title}</h2>`);
     expect(words).toContain("Studio Website");
-    expect(words).toContain("counted once per day");
+    expect(words).toContain("Compared with Oct 19 – Nov 17, up to 15:20 UTC. Someone who comes on two days or to two apps counts twice.");
     expect(out.match(/role="slider"/g)).toHaveLength(1);
     expect(out).not.toMatch(/NaN|undefined|Infinity/);
   });
+  it("says only what applies to the range and app", async () => {
+    const one = await client.report(query("studio")),
+      today = await client.report({ ...query("studio"), from: day(0) });
+    expect(text(render(one, "studio"))).toContain("Someone who comes on two days counts twice.");
+    expect(text(render(today, "studio"))).not.toMatch(/Compared with|counts twice/);
+  });
   it("drops the app list for one app and marks the active row", async () => {
-    const filters: Query["filters"] = [{ dim: "country", value: "DE" }],
+    const filters = [is("country", "DE")],
       out = html(render(await client.report(query("openzcad", filters)), "openzcad", filters));
     expect(out).not.toContain("<h2>Apps</h2>");
     expect(out).toMatch(/aria-pressed="true"[^>]*Germany/);
   });
   it("explains an empty selection and shows no invented rates", async () => {
-    const filters: Query["filters"] = [{ dim: "country", value: "AQ" }],
+    const filters = [is("country", "AQ")],
       out = html(render(await client.report(query("all", filters)), "all", filters));
     expect(out).toContain("No visits match these filters.");
     expect(out).toContain("—");
@@ -185,91 +227,65 @@ describe("Traffic", async () => {
     expect(isPartial([], now)).toBe(false);
   });
   it("renders the page before its data has arrived", () => {
+    vi.stubGlobal("location", new URL("https://glimpse.example.com/?view=traffic"));
     const out = html(<TrafficPage {...page} {...events} app="all" {...range} revision={0} onStatus={nothing} demo />);
     expect(out).toContain("Loading traffic");
     expect(out).toContain("Basic · all visitors");
-  });
-});
-
-describe("Overview", async () => {
-  const stats = (level: "basic" | "optional") => demoStats({ app: "all", level, ...range }, now),
-    health: Loaded = { basic: stats("basic"), optional: stats("optional") },
-    overview = await client.overview(range),
-    base = { metric: "visitors" as const, setMetric: nothing, navigate: nothing, inbox: null, ...range },
-    off = (o: Overview): Overview => ({
-      ...o,
-      apps: o.apps.map((a) => ({ ...a, live: 0, previous: null, totals: zero, series: a.series.map((p) => ({ ...p, visitors: 0, visits: 0, pageviews: 0 })) })),
-    }),
-    never: AppConfig[] = apps.map((a) => ({ ...a, hosts: [], lastSeen: null }));
-  const zero: Totals = { visitors: 0, visits: 0, pageviews: 0, events: 0, bounceRate: null, duration: null };
-
-  it("combines apps, weighting rates by visits", () => {
-    const a = { ...zero, visitors: 1, visits: 1, bounceRate: 1, duration: 10 },
-      b = { ...zero, visitors: 2, visits: 3, bounceRate: 0, duration: 50 };
-    expect(combine([a, b, null, zero])).toMatchObject({ visitors: 3, visits: 4, bounceRate: 0.25, duration: 40 });
-    expect(combine([null])).toBeNull();
-    const all = combineSeries(overview.apps);
-    expect(all.reduce((n, p) => n + p.visitors, 0)).toBe(combine(overview.apps.map((x) => x.totals))!.visitors);
-  });
-  it("compares only when every app with visits has an earlier period", () => {
-    expect(combinePrevious(overview.apps)!.visitors).toBe(overview.apps.reduce((n, a) => n + (a.previous?.visitors ?? 0), 0));
-    expect(combinePrevious(overview.apps.map((a, i) => (i ? a : { ...a, previous: null })))).toBeNull();
-  });
-  it("orders apps by visitors and keeps the rest apart", () => {
-    const { web, service, waiting } = arrange(apps, overview, health);
-    expect(web.map((r) => r.web!.totals.visitors)).toEqual(web.map((r) => r.web!.totals.visitors).sort((a, b) => b - a));
-    expect(waiting.map((r) => r.app.id)).toEqual(["unit-converter"]);
-    expect(service).toEqual([]);
-    expect(web.find((r) => r.app.id === "openzcad")!.health).not.toBeNull();
-    expect(web.find((r) => r.app.id === "studio")!.health).toBeNull();
-  });
-  it("shows visits, health and what is left to set up", () => {
-    const words = text(<OverviewContent {...base} overview={overview} apps={apps} health={health} />);
-    for (const a of apps) expect(words).toContain(a.name);
-    expect(words).toContain("Needs attention");
-    expect(words).toContain("Healthy");
-    expect(words).not.toMatch(/NaN|undefined/);
-  });
-  it("works without health data", () => {
-    const words = text(<OverviewContent {...base} overview={overview} apps={apps} health={null} />);
-    expect(words).toContain("OpenZCAD");
-    expect(words).not.toContain("Healthy");
-  });
-  it("shows the built-in apps' health when no web visit was ever counted", () => {
-    const words = text(<OverviewContent {...base} overview={off(overview)} apps={never} health={health} />);
-    expect(words).toContain("Start counting visitors");
-    expect(words).toContain("API requests");
-    expect(words).toContain("OpenLattice3D");
-    expect(words).not.toMatch(/NaN|undefined/);
-  });
-  it("starts from nothing, and copes with one app and with many", () => {
-    const empty = { ...overview, apps: [] };
-    expect(text(<OverviewContent {...base} overview={empty} apps={[]} health={null} />)).toContain("Add your first app");
-    const one = overview.apps.filter((a) => a.id === "studio");
-    expect(text(<OverviewContent {...base} overview={{ ...overview, apps: one }} apps={apps.filter((a) => a.id === "studio")} />)).toContain("Studio Website");
-    const many = Array.from({ length: 20 }, (_, i) => ({ app: { ...apps[0]!, id: `app-${i}`, name: `App number ${i}` }, web: { ...overview.apps[0]!, id: `app-${i}` } })),
-      words = text(<OverviewContent {...base} overview={{ ...overview, apps: many.map((m) => m.web) }} apps={many.map((m) => m.app)} />);
-    for (const m of many) expect(words).toContain(m.app.name);
+    vi.unstubAllGlobals();
   });
 });
 
 describe("Events", async () => {
-  const filters: Query["filters"] = [{ dim: "event", value: "Export" }],
+  const filters = [is("event", "Export")],
     [report, list, chosen, audience] = await Promise.all([
       client.report(query("openzcad")),
       client.breakdown(query("openzcad"), "event", 500),
       client.report(query("openzcad", filters)),
       client.audience(query("openzcad", filters)),
     ]);
+  const table = (sort: Sort, more: Partial<Parameters<typeof EventList>[0]> = {}) =>
+      html(<EventList list={list} total={report.totals.visitors} chosen="Export" onPick={nothing} sort={sort} onSort={nothing} {...more} />),
+    names = (out: string) => [...out.matchAll(/an-row-label">([^<]+)</g)].map((m) => m[1]);
   it("lists every event with its conversion rate", () => {
-    const out = html(<EventList list={list} total={report.totals.visitors} chosen="Export" onPick={nothing} />);
-    for (const r of list.rows) expect(out).toContain(`${r.value}: ${r.visitors.toLocaleString()} visitor`);
+    const out = table({ key: "visitors", dir: "desc" });
+    for (const r of list.rows) {
+      expect(names(out)).toContain(r.value);
+      expect(out).toContain(`>${r.visitors.toLocaleString()}</td><td class="numeric an-narrow-off">${r.count.toLocaleString()}</td><td class="numeric muted">${share(r.visitors, report.totals.visitors)}</td>`);
+    }
     expect(out.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(eventMetrics(report, list.rows.length, true).at(-1)!.value).toBe(`${list.rows.length}+`);
+    expect(out).toMatch(/aria-pressed="true" title="Export"/);
+    expect(text(<EventList list={{ ...list, truncated: true }} total={1} chosen={null} onPick={nothing} sort={{ key: "name", dir: "asc" }} onSort={nothing} />)).toContain(
+      `All events ${list.rows.length}+`,
+    );
+  });
+  it("sorts by any of its columns and says which", () => {
+    const order = (key: string, dir: Sort["dir"]) => names(table({ key, dir })),
+      by = (of: (r: (typeof list.rows)[number]) => number) => [...list.rows].sort((a, b) => of(b) - of(a)).map((r) => r.value);
+    expect(order("name", "asc")).toEqual(list.rows.map((r) => r.value).sort());
+    expect(order("visitors", "desc")).toEqual(by((r) => r.visitors));
+    expect(order("visitors", "asc")).toEqual(by((r) => -r.visitors));
+    expect(order("count", "desc")).toEqual(by((r) => r.count));
+    expect(order("conversion", "desc")).toEqual(by((r) => r.visitors));
+    const out = table({ key: "count", dir: "asc" });
+    expect(out.match(/<th /g)).toHaveLength(4);
+    expect(out.match(/aria-sort/g)).toHaveLength(1);
+    expect(out).toMatch(/aria-sort="ascending"[^>]*><button[^>]*>Total/);
+  });
+  it("sums up all events, and the chosen one with its own changes", () => {
+    expect(eventMetrics(report).map((m) => m.label)).toEqual(["Events", "Events per visit"]);
+    const [visitors, total, conversion] = detailMetrics(chosen, report),
+      row = list.rows.find((r) => r.value === "Export")!;
+    // The same numbers as in its row, now with the period before.
+    expect([visitors!.value, total!.value]).toEqual([row.visitors.toLocaleString(), row.count.toLocaleString()]);
+    expect(conversion!.value).toBe(share(row.visitors, report.totals.visitors));
+    expect(visitors!.before).toBe(chosen.previous!.visitors.toLocaleString());
+    expect(conversion!.before).toBe(share(chosen.previous!.visitors, report.previous!.visitors));
+    expect(detailMetrics(chosen, report, "Dec 21")[0]).toMatchObject({ note: `${chosen.previous!.visitors} on Dec 21` });
+    expect(detailMetrics({ ...chosen, previous: null }, { ...report, previous: null }).every((m) => !m.change)).toBe(true);
   });
   it("shows an event's trend and properties, and explains what is missing", () => {
     const detail = (more: Partial<Parameters<typeof EventDetail>[0]>) =>
-      text(<EventDetail name="Export" report={chosen} total={report.totals.visitors} audience={audience} collectsDetail openApps={nothing} {...more} />);
+      text(<EventDetail name="Export" report={chosen} all={report} audience={audience} collectsDetail openApps={nothing} {...more} />);
     expect(detail({})).toContain("format");
     expect(detail({})).toContain("Detailed · opted-in");
     expect(detail({ audience: null, collectsDetail: false })).toContain("Properties need detailed collection, which is off.");
@@ -281,10 +297,18 @@ describe("Events", async () => {
     expect(kept).not.toContain("Properties need detailed collection");
     expect(detail({ audience: null, collectsDetail: false, storesDetail: true })).not.toContain("which is off");
     expect(detail({ report: null, audience: null })).toContain("Loading");
+    // A filter that leaves events out cannot hold for the chosen event's own numbers.
+    expect(detail({})).not.toContain("This also counts");
+    expect(detail({ leftOut: ["Signup"] })).toContain("This also counts visits with Signup, which the filter leaves out of the list.");
     // Shares are of every value, and the ones not listed are named.
     const many = detail({ audience: { ...audience, properties: [{ event: "Export", key: "size", total: 40, values: [{ value: "a", count: 10 }] }] } });
     expect(many).toContain("25%");
     expect(many).toMatch(/Other values\s*30\s*75%/);
+  });
+  it("renders the page before its data has arrived", () => {
+    vi.stubGlobal("location", new URL("https://glimpse.example.com/?view=events&sort=nope.asc"));
+    expect(html(<EventsPage {...page} {...events} app="all" {...range} revision={0} onStatus={nothing} demo />)).toContain("Loading events");
+    vi.unstubAllGlobals();
   });
 });
 
@@ -294,7 +318,28 @@ describe("Audience", async () => {
     const words = text(<AudienceReport data={data} {...page} app="openzcad" />);
     for (const heading of ["How often people visit", "Weekly retention", "Languages", "Regions", "Screens", "Recent visits"]) expect(words).toContain(heading);
     expect(words).toContain(data.journeys[0]!.person);
+    expect(words).toContain(`Returning ${share(data.returning, data.people)} ${data.returning} came before this range`);
     expect(words).not.toMatch(/NaN|undefined/);
+  });
+  it("gives no share of all visits where the filter leaves only opted-in ones", async () => {
+    const filters = [is("language", "de-DE")],
+      german = await client.audience(query("openzcad", filters));
+    expect(text(<AudienceReport data={data} {...page} app="openzcad" />)).toContain("Share of all visits");
+    expect(text(<AudienceReport data={german} {...page} filters={filters} app="openzcad" />)).not.toContain("Share of all visits");
+  });
+  it("does not tell new people from returning ones where nothing earlier is kept", async () => {
+    const long = await client.audience({ ...query("openzcad"), from: day(89) });
+    expect(text(<AudienceReport data={long} {...page} app="openzcad" />)).toContain("Returning — Choose a shorter range");
+  });
+  it("lists recent visits newest first, with a heading to sort by each part", () => {
+    const out = html(<AudienceReport data={data} {...page} app="openzcad" />),
+      head = out.slice(out.indexOf("an-journeys-head"), out.indexOf('<ul class="an-journeys"'));
+    expect([...head.matchAll(/<button[^>]*>([^<]+)/g)].map((m) => m[1])).toEqual(["First page", "Length", "Source", "Started"]);
+    expect(head).toContain("sorted descending");
+    const times = [...out.matchAll(/<time[^>]*dateTime="([^"]+)"/gi)].map((m) => m[1]);
+    expect(times).toEqual(data.journeys.slice(0, 10).map((j) => j.started));
+    expect(out).toContain("Show 10 more");
+    expect(html(<AudienceReport data={data} {...page} app="all" />)).toContain("App and first page");
   });
   it("prints a percentage in every retention cell and leaves the future blank", () => {
     const out = html(
@@ -342,24 +387,65 @@ describe("shared parts", () => {
     expect(out.match(/<button/g)).toHaveLength(1);
     expect(out).toContain('aria-pressed="true"');
   });
-  it("gives each row its numbers in words and each chip a way out", () => {
-    const rows = [{ value: "DE", visitors: 12, count: 14 }],
-      out = html(<RankRows rows={rows} dim="country" total={24} apps={apps} filters={[]} onFilter={nothing} />);
-    expect(out).toMatch(/aria-label="Germany: 12 visitors, 50%/);
-    const bar = html(<Toolbar filters={[{ dim: "country", value: "DE" }]} setFilters={nothing} apps={apps} level="basic">x</Toolbar>);
-    expect(bar).toMatch(/Remove filter/i);
-    expect(bar).toContain("Germany");
-    expect(bar).toContain("is-filtered");
+  it("gives each row its numbers in words, and switches", () => {
+    const rows = [{ value: "DE", visitors: 12, count: 14 }, { value: "FR", visitors: 6, count: 6 }],
+      list = (filters: Filter[]) => html(<RankRows rows={rows} dim="country" total={24} apps={apps} filters={filters} onFilter={nothing} />);
+    expect(list([])).toMatch(/aria-label="Germany: 12 visitors, 50% of visitors. Filter by this"/);
+    expect(list([is("country", "DE", "FR")]).match(/aria-pressed="true"/g)).toHaveLength(2);
+    // Left out is not chosen.
+    expect(list([isNot("country", "DE")])).not.toContain('aria-pressed="true"');
+    // What no query can hold any more cannot be pressed, only given back.
+    const full = list([is("country", "DE", ...Array.from({ length: MAX_FILTER_VALUES - 1 }, (_, i) => `c${i}`))]);
+    expect(full.match(/ disabled=""/g)).toHaveLength(1);
   });
-  it("keeps the count and one way out of all filters with the filters", () => {
-    const bar = (filters: Query["filters"]) =>
-      text(<Toolbar filters={filters} setFilters={nothing} apps={apps} level="basic" result="12 visitors">x</Toolbar>);
-    expect(bar([])).not.toContain("12 visitors");
-    expect(bar([{ dim: "country", value: "DE" }, { dim: "device", value: "Mobile" }])).toMatch(/12 visitors .*Clear all/);
+  it("makes the next value of a filtered card obvious", () => {
+    const rows = Array.from({ length: 9 }, (_, i) => ({ value: `C${i}`, visitors: 9 - i, count: 9 })),
+      card = (filters: Filter[], shown = rows) =>
+        text(<RankCard title="Countries" tabs={[{ dim: "country", label: "Country" }]} rows={() => shown} total={45} query={query("all", filters)} client={client} filters={filters} setFilters={nothing} apps={apps} />);
+    expect(card([])).toContain("View all : countries");
+    expect(card([])).not.toContain("another");
+    expect(card([is("device", "Mobile")], rows.slice(0, 3))).toContain("Details : countries");
+    const filtered = card([is("country", "C0")], rows.slice(0, 1));
+    expect(filtered).toContain("Add another country");
+    expect(filtered).not.toMatch(/Details|View all/);
+    expect(card([isNot("country", "C0")])).toContain("Leave out another country");
+    // Also when what is chosen has nothing in this range.
+    expect(card([is("country", "AQ")], [])).toMatch(/Nothing in this selection\. Add another country/);
   });
   it("keeps the code of a region apart from the name that may be cut", () => {
     const out = html(<RankRows rows={[{ value: "CH-ZH", visitors: 2, count: 2 }]} dim="region" total={2} apps={apps} filters={[]} onFilter={nothing} />);
     expect(out).toMatch(/an-row-label">Switzerland<\/span><span class="an-row-code">[^<]*ZH/);
+  });
+  it("marks the rows of a dialog as chosen or left out, in words and not only by colour", () => {
+    const rows = [{ value: "DE", visitors: 12, count: 14 }, { value: "FR", visitors: 6, count: 6 }],
+      table = (filters: Filter[]) => html(<DetailTable dim="country" rows={rows} total={24} apps={apps} filters={filters} onPick={nothing} />);
+    expect(table([])).not.toMatch(/aria-pressed="true"|Left out/);
+    expect(table([is("country", "DE")])).toMatch(/<tr class="is-chosen"><td><button[^>]*aria-pressed="true"[^>]*><svg class="tick on".*?Germany/);
+    expect(table([isNot("country", "DE")])).toMatch(/<tr class="is-left-out"><td><button[^>]*aria-pressed="true"[^>]*><svg class="tick on not".*?Germany.*?Left out/);
+    expect(table([isNot("country", "DE")]).match(/Left out/g)).toHaveLength(1);
+  });
+  it("lists every row with the list's own filter left out, and shares of everyone", async () => {
+    const filters = [is("device", "Desktop"), is("country", "DE")],
+      base = query("openzcad", filters),
+      other = query("openzcad", [is("device", "Desktop")]),
+      [filtered, open, opened] = await Promise.all([client.report(base), client.report(other), client.breakdown(other, "country", 500)]);
+    const every = await everyRow(client, base, "country", { total: filtered.totals.visitors, measure: "visitors" });
+    expect(every.data).toEqual(opened);
+    expect(every.data.rows.length).toBeGreaterThan(1);
+    expect(every.total).toBe(open.totals.visitors);
+    expect(every.total).toBeGreaterThan(filtered.totals.visitors);
+    expect((await everyRow(client, base, "country", { total: 0, measure: "visits" })).total).toBe(open.detailedVisits);
+    // Without a filter of its own, the card's total holds and nothing more is asked for.
+    const report = vi.spyOn(client, "report");
+    expect((await everyRow(client, other, "country", { total: 7, measure: "visitors" })).total).toBe(7);
+    expect(report).not.toHaveBeenCalled();
+    report.mockRestore();
+  });
+  it("keeps values in use in the list, so that they can be switched off", () => {
+    const rows = [{ value: "DE", visitors: 12, count: 14, bounceRate: 0.5 }];
+    expect(choices({ dim: "country", rows, truncated: false }, ["DE", "AQ"])).toEqual([{ value: "AQ", visitors: 0, count: 0, bounceRate: null }, ...rows]);
+    // In a list that was cut, a missing value is unknown rather than zero.
+    expect(choices({ dim: "country", rows, truncated: true }, ["AQ"])).toEqual(rows);
   });
   it("reports no change between two figures that read the same", () => {
     expect(measured(2.52, 2.49, oneDecimal).change).toMatchObject({ direction: "same" });
@@ -385,10 +471,12 @@ describe("live client", () => {
   const called = () => vi.mocked(fetch).mock.calls[0]!;
   it("asks for exactly what the page selected", async () => {
     answer({ dim: "page", rows: [], truncated: false });
-    await liveAnalytics.breakdown(query("studio", [{ dim: "page", value: "/a b" }]), "page", 200);
+    await liveAnalytics.breakdown(query("studio", [is("page", "/a b", "/c"), isNot("country", "DE")]), "page", 200);
     const url = new URL(String(called()[0]), "https://glimpse.example.com");
     expect(url.pathname).toBe("/api/analytics/breakdown");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ app: "studio", ...range, f: "page:/a b", dim: "page", limit: "200" });
+    expect(url.searchParams.getAll("f")).toEqual(["page:/a b", "page:/c", "country!:DE"]);
+    url.searchParams.delete("f");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ app: "studio", ...range, dim: "page", limit: "200" });
     answer(null, { status: 200 });
     await liveAnalytics.rotateKey("studio");
     expect(called()[0]).toBe("/api/apps/studio");

@@ -3,17 +3,23 @@
 // DOM library is needed.
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { LineChart, shortDay } from "../web/charts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { APP_NAMES, type BuiltinApp } from "../src/contract";
+import { LineChart, RangeBars, RankBars, shortDay } from "../web/charts";
 import { HeaderActions, PageActions, Panel, Skeleton, Tile } from "../web/ui";
-import { CoverageTable } from "../web/cloudflare/tables";
+import { CoverageTable, ProductUsage } from "../web/cloudflare/tables";
 import { DailySpend } from "../web/cloudflare/chart";
-import { AccountActivity, Issues, SlowOperations, Storage, Usage } from "../web/views";
-import { Home, Performance, Sources } from "../web/pages";
+import { AccountActivity, SlowOperations, Storage, Usage } from "../web/views";
+import { Home, issueAttention, Performance } from "../web/pages";
 import { demoStats } from "../web/demo-data";
+import type { Loaded } from "../web/data";
 import { RETENTION_SOURCE } from "../src/cloudflare/model";
 
 const html = (node: ReactElement) => renderToStaticMarkup(node);
+/** The page's address: sorting and the charted figure are read from it. */
+const at = (search: string) => vi.stubGlobal("location", { search });
+beforeEach(() => at(""));
+afterEach(() => vi.unstubAllGlobals());
 
 describe("Tile", () => {
   it("renders label, value and note", () => {
@@ -27,17 +33,6 @@ describe("Tile", () => {
         '<strong class="tile-value">1,204</strong>' +
         '<span class="tile-note">3.1 per project</span></div>',
     );
-  });
-
-  it("marks figures that are deliberately not collected", () => {
-    const out = html(
-      <Tile label="Total users" value="Not collected" gap>
-        Glimpse keeps no per-person data.
-      </Tile>,
-    );
-    expect(out).toContain('class="tile tile-gap"');
-    expect(out).toContain('<strong class="tile-value">Not collected</strong>');
-    expect(out).toContain("Glimpse keeps no per-person data.");
   });
 
   it("omits the note when there is none", () => {
@@ -58,18 +53,6 @@ describe("Panel", () => {
     expect(out).toContain("<h2>Cloud growth</h2>");
     expect(out).toContain('<span class="panel-meta">Opted-in accounts</span>');
     expect(out).toContain("<p>chart</p>");
-  });
-
-  it("collapses to a single N/A row when the app filter excludes its owner", () => {
-    const out = html(
-      <Panel title="CAD operations" level={3} className="wide" na="OpenZCAD only">
-        <p>chart</p>
-      </Panel>,
-    );
-    expect(out).toContain('class="panel panel-na wide"');
-    expect(out).toContain("<h3>CAD operations</h3>");
-    expect(out).toContain('<strong class="na">N/A</strong> · OpenZCAD only');
-    expect(out).not.toContain("chart");
   });
 });
 
@@ -97,7 +80,9 @@ describe("AccountActivity", () => {
     expect(out).toContain("Saved in the last 7 days");
     expect(out).toContain('<span class="numeric big">20</span>');
     expect(out).toContain("25.0% of accounts");
-    expect(out).toContain('<span class="gap-value">Withheld (fewer than 5)</span>');
+    expect(out).toContain('<span class="gap-value">Withheld</span>');
+    // Few accounts on either side are held back, so the note does not say which.
+    expect(out).toContain("Fewer than 5 accounts are in or outside this count");
     expect(out).not.toContain("Not collected");
     expect(out).not.toContain("—");
   });
@@ -106,7 +91,7 @@ describe("AccountActivity", () => {
     const out = html(
       <AccountActivity row={{ ...row, active7d: 3, active30d: 77, idle90d: 0 }} />,
     );
-    expect(out.match(/Withheld \(fewer than 5\)/g)).toHaveLength(3);
+    expect(out.match(/>Withheld</g)).toHaveLength(3);
     expect(out).not.toContain('<span class="numeric big">');
   });
 
@@ -196,6 +181,93 @@ describe("LineChart", () => {
   });
 });
 
+describe("LineChart gaps", () => {
+  const days = ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"];
+  const chart = (values: (number | null)[], partial = false) =>
+    html(
+      <LineChart
+        label="Error rate"
+        days={days}
+        series={[{ name: "OpenFEA", values, tone: "app-openfea" }]}
+        partial={partial}
+        format={(v) => `${v}%`}
+      />,
+    );
+  it("leaves a gap on a day without a value, and says so in the table", () => {
+    const out = chart([2, 3, null, 4]);
+    // Two strokes: two joined days, and one day on its own.
+    expect(out.match(/class="series" d="([^"]*)"/)![1]!.match(/M/g)).toHaveLength(2);
+    expect(out).toContain('2026-11-03</td><td class="numeric">—</td>');
+    expect(chart([0, 0, 0, 1])).toContain('2026-11-03</td><td class="numeric">0%</td>');
+  });
+  it("steps small counts by whole numbers", () => {
+    const axis = (values: number[], format?: (v: number) => string) =>
+      [
+        ...html(<LineChart label="Errors" days={days} series={[{ name: "a", values, tone: "accent" }]} format={format} />)
+          .match(/class="tick-labels"[^>]*>(.*?)<\/div>/)![1]!
+          .matchAll(/>([^<]+)</g),
+      ].map((m) => m[1]);
+    expect(axis([0, 1, 0, 1])).toEqual(["0", "1", "2"]);
+    // Rates do have halves.
+    expect(axis([0, 1, 0, 1], (v) => `${v}%`)).toContain("0.5%");
+  });
+  it("draws a day that is still being counted apart from the finished ones", () => {
+    const out = chart([2, 3, 4, 1], true);
+    expect(out).toContain('class="series partial"');
+    expect(out).toContain("Today, so far");
+    expect(out).toContain("2026-11-04, so far");
+    expect(chart([2, 3, 4, 1])).not.toContain("so far");
+  });
+});
+
+describe("RangeBars", () => {
+  it("states the share above the mark in words, and the counts in a table", () => {
+    const out = html(
+      <RangeBars
+        label="Response times"
+        column="App"
+        ranges={[
+          { name: "Fast", tone: "accent" },
+          { name: "Slow", tone: "warn" },
+        ]}
+        above={{ from: 1, text: "slow" }}
+        rows={[
+          { key: "a", name: "OpenZCAD Beta", app: "openzcad", values: [30, 10] },
+          { key: "b", name: "OpenFEA", app: "openfea", values: [0, 0] },
+        ]}
+      />,
+    );
+    expect(out).toContain('<span class="numeric">25.0%</span> <span class="muted small">slow</span>');
+    expect(out).toContain('aria-label="OpenZCAD Beta: Fast 75.0%, Slow 25.0%"');
+    // Nothing measured is neither fast nor 0% slow.
+    expect(out).toContain('aria-label="OpenFEA: no data"');
+    expect(out).toContain('<span class="numeric">—</span> <span class="muted small">slow</span>');
+    expect(out).toContain('<td>OpenZCAD Beta</td><td class="numeric">30</td><td class="numeric">10</td><td class="numeric">40</td>');
+  });
+});
+
+describe("RankBars", () => {
+  const items = [
+    { label: "Edit", value: 6 },
+    { label: "Create", value: 3 },
+    { label: "Mesh", value: 1 },
+  ];
+  it("keeps the rest one press away, with shares of the whole list", () => {
+    const [shown, rest] = html(<RankBars items={items} share limit={2} rest="All 3 kinds" />).split("<details");
+    expect(shown).toContain("60.0%");
+    expect(shown).toContain("30.0%");
+    expect(shown).not.toContain("Mesh");
+    expect(rest).toContain("<summary>All 3 kinds</summary>");
+    expect(rest).toContain("10.0%");
+  });
+  it("shows everything, without shares, unless asked", () => {
+    const out = html(<RankBars items={items} />);
+    expect(out).toContain("Mesh");
+    expect(out).not.toContain("<details");
+    expect(out).not.toContain("%<");
+  });
+});
+
 describe("HeaderActions", () => {
   it("renders in place when no page header slot is provided", () => {
     expect(html(<HeaderActions><button type="button">Refresh</button></HeaderActions>)).toBe(
@@ -249,131 +321,339 @@ describe("CoverageTable", () => {
     expect(out).toMatch(/Nov 12, 2026,? 03:10/);
     // A failing source is highlighted and shows it never succeeded.
     expect(out).toContain("Never");
-    expect(out).toMatch(
-      /<td role="cell" class="warn-text">(?:(?!<\/td>).)*>unavailable</,
-    );
+    expect(out).toContain('<td class="warn-text">Unavailable</td>');
     // A healthy heartbeat is not highlighted.
-    expect(out).toMatch(/>Analytics retention<\/div><\/td><td role="cell"><span/);
+    expect(out).toContain("<td>Analytics retention</td><td>OK</td>");
+    // Problems come first, whatever order the sources arrive in.
+    expect(out).toMatch(/aria-sort="descending"[^>]*><button[^>]*>Status/);
+    expect(out.indexOf("Token lacks billing read.")).toBeLessThan(out.indexOf("Deleted 3 expired daily rows."));
   });
 });
 
-// ADR 0001 Option B: OpenLattice3D's subset renders where it applies; the rest stays N/A.
-describe("OpenLattice3D panels", () => {
-  const now = new Date("2026-11-13T12:00:00Z");
-  const load = (app: string) => {
-    const range = { app, from: "2026-11-01", to: "2026-11-13" };
-    return {
-      basic: demoStats({ ...range, level: "basic" }, now),
-      optional: demoStats({ ...range, level: "optional" }, now),
-    };
+const now = new Date("2026-11-13T12:00:00Z");
+const load = (app: string, from = "2026-11-01"): Loaded => {
+  const range = { app, from, to: "2026-11-13" };
+  return {
+    basic: demoStats({ ...range, level: "basic" }, now),
+    optional: demoStats({ ...range, level: "optional" }, now),
   };
-  /** Titles of panels collapsed to an N/A row. */
-  const naPanels = (out: string) =>
-    [
-      ...out.matchAll(
-        /class="panel panel-na[^"]*"><div class="panel-heading"><h[23]>([^<]+)</g,
-      ),
-    ].map((m) => m[1]);
-  /** N/A rows inside a panel, as "title: owners". */
-  const naRows = (out: string) =>
-    [
-      ...out.matchAll(
-        /class="panel-foot inline na-row"><span class="muted small">([^<]+)<\/span><span class="panel-meta"><strong class="na">N\/A<\/strong> · ([^<]+)</g,
-      ),
-    ].map((m) => `${m[1]}: ${m[2]}`);
+};
+const APPS = Object.keys(APP_NAMES) as BuiltinApp[];
+/** The first table of a page: its headings, and the cells of each row by app name. */
+function comparison(out: string) {
+  const text = (cell: string) => cell.split(/<[^>]+>/).join(""),
+    table = out.slice(out.indexOf("<table>"), out.indexOf("</table>")),
+    cells = (row: string) => [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/g)].map((m) => text(m[1]!)),
+    [head, ...rows] = [...table.matchAll(/<tr>(.*?)<\/tr>/g)].map((m) => cells(m[1]!));
+  return {
+    columns: head!,
+    order: rows.map((r) => r[0]!),
+    of: (app: BuiltinApp, column: string) => rows.find((r) => r[0] === APP_NAMES[app])![head!.indexOf(column)],
+  };
+}
+/** The titles of a page's panels. */
+const panels = (out: string) => [...out.matchAll(/<h2[^>]*>([^<]+)</g)].map((m) => m[1]);
+/** The key figures of one app's page, as label: value. */
+const figures = (out: string) =>
+  Object.fromEntries(
+    [...out.matchAll(/class="an-metric-label">([^<]+)<\/span><strong class="an-metric-value">([^<]+)</g)].map((m) => [m[1], m[2]]),
+  );
 
-  it("shows feature categories and lattice cell counts for OpenLattice3D", () => {
-    const out = html(<Usage data={load("openlattice3d")} app="openlattice3d" />);
-    expect(naPanels(out)).toEqual(["Cloud growth", "Top CAD operations", "Simulation workflow"]);
-    expect(naRows(out)).toEqual(["Parts per saved model: OpenZCAD and OpenFEA only"]);
-    expect(out).toContain("Unit cells per generated lattice");
-    expect(out).toContain("≥100k");
-    expect(out).toContain("Edit, Mesh, Solve: not sent by OpenLattice3D.");
-  });
-  it("shows the lattice cell count as an N/A row for the other apps", () => {
-    for (const app of ["openzcad", "openfea"]) {
-      const out = html(<Usage data={load(app)} app={app} />);
-      expect(naRows(out)).toEqual(["Unit cells per generated lattice: OpenLattice3D only"]);
-      expect(out).not.toContain("not sent by");
+describe("all apps", () => {
+  const pages = {
+    Usage: (props: { onApp?: (id: string) => void }) => <Usage data={load("all")} app="all" {...props} />,
+    Performance: (props: { onApp?: (id: string) => void }) => <Performance data={load("all")} app="all" {...props} />,
+    Storage: (props: { onApp?: (id: string) => void }) => <Storage data={load("all")} app="all" {...props} />,
+  };
+  it("starts every page with a table of one row per app", () => {
+    for (const page of Object.values(pages)) {
+      const out = html(page({}));
+      expect([...comparison(out).order].sort()).toEqual(Object.values(APP_NAMES).sort());
+      // Nothing comes before it but the level of its figures.
+      expect(out.indexOf("<section")).toBe(out.indexOf('<section class="panel pd-compare"'));
+      expect(out).not.toContain("N/A");
     }
-    const all = html(<Usage data={load("all")} app="all" />);
-    expect(naRows(all)).toEqual([]);
-    expect(all).toContain("Unit cells per generated lattice");
-    expect(all).toContain("Parts per saved model");
   });
-  it("lists OpenLattice3D diagnostics on Issues, not cloud or solver rows", () => {
-    const out = html(<Issues data={load("openlattice3d")} app="openlattice3d" demo />);
-    expect(naPanels(out)).toEqual(["Cloud request failures"]);
-    expect(out).toMatch(/OpenLattice3D \d/);
-    expect(out).toContain("Out of memory");
-    expect(out).not.toContain(">Mesh<");
-    // Timing moved to Performance.
-    expect(out).not.toContain("Slow operations");
+  it("opens an app from its row only where the page can do so", () => {
+    for (const page of Object.values(pages)) {
+      expect(html(page({ onApp: () => {} }))).toContain('<button type="button">OpenZCAD Stable</button>');
+      expect(html(page({}))).not.toContain('<button type="button">OpenZCAD Stable</button>');
+    }
   });
-  it("shows OpenLattice3D export timing on Performance, not cloud or solver rows", () => {
-    const out = html(<SlowOperations data={load("openlattice3d")} app="openlattice3d" />);
-    expect(out).toContain("<span>Exports</span>");
-    for (const row of ["Cloud saves", "Meshing · OpenFEA", "Solving · OpenFEA"])
-      expect(out).not.toContain(`<span>${row}</span>`);
+  it("keeps OpenZCAD Beta and Stable apart, each with the figures of its own page", () => {
+    const usage = comparison(html(pages.Usage({}))),
+      performance = comparison(html(pages.Performance({}))),
+      storage = comparison(html(pages.Storage({})));
+    for (const app of ["openzcad", "openzcad-stable"] as const) {
+      const used = figures(html(<Usage data={load(app)} app={app} />)),
+        served = figures(html(<Performance data={load(app)} app={app} />)),
+        stored = figures(html(<Storage data={load(app)} app={app} />));
+      expect(usage.of(app, "Exports")).toBe(used["Exports completed"]);
+      for (const column of ["Workspaces opened", "All cloud accounts", "Cloud projects"])
+        expect(usage.of(app, column)).toBe(used[column]);
+      for (const column of ["API requests", "Error rate", "Under 100 ms", "1 s or more"])
+        expect(performance.of(app, column)).toBe(served[column]);
+      for (const column of ["Stored in the cloud", "Cloud projects"]) expect(storage.of(app, column)).toBe(stored[column]);
+    }
+    for (const column of ["Workspaces opened", "All cloud accounts", "Cloud projects"])
+      expect(usage.of("openzcad", column)).not.toBe(usage.of("openzcad-stable", column));
+    expect(storage.of("openzcad", "Stored in the cloud")).not.toBe(storage.of("openzcad-stable", "Stored in the cloud"));
+  });
+  it("shows a dash where an app has no such figure, and zero where it has none yet", () => {
+    const data = load("all"),
+      quiet = { ...data, optional: { ...data.optional, rows: data.optional.rows.filter((r) => r.event !== "solver_completed") } };
+    const table = comparison(html(<Usage data={quiet} app="all" />));
+    expect(APPS.map((app) => table.of(app, "Solver runs"))).toEqual(["—", "—", "0", "—"]);
+    expect(APPS.map((app) => table.of(app, "Lattices") === "—")).toEqual([true, true, true, false]);
+    expect(APPS.map((app) => table.of(app, "All cloud accounts") === "—")).toEqual([false, false, true, true]);
+    const storage = comparison(html(pages.Storage({})));
+    expect(APPS.map((app) => storage.of(app, "Uploads") === "—")).toEqual([false, false, false, true]);
+    expect(APPS.map((app) => storage.of(app, "Saves") === "—")).toEqual([false, false, false, false]);
+  });
+  it("sorts by the column in the address, apps without the figure last", () => {
+    const order = (search: string, page: ReactElement) => {
+      at(search);
+      return comparison(html(page)).order;
+    };
+    // Most used first, unless asked otherwise.
+    expect(order("", pages.Usage({}))).toEqual(["OpenZCAD Stable", "OpenZCAD Beta", "OpenFEA", "OpenLattice3D"]);
+    expect(order("?sort=app.asc", pages.Usage({}))).toEqual(["OpenFEA", "OpenLattice3D", "OpenZCAD Beta", "OpenZCAD Stable"]);
+    expect(order("?sort=accounts.asc", pages.Usage({})).slice(0, 2)).toEqual(["OpenZCAD Beta", "OpenZCAD Stable"]);
+    expect(order("?sort=accounts.desc", pages.Usage({})).slice(0, 2)).toEqual(["OpenZCAD Stable", "OpenZCAD Beta"]);
+    expect(order("?sort=lattices.asc", pages.Usage({}))[0]).toBe("OpenLattice3D");
+    expect(order("?sort=errors.desc", pages.Performance({}))[0]).toBe("OpenZCAD Beta");
+    expect(order("?sort=slow.desc", pages.Performance({}))[0]).toBe("OpenFEA");
+    expect(order("?sort=uploads.asc", pages.Storage({})).at(-1)).toBe("OpenLattice3D");
+    // A column of another page is not one of this table.
+    expect(order("?sort=stored.asc", pages.Usage({}))[0]).toBe("OpenZCAD Stable");
+  });
+  it("says which column is sorted, on real buttons", () => {
+    at("?sort=slow.asc");
+    const out = html(pages.Performance({}));
+    expect(out).toMatch(/aria-sort="ascending"[^>]*><button type="button"[^>]*>1 s or more</);
+    // The table of slow operations keeps its own order.
+    expect(out.match(/aria-sort=/g)).toHaveLength(2);
+  });
+  it("charts one measure with a line per app that has it", () => {
+    const lines = (search: string) => {
+      at(search);
+      return html(pages.Usage({})).match(/aria-label="[^"]* per day by app\. [^"]*"/)![0];
+    };
+    expect(lines("")).toContain("Workspaces opened per day by app");
+    for (const name of Object.values(APP_NAMES)) expect(lines("")).toContain(`${name} from`);
+    expect(lines("?metric=accounts")).toContain("All cloud accounts per day by app");
+    expect(lines("?metric=accounts")).not.toContain("OpenFEA from");
+  });
+  it("tells figures of everyone from those of people who opted in", () => {
+    const out = html(pages.Usage({}));
+    expect(out).toContain("All cloud accounts covers everyone with an account.");
+    expect(out).toContain("Detailed · opted-in");
+    const performance = html(pages.Performance({}));
+    expect(performance.indexOf("Basic · all visitors")).toBeLessThan(performance.indexOf("<table>"));
+    expect(performance.indexOf("Detailed · opted-in")).toBeGreaterThan(performance.indexOf("Slow operations"));
+  });
+  it("leaves out the trend and the chart of a single day", () => {
+    const data = load("all", "2026-11-13"),
+      out = html(<Performance data={data} app="all" />);
+    expect(comparison(out).columns).not.toContain("Trend");
+    expect(out).not.toContain("Per day");
+    expect(comparison(html(pages.Performance({}))).columns).toContain("Trend");
+  });
+  it("tells a range without errors from one without requests", () => {
+    const only = (app: string, keep: (event: string) => boolean) => {
+        const data = load(app);
+        return html(<Performance data={{ ...data, basic: { ...data.basic, rows: data.basic.rows.filter((r) => keep(r.event)) } }} app={app} />);
+      },
+      quiet = (event: string) => event !== "api_error";
+    at("?metric=errors");
+    for (const app of ["all", "openfea"]) {
+      expect(only(app, quiet)).toContain("No server errors in this range.");
+      expect(only(app, () => false)).toContain("No requests in this range.");
+      expect(only(app, () => true)).not.toMatch(/No (server errors|requests) in this range/);
+    }
+  });
+});
+
+// ADR 0001 Option B: OpenLattice3D sends a subset. A page has only what its app sends.
+describe("one app", () => {
+  const nothingMissing = (out: string) => {
+    for (const text of ["N/A", "only</span>", "panel-na", "not sent by"]) expect(out).not.toContain(text);
+    expect(out).not.toContain("pd-compare");
+  };
+  it("shows on Usage only what the app sends", () => {
+    const usage = (app: string) => {
+      const out = html(<Usage data={load(app)} app={app} />);
+      nothingMissing(out);
+      return { panels: panels(out), figures: Object.keys(figures(out)) };
+    };
+    for (const app of ["openzcad", "openzcad-stable"])
+      expect(usage(app)).toEqual({
+        panels: ["Account activity", "Parts per saved model", "Top CAD operations", "What people work on"],
+        figures: [
+          "All cloud accounts",
+          "Signed-in accounts",
+          "Workspace sessions",
+          "Opted-in accounts",
+          "Cloud projects",
+          "Workspaces opened",
+          "Exports completed",
+        ],
+      });
+    expect(usage("openfea")).toEqual({
+      panels: ["Simulation workflow", "What people work on", "Parts per saved model"],
+      figures: ["Workspaces opened", "Solver runs completed", "Exports completed", "Features used"],
+    });
+    expect(usage("openlattice3d")).toEqual({
+      panels: ["What people work on", "Unit cells per generated lattice"],
+      figures: ["Workspaces opened", "Lattices generated", "Exports completed"],
+    });
+  });
+  it("lists only the kinds of work an app can send", () => {
+    const out = html(<Usage data={load("openlattice3d")} app="openlattice3d" />);
+    expect(out).toContain('<span class="rank-label">Create</span>');
+    for (const kind of ["Edit", "Mesh", "Solve"]) expect(out).not.toContain(`<span class="rank-label">${kind}</span>`);
+    expect(out).toContain("≥100k");
+  });
+  it("shows on Performance only the operations an app times", () => {
+    const operations = (app: string) => {
+      const out = html(<SlowOperations data={load(app)} app={app} />);
+      return ["Cloud saves", "Exports", "Meshing", "Solving", "In-app operations"].filter((name) => out.includes(`<td>${name}</td>`));
+    };
+    expect(operations("openlattice3d")).toEqual(["Exports", "In-app operations"]);
+    expect(operations("openzcad")).toEqual(["Cloud saves", "Exports", "In-app operations"]);
+    expect(operations("openfea")).toEqual(["Cloud saves", "Exports", "Meshing", "Solving", "In-app operations"]);
     const page = html(<Performance data={load("openlattice3d")} app="openlattice3d" />);
+    nothingMissing(page);
     expect(page).toContain("Slow operations");
-    expect(page).toContain("API response time by app");
-    expect(page).not.toContain(">OpenZCAD<");
+    expect(page).not.toContain("OpenZCAD");
   });
-  it("shows OpenLattice3D saved project sizes on Storage, with transfers N/A", () => {
-    const out = html(<Storage data={load("openlattice3d")} app="openlattice3d" />);
-    expect(naPanels(out)).toEqual(["Project sizes", "Snapshot history"]);
-    expect(naRows(out)).toEqual([
-      "Uploads, downloads and cloud saves: OpenZCAD and OpenFEA only",
-    ]);
-    expect(out).toContain("<span>Saved projects</span>");
-    expect(out).not.toContain("<span>Uploads</span>");
+  it("shows on Storage what is kept in the cloud, or the sizes that were saved", () => {
+    const storage = (app: string) => {
+      const out = html(<Storage data={load(app)} app={app} />);
+      nothingMissing(out);
+      return { panels: panels(out), figures: Object.keys(figures(out)), history: out.includes("Every daily snapshot") };
+    };
+    for (const app of ["openzcad", "openzcad-stable"])
+      expect(storage(app)).toEqual({
+        panels: ["Cloud project sizes", "Size of saves and transfers"],
+        figures: ["Stored in the cloud", "Project data", "Cloud projects", "Opted-in accounts", "Saved revisions"],
+        history: true,
+      });
+    expect(storage("openfea")).toEqual({
+      panels: ["Size of saves and transfers"],
+      figures: ["Projects saved", "Uploads", "Downloads"],
+      history: false,
+    });
+    expect(storage("openlattice3d")).toEqual({
+      panels: ["Size of saved projects"],
+      figures: ["Projects saved"],
+      history: false,
+    });
+  });
+  it("charts the figure in the address, else the first one", () => {
+    const pressed = (search: string) => {
+      at(search);
+      return html(<Usage data={load("openzcad")} app="openzcad" />).match(/aria-pressed="true"[^>]*><span class="an-metric-label">([^<]+)/)![1];
+    };
+    expect(pressed("")).toBe("All cloud accounts");
+    expect(pressed("?metric=opened")).toBe("Workspaces opened");
+    // Lattices are not a figure of OpenZCAD.
+    expect(pressed("?metric=lattices")).toBe("All cloud accounts");
+  });
+  it("shows figures without a chart for a single day", () => {
+    const out = html(<Performance data={load("openfea", "2026-11-13")} app="openfea" />);
+    expect(Object.keys(figures(out))).toHaveLength(4);
+    expect(out).not.toContain("aria-pressed");
+    expect(out).not.toContain("an-chart");
+  });
+  it("never counts another app's rows, even when they are loaded", () => {
+    const own = html(<Usage data={load("openzcad-stable")} app="openzcad-stable" />);
+    expect(html(<Usage data={load("all")} app="openzcad-stable" />)).toBe(own);
+    expect(html(<Storage data={load("all")} app="openzcad" />)).toBe(html(<Storage data={load("openzcad")} app="openzcad" />));
+    expect(html(<SlowOperations data={load("all")} app="openzcad" />)).toBe(
+      html(<SlowOperations data={load("openzcad")} app="openzcad" />),
+    );
   });
 });
 
-describe("Monitoring pages", () => {
-  const now = new Date("2026-11-15T12:00:00Z");
-  const load = (app: string) => ({
-    basic: demoStats({ app, from: "2026-11-01", to: "2026-11-14", level: "basic" }, now),
-    optional: demoStats({ app, from: "2026-11-01", to: "2026-11-14", level: "optional" }, now),
+describe("accounts of OpenZCAD", () => {
+  it("keeps all accounts apart from opted-in accounts, each under its level", () => {
+    const { basic, optional } = load("openzcad-stable"),
+      out = html(<Usage app="openzcad-stable" data={{ basic, optional }} />);
+    // The figures come before the chart that they drive.
+    const [everyone, optedIn] = out.slice(0, out.indexOf("<figure")).split("Detailed · opted-in");
+    expect(everyone).toContain("Basic · all visitors");
+    for (const name of ["All cloud accounts", "Signed-in accounts", "Workspace sessions"]) {
+      expect(everyone).toContain(name);
+      expect(optedIn).not.toContain(name);
+    }
+    for (const name of ["Opted-in accounts", "Cloud projects", "Workspaces opened"]) {
+      expect(optedIn).toContain(name);
+      expect(everyone).not.toContain(name);
+    }
+    const last = basic.adoption!.at(-1)!;
+    expect(figures(out)["All cloud accounts"]).toBe(String(last.accounts));
+    expect(figures(out)["Opted-in accounts"]).toBe(String(optional.census[0]!.accounts));
   });
-  it("shows one health card per app in scope on Home", () => {
-    const all = html(<Home data={load("all")} app="all" navigate={() => {}} />);
-    expect(all.match(/class="health-card /g)).toHaveLength(3);
-    expect(all).toContain("Needs attention");
+  it("tells sessions that were never sent from a count of zero", () => {
+    const { basic, optional } = load("openzcad"),
+      out = html(<Usage app="openzcad" data={{ basic: { ...basic, rows: [] }, optional }} />);
+    expect(figures(out)["Workspace sessions"]).toBe("—");
+    expect(out).toContain("No app starts received");
+  });
+  it("says that no snapshot arrived instead of showing zero", () => {
+    const { basic, optional } = load("openzcad"),
+      data = { basic: { ...basic, adoption: [] }, optional: { ...optional, census: [] } },
+      usage = html(<Usage app="openzcad" data={data} />),
+      storage = html(<Storage app="openzcad" data={data} />);
+    expect(figures(usage)).toMatchObject({ "All cloud accounts": "—", "Opted-in accounts": "—", "Cloud projects": "—" });
+    expect(usage).toContain("No snapshot received");
+    expect(panels(usage)).not.toContain("Account activity");
+    expect(figures(storage)).toMatchObject({ "Stored in the cloud": "—", "Saved revisions": "—" });
+    expect(storage).toContain("No snapshot received in this range.");
+    // The other release has snapshots, and they are not shown for this one.
+    const both = load("all"),
+      stableOnly = { ...both.optional, census: both.optional.census.filter((r) => r.app === "openzcad-stable") };
+    expect(figures(html(<Storage app="openzcad" data={{ ...both, optional: stableOnly }} />))["Stored in the cloud"]).toBe("—");
+  });
+  it("passes on a pending migration of account activity", () => {
+    const { basic, optional } = load("openzcad"),
+      census = optional.census.map(({ active7d: _a, active30d: _b, idle90d: _c, ...row }) => row),
+      out = html(
+        <Usage app="openzcad" data={{ basic, optional: { ...optional, census, pendingMigrations: ["0005_census_activity.sql"] } }} />,
+      );
+    expect(out).toContain("Glimpse migration 0005 not applied");
+  });
+});
+
+describe("Home without the app registry", () => {
+  it("shows the health of each app in scope, the worst first", () => {
+    const { basic, optional } = load("all"),
+      failing = basic.rows.map((r) => (r.app === "openzcad-stable" && r.event === "api_error" ? { ...r, count: r.count * 50 } : r)),
+      out = html(<Home data={{ basic: { ...basic, rows: failing }, optional }} app="all" navigate={() => {}} />);
+    expect(comparison(out).order).toEqual(["OpenZCAD Stable", "OpenZCAD Beta", "OpenFEA", "OpenLattice3D"]);
+    expect(comparison(out).of("openzcad-stable", "Health")).toBe("Failing");
+    expect(comparison(out).of("openzcad", "Health")).toBe("Healthy");
+    expect(out).toContain("Needs attention");
     const one = html(<Home data={load("openfea")} app="openfea" navigate={() => {}} />);
-    expect(one.match(/class="health-card /g)).toHaveLength(1);
-    expect(one).toContain("OpenFEA");
-    // Cloud totals belong to OpenZCAD.
-    expect(one).toMatch(/Cloud accounts<\/dt><dd>N\/A/);
-    expect(one).toContain("Diagnostics*");
-    expect(one).toContain("*opted-in users");
+    expect(comparison(one).order).toEqual(["OpenFEA"]);
   });
-  it("lists connected sources with their latest data and planned ones as planned", () => {
-    const out = html(<Sources data={load("all")} navigate={() => {}} />);
-    expect(out).toContain("OpenZCAD analytics");
-    expect(out).toContain("Receiving");
-    expect(out).toContain("Cloudflare Workers Issues");
-    expect(out.match(/source-state planned/g)!.length).toBeGreaterThanOrEqual(5);
+  it("names the app of an issue for both OpenZCAD apps, and none for other apps", () => {
+    const issue = (app: string) => ({
+      id: `github:${app}`,
+      app,
+      title: "TypeError",
+      severity: "critical",
+      status: "open",
+      category: "error",
+      service: "",
+      occurrences: 3,
+      last_seen: new Date().toISOString(),
+    });
+    const list = { issues: ["openzcad", "openzcad-stable", "docs"].map(issue) } as unknown as Parameters<typeof issueAttention>[0];
+    expect(issueAttention(list).map((i) => i.app)).toEqual(["openzcad", "openzcad-stable", undefined]);
+    expect(issueAttention(null)).toEqual([]);
   });
-});
-
-it("shows stable adoption counts separately from opted-in workspace opens", () => {
-  const range = { app: "openzcad", channel: "stable", from: "2026-11-18", to: "2026-11-18" } as const;
-  const now = new Date("2026-11-18T14:00:00Z");
-  const basic = demoStats({ ...range, level: "basic" }, now);
-  const optional = demoStats({ ...range, level: "optional" }, now);
-  const out = html(<Usage app="openzcad" data={{ basic, optional }} />);
-  expect(out).toContain("Total cloud accounts");
-  expect(out).toContain("Stable · Snapshot");
-  expect(out).toContain("Web sign-in sessions");
-  expect(out).toContain("Workspace sessions");
-  expect(out).toContain("Opted-in cloud accounts");
-  expect(out).toContain("Workspaces opened");
-  const withoutEvents = { ...basic, rows: [] };
-  const empty = html(<Usage app="openzcad" data={{ basic: withoutEvents, optional }} />);
-  expect(empty).toContain('Workspace sessions</span><strong class="tile-value">—</strong>');
-  expect(empty).toContain("No app starts received in this range");
 });
 
 describe("DailySpend", () => {
@@ -405,5 +685,22 @@ describe("DailySpend", () => {
     expect(out).toContain("min-height:5px");
     // The day readout appears only while pointing at a column.
     expect(out).not.toContain("cf-spend-tip");
+  });
+
+  it("keeps the place of a day without billing, and its cells apart from zero", () => {
+    const out = html(<DailySpend currency="USD" from="2026-01-01" to="2026-01-04" charges={[charge("2026-01-01", "D1", 1e6), charge("2026-01-03", "R2", 2e6)]} />);
+    expect(out.match(/class="cf-spend-col"/g)).toHaveLength(4);
+    expect(out.match(/class="cf-spend-stack"/g)).toHaveLength(2);
+    // January 1 had billing but none for R2; January 2 had none at all.
+    expect(out).toContain('<td class="numeric">$0.00</td><td class="numeric">$1.00</td><td class="numeric">$1.00</td>');
+    expect(out).toContain('<td class="numeric">—</td><td class="numeric">—</td><td class="numeric">—</td>');
+  });
+
+  it("keeps a product's colour when others are filtered out, and puts the smallest together", () => {
+    const products = ["A", "B", "C", "D", "E", "F", "G", "H"],
+      out = html(<DailySpend currency="USD" products={products} charges={[charge("2026-01-01", "B", 1e6), charge("2026-01-01", "G", 1e6), charge("2026-01-01", "H", 1e6)]} />);
+    expect(out).toContain('<span class="swatch cf-series-1"></span>B');
+    expect(out).toContain('<span class="swatch cf-series-6"></span>Other products');
+    expect(out).toContain('<td class="numeric">$1.00</td><td class="numeric">$2.00</td><td class="numeric">$3.00</td>');
   });
 });

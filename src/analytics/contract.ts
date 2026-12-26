@@ -78,7 +78,7 @@ export interface AppConfig {
   color: Color;
   collecting: boolean;
   detailed: boolean;
-  /** OpenZCAD, OpenFEA, OpenLattice3D: also have service-binding data; cannot be deleted. */
+  /** BUILTIN_APPS in ../contract.ts: these also have service-binding data and cannot be deleted. */
   builtin: boolean;
   createdAt: string;
   /** ISO time of the most recent visit activity, or null when none was ever received. */
@@ -128,9 +128,20 @@ export const BASIC_DIMENSIONS = [
 export const DETAILED_DIMENSIONS = ["language", "screen", "version", "region"] as const;
 export const DIMENSIONS = [...BASIC_DIMENSIONS, ...DETAILED_DIMENSIONS] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
-export type Filter = { dim: Dimension; value: string };
+/**
+ * One condition on visits: the dimension has any of `values`, or with `not` none of them. A
+ * dimension appears in at most one filter, and different dimensions are combined with "and".
+ *
+ * `page` and `event` ask what happened during a visit: "is" selects visits with such a pageview
+ * or event and counts only those; "is not" selects visits without any. Elsewhere "is not" keeps
+ * visits whose value is unknown, except for opted-in dimensions, which say nothing about a visit
+ * that did not opt in.
+ */
+export type Filter = { dim: Dimension; values: string[]; not?: true };
 export const MAX_FILTERS = 8;
 export const MAX_FILTER_VALUE = 300;
+/** Over all filters together, so that a query stays within D1's limit of 100 parameters. */
+export const MAX_FILTER_VALUES = 30;
 
 export interface Query {
   app: string;
@@ -138,19 +149,42 @@ export interface Query {
   to: string;
   filters: Filter[];
 }
-/** `f=country:DE`, repeatable. The first colon separates the dimension from the value. */
-export const filterParam = (f: Filter) => `${f.dim}:${f.value}`;
-export function parseFilter(raw: string): Filter | null {
+/**
+ * `f=country:DE`, one per value: `f=country:DE&f=country:FR` is any of the two and
+ * `f=country!:DE` is anything but. The first colon separates the dimension from the value.
+ */
+export const filterParams = (f: Filter) => f.values.map((value) => `${f.dim}${f.not ? "!" : ""}:${value}`);
+type Condition = { dim: Dimension; value: string; not: boolean };
+export function parseCondition(raw: string): Condition | null {
   const at = raw.indexOf(":"),
-    dim = raw.slice(0, at),
+    not = raw[at - 1] === "!",
+    dim = raw.slice(0, not ? at - 1 : at),
     value = raw.slice(at + 1);
   return at > 0 && (DIMENSIONS as readonly string[]).includes(dim) && value && value.length <= MAX_FILTER_VALUE
-    ? { dim: dim as Dimension, value }
+    ? { dim: dim as Dimension, value, not }
     : null;
+}
+/**
+ * Filters from `f` values. What cannot be used is counted in `dropped`: anything malformed or
+ * surplus, a value given twice, and a condition that contradicts the first one of its dimension.
+ */
+export function parseFilters(raw: string[]): { filters: Filter[]; dropped: number } {
+  const filters: Filter[] = [];
+  let total = 0;
+  for (const text of raw) {
+    const c = parseCondition(text);
+    if (!c || total >= MAX_FILTER_VALUES) continue;
+    const same = filters.find((f) => f.dim === c.dim);
+    if (same ? !!same.not !== c.not || same.values.includes(c.value) : filters.length >= MAX_FILTERS) continue;
+    if (same) same.values.push(c.value);
+    else filters.push({ dim: c.dim, values: [c.value], ...(c.not ? { not: true as const } : {}) });
+    total++;
+  }
+  return { filters, dropped: raw.length - total };
 }
 export function queryParams(q: Query): URLSearchParams {
   const params = new URLSearchParams({ app: q.app, from: q.from, to: q.to });
-  for (const f of q.filters) params.append("f", filterParam(f));
+  for (const f of q.filters) for (const value of filterParams(f)) params.append("f", value);
   return params;
 }
 /** Parses app, from, to and f; null when anything is invalid or not in `extra`. */
@@ -161,7 +195,7 @@ export function parseQuery(params: URLSearchParams, extra: readonly string[] = [
   const app = params.get("app") ?? "all",
     to = params.get("to") ?? isoDay(today),
     from = params.get("from") ?? isoDay(new Date(today.getTime() - 29 * DAY)),
-    filters = params.getAll("f").map(parseFilter);
+    { filters, dropped } = parseFilters(params.getAll("f"));
   if (
     !APP_ID.test(app) ||
     !validDay(from) ||
@@ -169,12 +203,10 @@ export function parseQuery(params: URLSearchParams, extra: readonly string[] = [
     from > to ||
     to > isoDay(today) ||
     (Date.parse(to) - Date.parse(from)) / DAY + 1 > MAX_RANGE_DAYS ||
-    filters.length > MAX_FILTERS ||
-    filters.some((f) => f === null) ||
-    new Set(filters.map((f) => f!.dim)).size !== filters.length
+    dropped
   )
     return null;
-  return { app, from, to, filters: filters as Filter[] };
+  return { app, from, to, filters };
 }
 /**
  * The equally long earlier period that `q` is compared with:

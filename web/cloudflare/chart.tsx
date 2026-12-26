@@ -1,126 +1,183 @@
-import { useState } from "react";
-import type { CloudflareData } from "../../src/cloudflare/model";
-import { useEscape } from "../charts";
-import { formatDay, formatMoney } from "./format";
-import { CfTable, Cell, Row } from "./table";
+import { useRef, useState, type CSSProperties } from "react";
+import { DAY, isoDay, type CloudflareData } from "../../src/cloudflare/model";
+import { scale } from "../analytics/TrendChart";
+import { useEscape, useHeldReadout } from "../charts";
+import { productOptions } from "./filters";
+import { formatAxisMoney, formatDay, formatMoney } from "./format";
+import { LocalTable } from "./table";
 
-/** Series colours are token-based classes in cloudflare.css (cf-series-0…6). */
-const SERIES = 7;
-const series = (i: number) => `cf-series-${i % SERIES}`;
+/** Series colours are token-based classes in cloudflare.css (cf-series-0…6), never used twice. */
+const SERIES = 7,
+  OTHER = "Other products";
 
+type Day = { day: string; costs: Map<string, number> | undefined };
+const sum = (costs: Day["costs"], value = (cost: number) => cost) => [...(costs?.values() ?? [])].reduce((n, c) => n + value(c), 0);
+const positive = (cost: number) => Math.max(0, cost);
+
+/** Daily costs stacked by product. Days without billing keep their place, so a gap shows as one. */
 export function DailySpend({
   charges,
   currency,
+  products = productOptions({ charges }),
+  from,
+  to,
+  empty = "No billing received for these dates.",
+  note,
 }: {
   charges: CloudflareData["charges"];
   currency: string;
+  /** Every product there is, in a fixed order: a product keeps its colour when others are filtered out. */
+  products?: string[];
+  from?: string;
+  to?: string;
+  empty?: string;
+  /** What kind of numbers these are, beside the key. */
+  note?: string;
 }) {
-  const [hover, setHover] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null),
+    plot = useRef<HTMLDivElement>(null);
   useEscape(hover !== null, () => setHover(null));
-  const families = [...new Set(charges.map((c) => c.family))].sort();
-  const daily = new Map<string, Map<string, number>>();
+  useHeldReadout(hover !== null, plot, () => setHover(null));
+  if (!charges.length) return <p className="empty">{empty}</p>;
+
+  const own = products.length > SERIES ? products.slice(0, SERIES - 1) : products,
+    nameOf = (family: string) => (own.includes(family) ? family : OTHER),
+    daily = new Map<string, Map<string, number>>();
   for (const c of charges) {
     const day = c.start.slice(0, 10),
-      values = daily.get(day) ?? new Map<string, number>();
-    values.set(c.family, (values.get(c.family) ?? 0) + c.cost);
-    daily.set(day, values);
+      costs = daily.get(day) ?? new Map<string, number>(),
+      name = nameOf(c.family);
+    costs.set(name, (costs.get(name) ?? 0) + c.cost);
+    daily.set(day, costs);
   }
-  const rows = [...daily].sort(([a], [b]) => a.localeCompare(b));
-  // Scale to the busiest day; an all-zero range keeps a positive divisor.
-  const max =
-    Math.max(
-      0,
-      ...rows.map(([, v]) =>
-        [...v.values()].reduce((a, b) => a + Math.max(0, b), 0),
-      ),
-    ) || 1;
-  if (!rows.length)
-    return <p className="empty">No billing data received for these dates.</p>;
+  const billed = [...daily.keys()].sort(),
+    days: Day[] = [];
+  for (let t = Date.parse(from ?? billed[0]!); t <= Date.parse(to ?? billed.at(-1)!); t += DAY) {
+    const day = isoDay(new Date(t));
+    days.push({ day, costs: daily.get(day) });
+  }
+  // Products that cost nothing here are left out of the key and the table.
+  const series = [...own, OTHER]
+      .map((name, i) => ({ name, color: `cf-series-${i}` }))
+      .filter(({ name }) => [...daily.values()].some((costs) => costs.get(name))),
+    { top, ticks } = scale(days.map((d) => sum(d.costs, positive) / 1e6), false),
+    labels = ticks.map((t) => formatAxisMoney(t, ticks[1]!, currency));
   return (
     <>
       <div
         className="cf-spend"
         role="img"
         aria-label="Daily costs stacked by product. Exact values and corrections are in the data table below."
+        style={{ "--gutter": `${Math.max(...labels.map((l) => l.length))}ch` } as CSSProperties}
       >
-        <div
-          className="cf-spend-plot"
-          aria-hidden="true"
-          // Long ranges drop the gaps so every day fits the plot width.
-          style={{ gap: rows.length > 62 ? 0 : rows.length > 31 ? 1 : 3 }}
-          onPointerLeave={() => setHover(null)}
-        >
-          {rows.map(([day, values]) => {
-            const sum = [...values.values()].reduce((a, b) => a + b, 0),
-              shown = families.filter((f) => (values.get(f) ?? 0) > 0).length;
-            return (
-              <div
-                className={hover === day ? "cf-spend-col is-hovered" : "cf-spend-col"}
-                key={day}
-                onPointerEnter={() => setHover(day)}
-              >
-                <div
-                  className="cf-spend-stack"
-                  style={{
-                    height: `${([...values.values()].reduce((a, b) => a + Math.max(0, b), 0) / max) * 100}%`,
-                    // Room for each charged product's 1px segment and the gaps between them.
-                    minHeight: Math.max(2, shown * 2 - 1),
-                  }}
-                >
-                  {families.map((family, i) => {
-                    const v = Math.max(0, values.get(family) ?? 0);
-                    return v ? (
-                      <i key={family} className={series(i)} style={{ flexGrow: v }} />
-                    ) : null;
-                  })}
+        <div className="cf-spend-frame">
+          {ticks.map((t, i) => (
+            <span key={t} className="cf-tick" aria-hidden="true" style={{ bottom: `${(t / top) * 100}%` }}>
+              {labels[i]}
+            </span>
+          ))}
+          <div
+            ref={plot}
+            className="cf-spend-plot"
+            aria-hidden="true"
+            // Long ranges drop the gaps so every day fits the plot width.
+            style={{ gap: days.length > 62 ? 0 : days.length > 31 ? 1 : 3 }}
+            // A readout opened by touch stays when the finger lifts.
+            onPointerLeave={(e) => e.pointerType !== "touch" && setHover(null)}
+          >
+            {days.map(({ day, costs }, i) => {
+              const shown = series.filter((s) => (costs?.get(s.name) ?? 0) > 0);
+              return (
+                <div className={hover === day ? "cf-spend-col is-hovered" : "cf-spend-col"} key={day} onPointerEnter={() => setHover(day)}>
+                  {shown.length > 0 && (
+                    <div
+                      className="cf-spend-stack"
+                      style={{
+                        height: `${(sum(costs, positive) / 1e6 / top) * 100}%`,
+                        // Room for each charged product's 1px segment and the gaps between them.
+                        minHeight: Math.max(2, shown.length * 2 - 1),
+                      }}
+                    >
+                      {shown.map((s) => (
+                        <i key={s.name} className={s.color} style={{ flexGrow: costs!.get(s.name) }} />
+                      ))}
+                    </div>
+                  )}
+                  {hover === day && (
+                    <div className={i < days.length / 2 ? "cf-spend-tip" : "cf-spend-tip before"}>
+                      <strong>{formatDay(day, false)}</strong>
+                      {costs ? (
+                        <dl>
+                          {series
+                            .filter((s) => costs.get(s.name))
+                            .map((s) => (
+                              <div key={s.name}>
+                                <dt>
+                                  <span className={`swatch ${s.color}`} />
+                                  {s.name}
+                                </dt>
+                                <dd>{formatMoney(costs.get(s.name)!, currency)}</dd>
+                              </div>
+                            ))}
+                          <div className="cf-total">
+                            <dt>Total</dt>
+                            <dd>{formatMoney(sum(costs), currency)}</dd>
+                          </div>
+                        </dl>
+                      ) : (
+                        "No billing received"
+                      )}
+                    </div>
+                  )}
                 </div>
-                {hover === day && (
-                  <span className="cf-spend-tip">
-                    <strong>{formatDay(day, false)}</strong>
-                    {formatMoney(sum, currency)}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
         <div className="x-labels" aria-hidden="true">
-          {[...new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1])].map((i) => (
-            <span key={i}>{formatDay(rows[i]![0], false)}</span>
+          {[...new Set([0, Math.floor((days.length - 1) / 2), days.length - 1])].map((i) => (
+            <span key={i}>{formatDay(days[i]!.day, false)}</span>
           ))}
         </div>
       </div>
-      <ul className="legend">
-        {families.map((family, i) => (
-          <li key={family}>
-            <span className={`swatch ${series(i)}`} />
-            {family}
-          </li>
-        ))}
-      </ul>
-      <details className="data-disclosure">
-        <summary>Data table · UTC</summary>
-        <CfTable
-          label="Daily Cloudflare cost data"
-          columns={[
-            { label: "Day" },
-            ...families.map((f) => ({ label: f, numeric: true })),
-          ]}
-        >
-          {rows.map(([day, v]) => (
-            <Row key={day}>
-              <Cell label="Day" kind="title" className="cf-nowrap">
-                {formatDay(day)}
-              </Cell>
-              {families.map((f) => (
-                <Cell label={f} numeric key={f}>
-                  {formatMoney(v.get(f) ?? 0, currency)}
-                </Cell>
-              ))}
-            </Row>
+      <div className="cf-spend-foot">
+        <ul className="legend">
+          {series.map((s) => (
+            <li key={s.name}>
+              <span className={`swatch ${s.color}`} />
+              {s.name}
+            </li>
           ))}
-        </CfTable>
-      </details>
+        </ul>
+        {note && <p className="panel-note">{note}</p>}
+        <details className="data-disclosure">
+          <summary>Data table · UTC</summary>
+          <LocalTable
+            label="Daily cost by product"
+            className="tall"
+            initial={{ key: "day", dir: "asc" }}
+            rows={days}
+            rowKey={(d) => d.day}
+            columns={[
+              { id: "day", label: "Day", by: (d) => d.day, cell: (d) => formatDay(d.day), className: () => "cf-nowrap" },
+              ...series.map(({ name }) => ({
+                id: name,
+                label: name,
+                numeric: true,
+                by: (d: Day) => d.costs && (d.costs.get(name) ?? 0),
+                cell: (d: Day) => (d.costs ? formatMoney(d.costs.get(name) ?? 0, currency) : "—"),
+              })),
+              {
+                id: "total",
+                label: "Total",
+                numeric: true,
+                by: (d) => d.costs && sum(d.costs),
+                cell: (d) => (d.costs ? formatMoney(sum(d.costs), currency) : "—"),
+              },
+            ]}
+          />
+        </details>
+      </div>
     </>
   );
 }

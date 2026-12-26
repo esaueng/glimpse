@@ -340,17 +340,21 @@ export function allocate(
   }
   return result;
 }
+/**
+ * The cost of a whole billing period at its pace so far. For a part of the account, `billed` is
+ * all of its charges: they say how many days are billed, also those on which the part cost nothing.
+ */
 export function forecast(
   charges: Charge[],
   period: { start: string; end: string },
   now = new Date(),
+  billed = charges,
 ): number | null {
-  const rows = charges.filter(
-    (c) => c.periodStart === period.start && c.end <= now.toISOString(),
-  );
-  const last = Math.max(0, ...rows.map((c) => Date.parse(c.end)));
+  const during = (c: Charge) => c.periodStart === period.start && c.end <= now.toISOString(),
+    rows = charges.filter(during);
+  const last = Math.max(0, ...billed.filter(during).map((c) => Date.parse(c.end)));
   const elapsed = (last - Date.parse(period.start)) / DAY;
-  if (elapsed < 3 || !rows.length) return null;
+  if (elapsed < 3) return null;
   return Math.round(
     (rows.reduce((sum, c) => sum + c.cost, 0) / elapsed) *
       ((Date.parse(period.end) - Date.parse(period.start)) / DAY),

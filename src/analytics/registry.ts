@@ -1,4 +1,6 @@
 // The app registry behind /api/apps. Apps are data: adding one needs no deployment.
+import { BUILTIN_APPS, isBuiltinApp } from "../contract";
+import { migrationPending, missingForApp } from "../migrations";
 import { writeBody } from "../sources/api";
 import { APP_ID, COLORS, RESERVED_APP_IDS, type AppConfig, type Color } from "./contract";
 import { MAX_HOSTS, normalizeHost } from "./hosts";
@@ -99,7 +101,7 @@ async function createApp(db: D1Database, body: Record<string, unknown>): Promise
   if (name === undefined) throw new Invalid("Enter a name.");
   if (hosts === undefined) throw new Invalid("Send a list of hostnames; it may be empty.");
   const { results } = await db.prepare("SELECT id, color FROM apps").all<{ id: string; color: string }>(),
-    ids = new Set([...RESERVED_APP_IDS, ...results.map((r) => r.id)]),
+    ids = new Set([...RESERVED_APP_IDS, ...BUILTIN_APPS, ...results.map((r) => r.id)]),
     used = new Set(results.map((r) => r.color)),
     chosen = color ?? COLORS.find((c) => !used.has(c)) ?? COLORS[results.length % COLORS.length]!,
     base = slug(name);
@@ -139,7 +141,10 @@ export async function appsApi(request: Request, db: D1Database): Promise<Respons
   try {
     if (!id) return json(await createApp(db, body), 201);
     const app = await getApp(db, id);
-    if (!app) return fail("App not found.", 404);
+    if (!app) {
+      const missing = await missingForApp(db, id);
+      return missing.length ? migrationPending(missing) : fail("App not found.", 404);
+    }
     const { action, ...rest } = body;
     if (action === "update") {
       await updateApp(db, id, fields(rest, ["name", "hosts", "color", "collecting", "detailed"]));
@@ -153,7 +158,8 @@ export async function appsApi(request: Request, db: D1Database): Promise<Respons
     if (action === "delete") {
       const { confirm, ...other } = rest;
       fields(other, []);
-      if (app.builtin) return fail(`${app.name} is built in and cannot be deleted. Turn off collection instead.`, 409);
+      // Also an app someone gave a built-in app's id before the migration that adds it.
+      if (app.builtin || isBuiltinApp(id)) return fail(`${app.name} is built in and cannot be deleted. Turn off collection instead.`, 409);
       if (confirm !== id) return fail(`Type ${id} to confirm.`, 400);
       await db.batch([
         db.prepare("DELETE FROM events WHERE app=?").bind(id),

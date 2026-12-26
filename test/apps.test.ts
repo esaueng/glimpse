@@ -4,6 +4,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { COLORS, SITE_KEY, type AppConfig } from "../src/analytics/contract";
 import { listApps } from "../src/analytics/registry";
+import { APP_NAMES, BUILTIN_APPS } from "../src/contract";
 import { applyMigrations } from "./d1-migrations";
 
 describe("app registry", () => {
@@ -62,17 +63,35 @@ describe("app registry", () => {
     expect((await call("/api/apps", { name: "X", hosts: [] }, { Origin: "https://evil.example" })).status).toBe(403);
     expect((await call("/api/apps", { name: "X", hosts: [] }, { "Content-Type": "text/plain" })).status).toBe(403);
     expect(await error("/api/apps", "{")).toBe("Invalid JSON");
-    expect(await apps()).toHaveLength(3);
+    expect(await apps()).toHaveLength(BUILTIN_APPS.length);
   });
 
-  it("starts with the three built-in apps, collecting nothing", async () => {
-    expect(await apps()).toEqual(
-      ["OpenFEA", "OpenLattice3D", "OpenZCAD"].map((name) =>
-        expect.objectContaining({ name, id: name.toLowerCase(), hosts: [], builtin: true, detailed: false, lastSeen: null, siteKey: expect.stringMatching(SITE_KEY) }),
+  it("starts with the built-in apps, OpenZCAD Beta and Stable apart, collecting nothing", async () => {
+    const start = await apps();
+    expect(start).toEqual(
+      (["openfea", "openlattice3d", "openzcad", "openzcad-stable"] as const).map((id) =>
+        expect.objectContaining({ id, name: APP_NAMES[id], hosts: [], builtin: true, detailed: false, lastSeen: null, siteKey: expect.stringMatching(SITE_KEY) }),
       ),
     );
-    expect(await error("/api/apps/openzcad", { action: "delete", confirm: "openzcad" }, 409)).toContain("cannot be deleted");
-    expect(await listApps(db as never)).toEqual(await apps());
+    expect(new Set(start.map((a) => a.siteKey)).size).toBe(4);
+    expect(new Set(start.map((a) => a.color)).size).toBe(4);
+    expect(await listApps(db as never)).toEqual(start);
+  });
+
+  it("changes the built-in apps like any other, but never deletes them", async () => {
+    for (const id of BUILTIN_APPS) {
+      expect(await error(`/api/apps/${id}`, { action: "delete", confirm: id }, 409)).toBe(`${APP_NAMES[id]} is built in and cannot be deleted. Turn off collection instead.`);
+      expect(await app(`/api/apps/${id}`, { action: "update", hosts: [`${id}.example.com`] })).toMatchObject({ id, hosts: [`${id}.example.com`], builtin: true });
+      expect(await app(`/api/apps/${id}`, { action: "update", hosts: [] })).toMatchObject({ hosts: [] });
+    }
+    // Before migration 0010 an app of that id can only have been added by hand.
+    await db.prepare("UPDATE apps SET builtin=0 WHERE id='openzcad-stable'").run();
+    await error("/api/apps/openzcad-stable", { action: "delete", confirm: "openzcad-stable" }, 409);
+    await db.prepare("UPDATE apps SET builtin=1 WHERE id='openzcad-stable'").run();
+    // Their ids are taken, so a new app of the same name is another app.
+    expect((await app("/api/apps", { name: "OpenZCAD Stable", hosts: [] }, 201)).id).toBe("openzcad-stable-2");
+    expect((await call("/api/apps/openzcad-stable-2", { action: "delete", confirm: "openzcad-stable-2" })).status).toBe(204);
+    expect(await apps()).toHaveLength(BUILTIN_APPS.length);
   });
 
   it("creates apps with a readable ID, a key, cleaned hostnames and the next free colour", async () => {
@@ -82,7 +101,7 @@ describe("app registry", () => {
       name: "Café Planner",
       siteKey: expect.stringMatching(SITE_KEY),
       hosts: ["app.example.com", "*.example.org"],
-      color: COLORS[3],
+      color: COLORS[4],
       collecting: true,
       detailed: false,
       builtin: false,

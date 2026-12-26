@@ -1,5 +1,5 @@
 // Storage for sources and the issue inbox (migration 0006_issues.sql).
-import { APPS, type App } from "../contract";
+import { BUILTIN_APPS, isBuiltinApp, productOf, type BuiltinApp } from "../contract";
 import type { IssueEvent, Status } from "./model";
 import type { Issue, IssueActivity, IssueRow, SourceRow } from "./types";
 export type { Issue, IssueActivity, IssueRow, SourceRow };
@@ -96,20 +96,32 @@ export async function recordDelivery(
     .run();
 }
 
-/** Maps a Worker name to an app: the Costs page mapping first, then the name itself. */
-export async function appFor(db: D1Database, service: string | null): Promise<App | null> {
+/** The app a Worker's name says it is: "openzcad-stable-api" is Stable, other "openzcad-…" are Beta. */
+const appNamed = (service: string): BuiltinApp | null => {
+  const name = service.toLowerCase();
+  return (
+    [...BUILTIN_APPS]
+      .sort((a, b) => b.length - a.length)
+      .find((a) => name === a || name.startsWith(`${a}-`) || name.startsWith(`${a}_`)) ?? null
+  );
+};
+/**
+ * Maps a Worker name to an app: the Costs page mapping first, then the name itself. A group that
+ * holds every OpenZCAD Worker does not say which release one of them is, so its name decides.
+ */
+export async function appFor(db: D1Database, service: string | null): Promise<BuiltinApp | null> {
   if (!service) return null;
+  const named = appNamed(service);
   try {
     const row = await db
       .prepare("SELECT app FROM cf_resources WHERE kind='Workers' AND name=? AND active=1")
       .bind(service)
       .first<{ app: string }>();
-    if (row && (APPS as readonly string[]).includes(row.app)) return row.app as App;
+    if (row && isBuiltinApp(row.app)) return named && row.app === productOf(named) ? named : row.app;
   } catch {
     // The Cloudflare monitor tables (0004) are optional here.
   }
-  const name = service.toLowerCase();
-  return APPS.find((a) => name === a || name.startsWith(`${a}-`) || name.startsWith(`${a}_`)) ?? null;
+  return named;
 }
 
 /**

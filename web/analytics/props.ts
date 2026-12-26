@@ -1,5 +1,6 @@
 // The seam between the shell (web/Dashboard.tsx) and the analytics pages.
 import type { AppConfig, Filter } from "../../src/analytics/contract";
+import type { HistoryMode } from "../hooks";
 import type { AnalyticsClient } from "./client";
 
 export type AnalyticsPageProps = {
@@ -12,7 +13,7 @@ export type AnalyticsPageProps = {
   to: string;
   filters: Filter[];
   /** Writes `f=` parameters to the URL; the shell passes the new value back. */
-  setFilters: (filters: Filter[]) => void;
+  setFilters: (filters: Filter[], mode?: HistoryMode) => void;
   /** The event being looked at on Events (`event=` in the URL). It filters nothing elsewhere. */
   event: string | null;
   setEvent: (name: string) => void;
