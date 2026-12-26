@@ -5,7 +5,7 @@ import type { AppConfig } from "../src/analytics/contract";
 import { usePopover } from "./hooks";
 
 /**
- * The two places in the header where a page can put controls of its own: beside the filters (what
+ * The two places in the header where a page can put controls of its own: first in its row (what
  * the page shows) and beside the timeframe (what can be done on it).
  */
 export const PageControls = createContext<HTMLElement | null>(null);

@@ -18,18 +18,18 @@ have a privacy review; the owner approved them on 13 November 2026.
 
 ## What web analytics changes
 
-[ADR 0002](decisions/0002-general-purpose-analytics.md) (accepted 22 December 2026) answers several of these questions
-separately, for any app that adds the script. It does not unblock them here: the promises for
+Web analytics ([ADR 0002](decisions/0002-general-purpose-analytics.md) and [ADR 0003](decisions/0003-totals-only.md))
+answers several of these questions separately, for any app that adds the script. It keeps daily totals only. It does not unblock them here: the promises for
 service-binding metrics stay as they are.
 
 | Candidate | In web analytics |
 | --- | --- |
-| Active and new installs | Unique visitors per day for everyone; people and returning people for opted-in visitors. No count of installs |
-| Time since last open | Weekly retention of opted-in visitors. The time itself is not shown |
-| Session length | Visit duration for every visitor |
-| Platform | Browser, system and device class for every visitor. Not WebGPU |
-| App version | `data-version`, opted-in visitors only |
-| File formats, model size | Possible as a custom event with a property, opted-in visitors only. Use ranges, and review each one first |
+| Active and new installs | Unique visitors per day. Nobody is recognised on another day, so no returning people and no count of installs |
+| Time since last open | Not available |
+| Session length | Average time in view per visit |
+| Platform | Browser, system and device class. Not WebGPU |
+| App version | Not available |
+| File formats, model size | Possible as a declared event with listed values. Use ranges, and review each one first |
 
 ## Implemented in Glimpse and sent by the apps
 

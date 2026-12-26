@@ -1,9 +1,10 @@
 // Settings for one app: identity, hostnames, what is collected, and the destructive actions.
 import { useEffect, useRef, useState } from "react";
 import { COLORS, type AppConfig, type AppPatch } from "../../../src/analytics/contract";
+import { asked } from "../../../src/analytics/policy";
 import { Switch } from "../../ui";
 import type { AnalyticsClient } from "../client";
-import { parseHosts } from "./hosts";
+import { mergeHosts, parseHosts } from "./hosts";
 
 /** Asks again in place before something that cannot be undone. */
 function Confirm({
@@ -90,6 +91,19 @@ function Confirm({
   );
 }
 
+/** What a new key changes for the site and its visitors. */
+export const rotateWords = (app: Pick<AppConfig, "policy" | "pending">) =>
+  [
+    "The code on your site stops counting at once, until you paste the new one.",
+    "The address of the public page changes too, so copy the privacy text again.",
+    "Visitors who switched counting off stay off.",
+    // Their yes or no is kept in the browser under the old key.
+    [app.policy, app.pending?.policy].some((p) => p && Object.keys(asked(p)).length) && "Visitors who answered your question are asked again.",
+    "Use this if someone else is sending messages with your key.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
 export function AppSettings({
   client,
   app,
@@ -107,6 +121,14 @@ export function AppSettings({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [saved, setSaved] = useState("");
+  const known = app.hosts.join("\n"),
+    shown = useRef(app.hosts);
+  useEffect(() => {
+    // A hostname was added elsewhere on this page.
+    const before = shown.current;
+    setHosts((text) => mergeHosts(text, before, app.hosts));
+    shown.current = app.hosts;
+  }, [known]);
   const parsed = parseHosts(hosts),
     dirty =
       name.trim() !== app.name || color !== app.color || parsed.hosts.join() !== app.hosts.join() || parsed.invalid.length > 0;
@@ -158,8 +180,8 @@ export function AppSettings({
           />
         </label>
         <p id={`${app.id}-hosts`} className="muted small">
-          One per line. Visits from other addresses are ignored. <code>*.example.com</code> covers its
-          subdomains.
+          One per line. Messages from other addresses are not counted. <code>*.example.com</code> covers its
+          subdomains. The first one is shown on the public page, with a link to the visitor’s switch.
         </p>
         <label>
           Name
@@ -202,40 +224,26 @@ export function AppSettings({
       </form>
       <div className="switches">
         <Switch
-          label="Collect visits"
+          label="Collecting"
           checked={app.collecting}
           disabled={busy}
-          onChange={(collecting) =>
-            void update({ collecting }, collecting ? "Collecting" : "Paused")
-          }
+          onChange={(collecting) => void update({ collecting }, collecting ? "Collecting" : "Paused")}
         >
-          Off pauses collection. Stored data stays, and expires as usual.
-        </Switch>
-        <Switch
-          label="Detailed collection"
-          checked={app.detailed}
-          disabled={busy}
-          onChange={(detailed) =>
-            void update({ detailed }, detailed ? "Detailed collection is on" : "Detailed collection is off")
-          }
-        >
-          Adds event details, returning visits, journeys, language, screen size, app version and region,
-          only for visitors who opt in on your site. Everyone else stays basic. While this is off, those
-          details are dropped even if someone opts in.
+          Off pauses everything this site sends. Totals stay, and expire as usual.
         </Switch>
       </div>
       <div className="danger-zone">
         <Confirm
           action="Replace site key"
-          explanation="The snippet on your site stops working at once, until you paste the new one. Use this if someone else is sending visits with your key."
+          explanation={rotateWords(app)}
           button="Replace site key"
-          onConfirm={() => run(() => client.rotateKey(app.id), "New key ready. Update your snippet.")}
+          onConfirm={() => run(() => client.rotateKey(app.id), "New key ready. Update the code on your site.")}
         />
         {!app.builtin && (
           <Confirm
             action="Delete app"
-            explanation={`This deletes ${app.name} with all of its visits and events. It cannot be undone.`}
-            button="Delete app and its data"
+            explanation={`This deletes ${app.name} with all of its totals. It cannot be undone.`}
+            button="Delete app and its totals"
             phrase={app.id}
             onConfirm={() =>
               run(async () => {

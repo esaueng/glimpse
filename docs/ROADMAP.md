@@ -4,7 +4,8 @@ There is no issue tracker for Glimpse; this page collects the plan that was
 previously spread across the README and `docs/`. It separates what has recorded
 evidence from what is only merged or planned. Written 12 November 2026 against
 main `e5f529e`; nothing here was checked against production while writing it. Web
-analytics (ADR 0002) was added on 22 December 2026 and checked in production that day.
+analytics (ADR 0002) was added on 22 December 2026 and checked in production that day. Totals and settings per
+site (ADR 0003) were added on 26 December 2026 and are not deployed yet.
 
 Rules for this page:
 
@@ -30,38 +31,38 @@ Rules for this page:
 | Cloudflare usage and cost page (#26) | Merged 24 Oct 2026. Production state not recorded | — | Not yet recorded |
 | Cloudflare monitor enabled in production configuration (#27) | Verified: `0004` applied, both secrets present, hourly runs succeed for all 24 sources. Billing totals and app classification are not checked; see open item 1 | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
 | Public demo at `/demo` | Verified: serves the build of `c0eba27` with `connect-src 'none'`. It deploys manually and separately from main | 26 Dec 2026 | [Rollout](VALIDATION.md#openzcad-beta-and-stable-rollout--26-december-2026) |
-| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | Deployed with migrations `0008` and `0009`; `/t` is public. ADR accepted. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
+| Web analytics for any app ([ADR 0002](decisions/0002-general-purpose-analytics.md)) | The version with visit records: deployed with migrations `0008` and `0009`; `/t` is public. No app has a hostname, so nothing is collected | 22 Dec 2026 | [Rollout](VALIDATION.md#web-analytics-rollout--22-december-2026) |
+| Totals and settings per site ([ADR 0003](decisions/0003-totals-only.md)) | Decided and written. Migration `0011`, the secret `VISITOR_SECRET` and the deployment are open; see the checklist below | — | Not yet recorded |
 | Hosted CI and branch protection | Workflows exist for `verify`, `commit-privacy`, `secret-scan`, `history-privacy` and `dependency-review`. Repository visibility and required checks are repository settings and are reported, not recorded here; see [publication review](PUBLICATION.md#ongoing-checks) | — | Reported |
 
 ## Web analytics rollout
 
-Tick a step only when its result is in [VALIDATION.md](VALIDATION.md). Steps 1 to 5, 8 and 10
-and the demo deployment need the owner. Commands and rules are in [INSTALL.md](INSTALL.md) and [SETUP.md](SETUP.md#web-analytics-migration-0008).
+Tick a step only when its result is in [VALIDATION.md](VALIDATION.md). Steps 1 to 7 and 11 need the owner. Commands and rules are in
+[SETUP.md](SETUP.md#totals-and-settings-per-site-migration-0011) and [INSTALL.md](INSTALL.md).
 
-- [x] 1. Review [ADR 0002](decisions/0002-general-purpose-analytics.md) and the
-  [privacy section](PRIVACY.md#web-analytics-adr-0002). Record the decision and its date in both. Accepted as written on 22 December 2026.
-- [x] 2. Apply migrations `0008_web_analytics.sql` and `0009_first_visit.sql` to Preview, then to Production, before
-  merging: `main` deploys by itself.
-- [ ] 3. Merge and check that the existing pages still work and that Settings → Apps lists the
-  built-in apps with "No hostname yet": four since `0010` was applied on 26 December 2026.
-- [x] 4. Open `/t` only: an Access bypass application for `glimpse.esau.app/t` and the
-  Managed Challenge exception ([steps](INSTALL.md#prepare-glimpse-once)). Run the three signed-out checks there.
-- [ ] 5. For the first app, review its notice, audience and lawful basis. OpenZCAD, OpenFEA
+Done on 22 December 2026, for the first version: [ADR 0002](decisions/0002-general-purpose-analytics.md) accepted, migrations `0008` and `0009` applied, `/t` opened
+with an Access bypass and a Managed Challenge exception ([record](VALIDATION.md#web-analytics-rollout--22-december-2026)). Both exceptions stay.
+
+- [x] 1. Decide what replaces visit records. [ADR 0003](decisions/0003-totals-only.md), 26 December 2026.
+- [ ] 2. Note a D1 restore point of Preview and Production.
+- [ ] 3. Apply `0011_counts.sql` to Preview, then to Production, from the pull request's branch and before merging: `main` does not have
+  the file yet, and it deploys by itself.
+- [ ] 4. Set `VISITOR_SECRET` for Production and for Previews, with different values. Then note the ID of the version that runs, for the way back.
+- [ ] 5. Merge. Check that the existing pages still work, that Settings → Apps lists the four
+  built-in apps with "No hostname yet", that **Nothing** is selected in each when opened, and that the page does not say that the secret is missing.
+- [ ] 6. Choose the first site and write down its visitors' countries. A small, ordinary website: OpenZCAD, OpenFEA
   and OpenLattice3D must change their notices first ([why](PRIVACY.md#before-collection-starts-2)).
-- [ ] 6. In that app's repository, add the snippet and the Glimpse origin in `script-src` and
-  `connect-src`.
-- [ ] 7. For detailed data, add the opt-in control and notice to the app. The notice covers what is
-  collected, the 90 days and the basic remainder, and withdrawal.
-- [ ] 8. Add the app's hostnames on the Apps page. Collection starts here. Turn on detailed
-  collection only when step 7 is live.
-- [ ] 9. Verify on the live site: **Receiving** on the Apps page; no cookie or browser storage before
-  opt-in; no request with Global Privacy Control on; opt in, see the visit on Audience, opt out, see it gone.
-- [ ] 10. The day after, confirm that only one salt exists. After 90 and 180 days, confirm that detailed fields and then
-  basic rows are gone (production D1 read).
-- [ ] 11. Repeat 5 to 9 for each further app. The demo is a separate deployment (`npm run deploy:demo`), done on 22 December 2026.
+- [ ] 7. Set what it counts and from whom, add its hostname, and review its notice, audience and lawful basis.
+- [ ] 8. In that site's repository, add the tag, the Glimpse origin in `script-src` and
+  `connect-src`, the privacy text and a link to the Off switch.
+- [ ] 9. Verify on the live site: **Receiving** on the Apps page; no cookie; no browser storage before a choice; no
+  message with Global Privacy Control on or after Off; with **Ask first**, no message before Yes; the public page says what is set.
+- [ ] 10. The day after, confirm that only today's codes (`seen`) and one salt exist. After the first merge of rare values, confirm that totals did not change
+  (production D1 read).
+- [ ] 11. Repeat 6 to 10 for each further site. The demo is a separate deployment (`npm run deploy:demo`).
 
-**Undo:** pause the app on the Apps page, which stops storage at once. Then remove the
-snippet, and the bypass if no app uses it. See [SETUP.md](SETUP.md#web-analytics-migration-0008).
+**Undo:** pause the app on the Apps page, which stops counting within a minute. Then remove the
+tag, and the bypass if no app uses it. See [SETUP.md](SETUP.md#way-back).
 
 ## Next steps for web analytics
 
@@ -69,10 +70,12 @@ Not started, in rough order. Items marked * change what is stored or sent and ne
 
 | Item | Note |
 | --- | --- |
-| Goals and funnels | Name an event or page as a goal; show its conversion rate. Funnels within one visit need no new data. Funnels across days use opted-in visitors only |
+| Detail with a yes * | Step 3 of the plan: a random ID, returning visits, language, screen class, region and app version, only for people who say yes, each as its own line. Needs its own decision: [ADR 0003](decisions/0003-totals-only.md) left it out |
+| Goals | Name an event or page as a goal and show how often it was reached beside the number of visits. Funnels need more than totals |
 | Email reports and alerts * | Weekly summary; alert on a traffic spike or when an app stops sending. Needs an email sender |
 | CSV export | Download what a page shows |
-| Longer history * | Daily roll-ups without visitor values, to keep totals after 180 days |
+| Ranges over 90 days | Totals are kept for 25 months, but a page shows at most 90 days at a time |
+| More languages | The question and the Off switch are in English only |
 | Native and server events API * | For desktop, mobile and backend events that have no page or `Origin`. Needs a secret key per app and its own abuse limits |
 | Light theme | The dashboard is dark only |
 | First-party proxying * | Serve the script from the app's own domain. Fewer blocked requests, but it must not bypass a visitor's choice; signals stay binding |
@@ -102,7 +105,7 @@ automated sessions.
 | 11 | Issue inbox and Workers Issues webhook | ~~Apply `0006_issues.sql` to Preview and Production; add the `/hooks` Access application; WAF exception; connect Workers Issues; Real-Time Issue policy~~ (done); confirm the first real issue arrives ([setup](SETUP.md#issue-inbox-and-workers-issues-migration-0006)) | `0006` in both migration ledgers; `/hooks/x` gives 401 without a login page while `/` and `/api/issues` still require Access; "test received", then a real issue in the inbox. Record the first real payload's key paths and adjust the adapter if needed | unassigned | Yes: migration, Access policy |
 | 12 | Agent access (MCP) | ~~Turn on Access **Managed OAuth** for the Glimpse application~~ (done); connect Claude Code with `claude mcp add --transport http glimpse https://glimpse.esau.app/mcp`; optionally create a service token and Service Auth policy for automations ([MCP](MCP.md)) | `initialize` and `get_health` succeed through Access from a client; a request without Access gets 401; a service-token call is accepted, or the JWT check is adjusted for service tokens and re-reviewed | unassigned | Yes: Access settings |
 | 13 | OpenZCAD Beta and Stable as two apps | ~~After deploying, apply `0010_openzcad_stable_app.sql` to Preview, then Production~~ (done 26 December 2026, [record](VALIDATION.md#openzcad-beta-and-stable-rollout--26-december-2026)); sign in and check the Apps page, Traffic for OpenZCAD Stable and both apps' earlier totals ([steps and rollback](SETUP.md#openzcad-beta-and-stable-migrations-0007-and-0010)) | `0010` in both migration ledgers; Settings → Apps lists OpenZCAD Beta and OpenZCAD Stable; the earlier totals of both are unchanged | unassigned | Yes: migration |
-| 14 | `kernel_refused` from OpenZCAD | In the OpenZCAD repository, stop sending the event until its notice describes it and Glimpse has reviewed it. Glimpse refuses it today and stores nothing ([details](PRIVACY.md#what-the-apps-send-today)) | OpenZCAD no longer sends it, or a recorded review, a notice and a consent version cover it | unassigned | Yes: app PR |
+| 14 | `kernel_refused` from OpenZCAD | ~~Stop sending the event from OpenZCAD Beta~~ (done: OpenZCAD pull request 3365, merged 26 December 2026). OpenZCAD Stable stops when that release is promoted. Glimpse refuses the event and stores nothing ([details](PRIVACY.md#what-the-apps-send-today)) | OpenZCAD Stable runs a release that includes pull request 3365 | unassigned | Yes: app release |
 
 ### Merged in November 2026, deployment not recorded
 
@@ -194,22 +197,21 @@ states.
 
 ### Web analytics
 
-[ADR 0002](decisions/0002-general-purpose-analytics.md) (accepted 22 December 2026) is that review for web analytics. It changes these points
-there, and only there:
+[ADR 0002](decisions/0002-general-purpose-analytics.md) (22 December 2026) and [ADR 0003](decisions/0003-totals-only.md) (26 December 2026) are that review
+for web analytics. They change these points there, and only there:
 
 | Non-goal above | In web analytics |
 | --- | --- |
-| No unique-user metric | Unique visitors per app and UTC day |
-| No returning-visitor metric, persistent identifier or individual timeline | Opted-in visitors only: a random ID per app, returning visits and journeys |
-| No session IDs or raw event store | One row per visit and event, for 180 days |
-| No URL capture, GeoIP or custom dimensions | Page path with IDs replaced; country, and region after opt-in; event names, and properties after opt-in |
+| No unique-user metric | Visitors per app and UTC day, counted with a nameless code that is deleted after the day |
+| No URL capture, GeoIP or custom dimensions | Totals per page path with IDs replaced, per country, and per declared event with at most one listed value |
 
 These stay non-goals for web analytics too:
 
+- No record of a visit, no returning-visitor metric, no persistent identifier and no individual timeline. A later step may ask for some of it with a yes, after its own decision.
 - No join of visitors across apps, and no linking to accounts, names or email addresses.
-- No stored IP addresses, user-agent strings, full URLs, page titles, form input or session recording.
-- No fingerprinting beyond the daily hash, and no cookie for basic data.
-- No detailed data without an opt-in, and no way around Global Privacy Control or Do Not Track.
+- No stored IP addresses, user-agent strings, full URLs, page titles, form input, free text or session recording.
+- No cookie, and nothing in browser storage except the visitor's own choice.
+- No way around Off, Global Privacy Control or Do Not Track.
 - No advertising use, sale or sharing of visitor data.
 
 ## Dependency updates

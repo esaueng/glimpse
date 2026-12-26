@@ -1,6 +1,7 @@
-// Where a visit came from: a readable source, a channel, and the campaign fields.
-import { hostMatches, hostnameOf } from "./hosts";
-import { cleanText, decode, isIdentifier } from "./text";
+// Where a visit came from: a readable source, a channel, and the campaign's name.
+import { hostMatches } from "./hosts";
+import { mainDomain, type ViewMessage } from "./policy";
+import { cleanName } from "./text";
 
 export type Channel =
   | "Direct"
@@ -12,16 +13,16 @@ export type Channel =
   | "AI assistant"
   | "Referral";
 export interface Acquisition {
+  /** "Direct" when nothing says where the visit came from. */
   source: string;
   channel: Channel;
-  referrer: string | null;
-  medium: string | null;
   campaign: string | null;
 }
 type Kind = "search" | "social" | "ai" | "email" | "site";
 
 // Matched against a hostname or a utm_source/ref value; the first match wins, so specific
-// hosts (mail.google.com) come before their parents (google.*).
+// hosts (mail.google.com) come before their parents (google.*). Referrers arrive as their main
+// domain, except where policy.ts keeps the whole name.
 const h = (...names: string[]) =>
   new RegExp(`^(?:[\\w-]+\\.)*(?:${names.map((n) => n.replaceAll(".", "\\.")).join("|")})$`);
 const KNOWN: [RegExp, string, Kind][] = [
@@ -46,7 +47,8 @@ const KNOWN: [RegExp, string, Kind][] = [
   [h("startpage.com", "startpage"), "Startpage", "search"],
   [h("baidu.com", "baidu"), "Baidu", "search"],
   [/^(?:[\w-]+\.)*yandex(?:\.[a-z]{2,3}){1,2}$|^yandex$/, "Yandex", "search"],
-  [h("search.yahoo.com", "search.yahoo.co.jp", "yahoo"), "Yahoo", "search"],
+  [h("mail.yahoo.com"), "Yahoo Mail", "email"],
+  [h("yahoo.com", "yahoo.co.jp", "yahoo"), "Yahoo", "search"],
   [h("naver.com", "naver"), "Naver", "search"],
   [h("news.ycombinator.com", "hackernews", "hn"), "Hacker News", "social"],
   [h("reddit.com", "redd.it", "com.reddit.frontpage", "reddit"), "Reddit", "social"],
@@ -66,7 +68,6 @@ const KNOWN: [RegExp, string, Kind][] = [
   [h("lobste.rs", "lobsters"), "Lobsters", "social"],
   [h("outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook"), "Outlook", "email"],
   [h("mail.proton.me"), "Proton Mail", "email"],
-  [h("mail.yahoo.com"), "Yahoo Mail", "email"],
   [h("github.com", "github"), "GitHub", "site"],
   [h("gitlab.com", "gitlab"), "GitLab", "site"],
   [h("stackoverflow.com", "stackoverflow"), "Stack Overflow", "site"],
@@ -83,31 +84,15 @@ const PAID = /^(?:cp[acmv]|ppc|ads?|display|banner|retargeting|remarketing|spons
   EMAIL = /^(?:e-?mail|newsletter)$/,
   SOCIAL = /^(?:social|social[-_ ]?(?:media|network)|sm)$/;
 
-/** `page` is the page URL, `hosts` the app's own hostnames. */
-export function acquisition(page: URL, referrerUrl: string | undefined, hosts: readonly string[]): Acquisition {
-  const param = (name: string) => cleanText(page.searchParams.get(name) ?? "", 100),
-    code = (name: string) => {
-      const value = page.searchParams.get(name);
-      // ?ref= often carries a personal referral code; those are not a source.
-      return value && !isIdentifier(decode(value)) ? param(name) : null;
-    };
-  const bare = (host: string) => host.replace(/^www\./, "");
-  let referrer = hostnameOf(referrerUrl);
-  if (
-    referrer &&
-    (hostMatches(hosts, referrer) ||
-      bare(referrer) === bare(page.hostname) ||
-      // An address instead of a name says nothing useful and could identify a network.
-      /^\[|(?:^|\.)\d+$/.test(referrer))
-  )
-    referrer = null;
-  referrer = referrer && bare(referrer).slice(0, 100);
-  const named = param("utm_source") ?? code("ref") ?? code("source"),
-    origin = named ?? referrer,
+/** `hosts` are the app's own hostnames: a visit from there did not come from anywhere else. */
+export function acquisition({ source, campaign }: Pick<ViewMessage, "source" | "campaign">, hosts: readonly string[]): Acquisition {
+  const own = !!source && (hostMatches(hosts, source) || hosts.some((h) => mainDomain(h.replace(/^\*\./, "")) === source)),
+    clean = (part: string | undefined) => (part ? cleanName(part) : null),
+    named = clean(campaign?.source),
+    origin = named ?? (own ? null : clean(source)),
     match = origin ? known(origin) : undefined,
     kind = match?.[2],
-    medium = param("utm_medium")?.toLowerCase() ?? null,
-    tag = medium ?? "";
+    tag = clean(campaign?.medium)?.toLowerCase() ?? "";
   const channel: Channel = PAID.test(tag)
     ? kind === "search"
       ? "Paid search"
@@ -123,5 +108,5 @@ export function acquisition(page: URL, referrerUrl: string | undefined, hosts: r
             : origin
               ? "Referral"
               : "Direct";
-  return { source: match?.[1] ?? origin ?? "Direct", channel, referrer, medium, campaign: param("utm_campaign") };
+  return { source: match?.[1] ?? origin ?? "Direct", channel, campaign: clean(campaign?.name) };
 }

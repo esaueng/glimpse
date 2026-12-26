@@ -12,13 +12,11 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import type { AppConfig, Filter } from "../src/analytics/contract";
+import type { AppConfig } from "../src/analytics/contract";
 import { isBuiltinApp } from "../src/contract";
 import { AppsPage } from "./analytics/AppsPage";
-import { AudiencePage } from "./analytics/AudiencePage";
 import type { AnalyticsClient } from "./analytics/client";
 import { EventsPage } from "./analytics/EventsPage";
-import { AnalyticsFilters } from "./analytics/filtering";
 import { OverviewPage } from "./analytics/OverviewPage";
 import type { AnalyticsPageProps } from "./analytics/props";
 import { TrafficPage } from "./analytics/TrafficPage";
@@ -36,13 +34,10 @@ import { ErrorBoundary } from "./shell/ErrorBoundary";
 import {
   applies,
   builtinApps,
-  carriedFilters,
-  filtered,
   isSettings,
   isView,
   pageOf,
   readPlace,
-  selection,
   viewForApp,
   withBuiltins,
   type Place,
@@ -90,13 +85,13 @@ export function Dashboard({
         (raw !== null && raw !== next.view) ||
         (app !== null && app !== next.range.app) ||
         query.has("channel") ||
-        query.get("event") !== next.event ||
-        query.getAll("f").length !== next.filters.reduce((n, f) => n + f.values.length, 0)
+        query.has("f") ||
+        query.get("event") !== next.event
       )
-        writeSearch(scopeSearch(next.range, next.view, location.search, next.filters, next.event), "replace");
+        writeSearch(scopeSearch(next.range, next.view, location.search, next.event), "replace");
     },
   );
-  const { view, range, filters, event, notice } = place,
+  const { view, range, event, notice } = place,
     page = pageOf(view),
     // Connections asks what arrived lately, so it has no timeframe of its own to choose.
     { from, to } = view === "sources" ? presetRange("30d") : range;
@@ -114,7 +109,6 @@ export function Dashboard({
     const next: Place = {
       ...place,
       range: { ...range, app: "all" },
-      filters: [],
       event: null,
       notice: unknownApp(range.app),
     };
@@ -144,12 +138,12 @@ export function Dashboard({
     webStatus = web?.view === view ? web : null;
 
   const [adding, setAdding] = useState(false),
-    // Where a page puts controls of its own: beside the filters, and beside the timeframe.
+    // Where a page puts controls of its own: first in the row, and beside the timeframe.
     [controls, setControls] = useState<HTMLDivElement | null>(null),
     [actions, setActions] = useState<HTMLDivElement | null>(null);
 
   /**
-   * Go to a scope and page. Pages, apps, filters and a day picked in a chart add a history entry,
+   * Go to a scope and page. Pages, apps, an event and a day picked in a chart add a history entry,
    * so Back undoes each of them; the timeframe replaces the current one. An invalid range is never
    * applied or written to the URL.
    */
@@ -169,29 +163,22 @@ export function Dashboard({
     if (target.range.app !== range.app) for (const key of ["cf_app", "apps", "service"]) search.delete(key);
     if (target.view !== view) for (const key of VIEW_KEYS) search.delete(key);
     writeSearch(
-      scopeSearch(target.range, target.view, `?${search}`, target.filters, target.event),
+      scopeSearch(target.range, target.view, `?${search}`, target.event),
       mode ?? (target.view === view && target.range.app === range.app ? "replace" : "push"),
     );
   }
-  const navigate = (to: string, nextApp = range.app, nextFilters?: Filter[]) => {
+  const navigate = (to: string, nextApp = range.app) => {
     if (!isView(to)) return;
-    go({
-      view: to,
-      range: { ...range, app: nextApp },
-      ...selection(
-        to,
-        nextFilters ?? carriedFilters(filters, place, to, nextApp),
-        to === view && nextApp === range.app ? event : null,
-      ),
-    });
+    // An event belongs to one app and one page.
+    go({ view: to, range: { ...range, app: nextApp }, event: to === view && nextApp === range.app ? event : null });
   };
   const openPage = (to: View) =>
     // From an app without such a page, e.g. by a link on Overview, it opens for all apps.
     navigate(to, isSettings(to) || applies(pageOf(to), apps.find((a) => a.id === range.app)) ? range.app : "all");
   const chooseApp = (id: string) => navigate(viewForApp(view, apps.find((a) => a.id === id)), id);
   /** Navigation from inside a page. The page can stay, e.g. from a table of apps to one of them. */
-  const follow: typeof navigate = (to, nextApp, nextFilters) => {
-    navigate(to, nextApp, nextFilters);
+  const follow: typeof navigate = (to, nextApp) => {
+    navigate(to, nextApp);
     if (to === view) startPage();
   };
 
@@ -249,9 +236,6 @@ export function Dashboard({
     app,
     from,
     to,
-    filters,
-    // On Events the link names the shown event as well, or a filter by one would read as that.
-    setFilters: (next, mode = "push") => go({ filters: next, event: event ?? selection(view, next).event }, mode),
     event,
     setEvent: (name) => go({ event: name }, "push"),
     openDay: (day) => go({ range: { app: range.app, from: day, to: day } }, "push"),
@@ -285,7 +269,6 @@ export function Dashboard({
   else if (view === "home") content = <OverviewPage {...pageProps} health={data} issues={issues} />;
   else if (view === "traffic") content = <TrafficPage {...pageProps} />;
   else if (view === "events") content = <EventsPage {...pageProps} />;
-  else if (view === "audience") content = <AudiencePage {...pageProps} />;
   else if (view === "apps")
     content = (
       <AppsPage
@@ -364,12 +347,9 @@ export function Dashboard({
       )}
       <header className="head" ref={head}>
         <TopBar view={view} app={range.app} apps={apps} onView={openPage} onApp={chooseApp} onOpenApps={registry.refresh} />
-        {/* One row for everything that changes what the page shows: filters, then timeframe. */}
+        {/* One row for everything that changes what the page shows: a page's filters, then the timeframe. */}
         <div className="viewbar">
           {isSettings(view) && <SettingsTabs view={view} onView={openPage} />}
-          {usable && !blocked && filtered(view) && known && (
-            <AnalyticsFilters client={analytics} query={{ app, from, to, filters }} apps={apps} setFilters={pageProps.setFilters} />
-          )}
           <div className="page-controls" ref={setControls} />
           <div className="controls">
             <div className="page-actions" ref={setActions} />

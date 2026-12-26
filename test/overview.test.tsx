@@ -3,7 +3,8 @@
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppConfig, Overview, Report, Totals } from "../src/analytics/contract";
+import { DIMENSIONS, type AppConfig, type Overview, type Report, type Totals } from "../src/analytics/contract";
+import { presetPolicy } from "../src/analytics/policy";
 import { DAY, isoDay } from "../src/dates";
 import { demoAnalytics } from "../web/analytics/demo";
 import { AllApps, arrange, combine, combinePrevious, combineSeries, OneApp, OverviewPage } from "../web/analytics/OverviewPage";
@@ -21,7 +22,7 @@ const now = new Date("2026-12-22T15:20:00Z"),
   issues = await demoIssues().list({ status: "active", app: "all", category: "" }),
   stats = (level: "basic" | "optional", app = "all") => demoStats({ app, level, ...range }, now),
   health: Loaded = { basic: stats("basic"), optional: stats("optional") },
-  zero: Totals = { visitors: 0, visits: 0, pageviews: 0, events: 0, bounceRate: null, duration: null };
+  zero: Totals = { visitors: 0, visits: 0, pageviews: 0, events: 0, bounceRate: null, timeInView: null };
 const html = (node: ReactElement) => renderToStaticMarkup(node),
   words = (out: string) => out.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " "),
   text = (node: ReactElement) => words(html(node)),
@@ -64,14 +65,16 @@ afterAll(() => vi.unstubAllGlobals());
 
 describe("combining apps", () => {
   it("adds up apps, weighting rates by visits", () => {
-    const a = { ...zero, visitors: 1, visits: 1, bounceRate: 1, duration: 10 },
-      b = { ...zero, visitors: 2, visits: 3, bounceRate: 0, duration: 50 };
-    expect(combine([a, b, null, zero])).toMatchObject({ visitors: 3, visits: 4, bounceRate: 0.25, duration: 40 });
+    const a = { ...zero, visitors: 1, visits: 1, bounceRate: 1, timeInView: 10 },
+      b = { ...zero, visitors: 2, visits: 3, bounceRate: 0, timeInView: 50 };
+    expect(combine([a, b, null, zero])).toMatchObject({ visitors: 3, visits: 4, bounceRate: 0.25, timeInView: 40 });
+    // An app that counts visits but no time says nothing about the time of the others.
+    expect(combine([a, { ...b, timeInView: null }])).toMatchObject({ bounceRate: 0.25, timeInView: 10 });
     expect(combine([null])).toBeNull();
     const all = combineSeries(overview.apps);
     expect(all.reduce((n, p) => n + p.visitors, 0)).toBe(combine(overview.apps.map((x) => x.totals))!.visitors);
   });
-  it("compares only when every app with visits has an earlier period", () => {
+  it("compares only when every app that counted something has an earlier period", () => {
     expect(combinePrevious(overview.apps)!.visitors).toBe(overview.apps.reduce((n, a) => n + (a.previous?.visitors ?? 0), 0));
     expect(combinePrevious(overview.apps.map((a, i) => (i ? a : { ...a, previous: null })))).toBeNull();
   });
@@ -99,6 +102,8 @@ describe("combining apps", () => {
     expect(with_({})).toEqual([1, 0]);
     expect(with_({ hosts: [] })).toEqual([0, 1]);
     expect(with_({ collecting: false })).toEqual([0, 0]);
+    // Nor is one that was told to count nothing.
+    expect(with_({ policy: presetPolicy("none") })).toEqual([0, 0]);
     // A built-in app without a website has its service data; with one, its first visit is awaited too.
     const cad = (hosts: string[]) =>
       arrange(apps.map((a) => (a.id === "openzcad-stable" ? { ...a, hosts, lastSeen: null } : a)), null, health).waiting.map((a) => a.id);
@@ -120,10 +125,12 @@ describe("all apps", () => {
       { columns, sorted, rows } = table(out);
     expect(out).toContain(combine(overview.apps.map((a) => a.totals))!.visitors.toLocaleString());
     expect(out.match(/role="slider"/g)).toHaveLength(1);
-    expect(columns).toEqual(["App", "Visitors", "Change", "Trend", "Pageviews", "Online", "API requests", "Health"]);
+    expect(columns).toEqual(["App", "Visitors", "Change", "Trend", "Pageviews", "Now", "API requests", "Health"]);
     expect(sorted).toEqual(["descending", "Visitors"]);
     expect(rows).toHaveLength(6);
-    const visitors = rows.map((r) => Number(r[1]!.replace(/\D/g, "")));
+    // The app that counts no visitors comes last.
+    expect(rows.at(-1)!.slice(0, 2)).toEqual(["Field Guide", "—"]);
+    const visitors = rows.slice(0, -1).map((r) => Number(r[1]!.replace(/\D/g, "")));
     expect(visitors).toEqual([...visitors].sort((a, b) => b - a));
     // Each name is a button of its own, and only Trend cannot be sorted by.
     expect(out.match(/<th scope="row">.*?<button type="button" title="Open [^"]+">/g)).toHaveLength(6);
@@ -146,15 +153,29 @@ describe("all apps", () => {
   it("keeps apps without web visits in the same table, with their requests and health", () => {
     const { rows } = table(page(without(["openfea", "openlattice3d"]))),
       fea = rows.find((r) => r[0] === "OpenFEA")!;
-    expect(rows.slice(-2).map((r) => r[0]).sort()).toEqual(["OpenFEA", "OpenLattice3D"]);
+    expect(rows.slice(-3).map((r) => r[0]).sort()).toEqual(["Field Guide", "OpenFEA", "OpenLattice3D"]);
     expect([fea[1], fea[2], fea[4], fea[5]]).toEqual(["—", "—", "—", "—"]);
     expect(fea[3]).toBe("requests");
     expect(fea[6]).toMatch(/^[\d,]+$/);
     expect(fea[7]).toBe("Healthy");
     expect(page(without(["openfea"]))).not.toContain("No website connected");
   });
+  it("shows pageviews of an app without visits, and says that it has no visitors", () => {
+    const guide = table(page()).rows.find((r) => r[0] === "Field Guide")!,
+      views = overview.apps.find((a) => a.id === "field-guide")!.totals.pageviews.toLocaleString();
+    // Not 0 visitors and not 0 now: nobody counted them.
+    expect(guide).toEqual(["Field Guide", "—", "—", "pageviews", views, "—", "—", "—"]);
+    expect(words(page())).toContain("Field Guide counts pageviews but no visits. OpenZCAD Stable counts visits only with a yes.");
+    const alone = apps.filter((a) => a.id === "field-guide"),
+      out = page({ overview: { ...overview, apps: overview.apps.filter((a) => a.id === "field-guide") }, apps: alone, health: null });
+    expect(table(out).columns).toEqual(["App", "Change", "Trend", "Pageviews"]);
+    expect(out).not.toMatch(/>Visit(or)?s</);
+  });
+  it("has no filters", () => {
+    expect(page()).not.toMatch(/filter/i);
+  });
   it("leaves out columns that no app has", () => {
-    expect(table(page({ health: null })).columns).toEqual(["App", "Visitors", "Change", "Trend", "Pageviews", "Online"]);
+    expect(table(page({ health: null })).columns).toEqual(["App", "Visitors", "Change", "Trend", "Pageviews", "Now"]);
     // Nothing earlier to compare with: no column of dashes.
     const fresh = { ...overview, apps: overview.apps.map((a) => ({ ...a, previous: null })) };
     expect(table(page({ overview: fresh })).columns).not.toContain("Change");
@@ -236,7 +257,7 @@ describe("needs attention", () => {
 });
 
 describe("one app", async () => {
-  const report = (app: string): Promise<Report> => client.report({ app, ...range, filters: [] }),
+  const report = (app: string): Promise<Report> => client.report({ app, ...range }),
     [cad, docs, units] = await Promise.all(["openzcad", "field-guide", "unit-converter"].map(report)),
     config = (id: string, over: Partial<AppConfig> = {}) => ({ ...apps.find((a) => a.id === id)!, ...over }),
     never = { ...cad!, totals: zero, previous: null, previousSeries: null, firstDay: null },
@@ -248,8 +269,10 @@ describe("one app", async () => {
       seen = words(out);
     for (const n of [cad!.totals.visitors, cad!.totals.pageviews]) expect(out).toContain(n.toLocaleString());
     for (const title of ["Top sources", "Top pages", "Health", "Needs attention"]) expect(out).toContain(`<h2>${title}</h2>`);
-    expect(out.match(/Open in Traffic/g)).toHaveLength(10);
-    for (const r of cad!.breakdowns.source.slice(0, 5)) expect(out).toContain(`aria-label="${r.value}: ${r.visitors.toLocaleString()} visitors`);
+    // Five of each, to read; the rest is a press away.
+    expect(out.match(/<li class="an-row">/g)).toHaveLength(10);
+    expect(out.match(/>Open Traffic</g)).toHaveLength(2);
+    for (const r of cad!.breakdowns.source!.slice(0, 5)) expect(seen).toContain(`${r.value} : ${r.count.toLocaleString()} visits, `);
     expect(seen).toContain("From all users’ API requests.");
     // Nothing of another app, and no table to compare with.
     expect(out).not.toContain('aria-label="Apps"');
@@ -261,6 +284,16 @@ describe("one app", async () => {
     expect(out).toContain("Top sources");
     // It has no API requests and no issues, so neither is mentioned.
     expect(words(out)).not.toMatch(/Health|API requests|attention/);
+    // Nor visitors, which it does not count.
+    expect(out).not.toMatch(/>(Visitors|Visits|Views per visit)</);
+    expect(words(out)).toContain("Visitors and visits are not counted here.");
+  });
+  it("shows totals and one sentence for under five visits", () => {
+    const breakdowns = Object.fromEntries(DIMENSIONS.map((d) => [d, d === "app" ? [] : null])) as unknown as Report["breakdowns"],
+      few = { ...cad!, breakdowns, tooSmall: ["openzcad"], totals: { ...cad!.totals, visitors: 2, visits: 3, pageviews: 6 } },
+      out = page("openzcad", { report: few, health });
+    expect(words(out)).toContain("Fewer than 5 visits in this range");
+    expect(out).not.toContain("Top sources");
   });
   it("shows requests, health and how to connect a website when it has no visits", () => {
     const out = page("openzcad", { report: never, health, app: config("openzcad", { hosts: [], lastSeen: null }) }),
@@ -271,7 +304,7 @@ describe("one app", async () => {
     expect(out).not.toContain("Top sources");
     // The next step follows from what is already done.
     expect(words(page("openzcad", { report: never, health }))).toContain("Waiting for the first web visit from beta.cad.example.com.");
-    expect(words(page("openzcad", { report: never, health, app: config("openzcad", { collecting: false }) }))).toContain("are not collected.");
+    expect(words(page("openzcad", { report: never, health, app: config("openzcad", { collecting: false }) }))).toContain("Web visits of OpenZCAD Beta are not counted.");
   });
   it("explains the set-up of an app that has nothing yet", () => {
     expect(words(page("unit-converter", { report: units }))).toContain("Waiting for the first visit");
@@ -298,8 +331,8 @@ describe("the page", () => {
       expect(
         html(
           <OverviewPage
-            {...{ client, apps, app, ...range, revision: 0, filters: [], event: null, demo: true }}
-            {...{ setFilters: nothing, setEvent: nothing, openDay: nothing, refreshApps: nothing, navigate: nothing, onStatus: nothing }}
+            {...{ client, apps, app, ...range, revision: 0, event: null, demo: true }}
+            {...{ setEvent: nothing, openDay: nothing, refreshApps: nothing, navigate: nothing, onStatus: nothing }}
           />,
         ),
       ).toContain("Loading overview");

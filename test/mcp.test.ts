@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { presetPolicy, type Policy } from "../src/analytics/policy";
 import { applyMigrations, MIGRATION_FILES } from "./d1-migrations";
 
 const origin = "https://glimpse.test";
-const WEB_MIGRATIONS = ["0008_web_analytics.sql", "0009_first_visit.sql"],
+const WEB_MIGRATIONS = ["0008_web_analytics.sql", "0009_first_visit.sql", "0011_counts.sql"],
   CHANNELS = "0007_openzcad_channels.sql",
   STABLE_APP = "0010_openzcad_stable_app.sql";
 /** 0010 builds on the issue inbox and the app registry, so it is never applied without them. */
@@ -132,13 +133,15 @@ describe("MCP transport", () => {
     const headers = { "Cf-Access-Jwt-Assertion": serviceToken, Origin: origin, "Content-Type": "application/json" },
       send = (path: string, body: unknown, as = headers) =>
         mf.dispatchFetch(`${origin}${path}`, { method: "POST", headers: as, body: JSON.stringify(body) });
-    const { apps } = (await (await mf.dispatchFetch(`${origin}/api/apps`, { headers })).json()) as { apps: unknown[] };
-    expect(apps).toHaveLength(4);
+    const before = (await (await mf.dispatchFetch(`${origin}/api/apps`, { headers })).json()) as { apps: { policy: unknown; policyVersion: number }[] };
+    expect(before.apps).toHaveLength(4);
+    const { policy, policyVersion: version } = before.apps[0]!;
     expect((await mf.dispatchFetch(`${origin}/api/sources`, { headers })).status).toBe(200);
     for (const [path, body] of [
       ["/api/apps", { name: "Mine", hosts: ["mine.example"] }],
       ["/api/apps/", { name: "Mine", hosts: ["mine.example"] }],
-      ["/api/apps/openzcad", { action: "update", detailed: true }],
+      ["/api/apps/openzcad", { action: "update", collecting: false }],
+      ["/api/apps/openzcad", { action: "policy", policy, version }],
       ["/api/apps/openzcad", { action: "rotate-key" }],
       ["/api/sources", { kind: "cloudflare-issues", name: "Mine" }],
     ] as const) {
@@ -146,7 +149,7 @@ describe("MCP transport", () => {
       expect(response.status, path).toBe(403);
       expect(await response.json()).toEqual({ error: "Only a signed-in person can change what is collected." });
     }
-    expect(await (await mf.dispatchFetch(`${origin}/api/apps`, { headers })).json()).toEqual({ apps });
+    expect(await (await mf.dispatchFetch(`${origin}/api/apps`, { headers })).json()).toEqual(before);
     // A person can create and delete an app.
     const person = { ...headers, "Cf-Access-Jwt-Assertion": token },
       created = await send("/api/apps", { name: "Mine", hosts: [] }, person);
@@ -313,46 +316,70 @@ describe("MCP tools", () => {
 });
 
 describe("MCP web analytics tools", () => {
-  const person = "11111111-1111-4111-8111-111111111111",
-    today = new Date().toISOString().slice(0, 10),
+  const today = new Date().toISOString().slice(0, 10),
     yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   beforeAll(async () => {
     const db = await mf.getD1Database("DB", "glimpse");
-    await db.exec(
-      `INSERT INTO apps(id,name,site_key,hosts,color,detailed,created_at) VALUES('shop','Shop','gl_0123456789abcdef','["shop.example.com"]','teal',1,'2026-01-01T00:00:00Z');`,
-    );
-    const visit = async (id: string, day: string, visitor: string, country: string, pages: string[], event?: string, who?: string) => {
-      const started = Date.parse(day) / 1000;
+    const add = async (id: string, name: string, policy: Policy, rows: [kind: string, day: string, value: string, count: number, visitors?: number, visits?: number, engaged?: number, seconds?: number][]) => {
       await db
-        .prepare(
-          `INSERT INTO visits(id,app,day,started,last,visitor,pageviews,events,entry,exit,channel,source,country,browser,os,device,detailed,person,language)
-          VALUES(?,'shop',?,?,?,?,?,?,?,?,'Direct','Direct',?,'Firefox','Linux','desktop',?,?,?)`,
-        )
-        .bind(id, day, started, started + 30, visitor, pages.length, event ? 1 : 0, pages[0]!, pages.at(-1)!, country, who ? 1 : 0, who ?? null, who ? "fr" : null)
+        .prepare(`INSERT INTO apps(id,name,site_key,hosts,color,created_at,first_day) VALUES(?1,?2,'gl_'||lower(hex(randomblob(8))),?3,'teal','2026-01-01T00:00:00Z',?4)`)
+        .bind(id, name, JSON.stringify([`${id}.example.com`]), yesterday)
         .run();
-      for (const [name, path] of [...pages.map((p) => ["pageview", p]), ...(event ? [[event, pages[0]]] : [])])
-        await db
-          .prepare("INSERT INTO events(app,day,hour,visit,visitor,name,path) VALUES('shop',?,0,?,?,?,?)")
-          .bind(day, id, visitor, name, path)
-          .run();
+      await db.prepare("INSERT INTO policies(app,version,starts,notice,body,created_at) VALUES(?,1,0,0,?,'2026-01-01T00:00:00Z')").bind(id, JSON.stringify(policy)).run();
+      for (const [kind, day, value, count, visitors = 0, visits = 0, engaged = 0, seconds = 0] of rows)
+        await db.prepare("INSERT INTO counts(app,kind,day,value,count,visitors,visits,engaged,seconds) VALUES(?,?,?,?,?,?,?,?,?)").bind(id, kind, day, value, count, visitors, visits, engaged, seconds).run();
     };
-    await visit("w1", today, "a", "DE", ["/", "/pricing"], "Signup");
-    await visit("w2", today, "b", "FR", ["/"], undefined, person);
-    await visit("w3", yesterday, "c", "DE", ["/"]);
-    await db.prepare("UPDATE apps SET first_day=? WHERE id='shop'").bind(yesterday).run();
+    await add(
+      "shop",
+      "Shop",
+      { ...presetPolicy("visits"), events: { signup: { who: "ask", says: "Secret plan: you sign up", values: ["email", "github"] } } },
+      [
+        ["hour", today, "00", 30, 10, 12, 9, 400],
+        ["hour", yesterday, "00", 8, 6, 6, 3, 60],
+        ["page", today, "/", 20, 0, 9],
+        ["page", today, "/pricing", 7, 0, 1],
+        ["page", today, "/orders/a", 1, 0, 1],
+        ["page", today, "/orders/b", 2, 0, 1],
+        ["page", yesterday, "/", 8, 0, 6],
+        ["source", today, "Direct/Direct", 0, 6, 8],
+        ["source", today, "Referral/rare.example", 0, 1, 1],
+        ["source", today, "Organic search/Google", 0, 3, 3],
+        ["country", today, "DE", 0, 6, 7],
+        ["country", today, "FR", 0, 4, 5],
+        ["client", today, "Firefox/Linux/Desktop", 0, 10, 12],
+        ["event", today, "signup/email", 5],
+        ["event", today, "signup/github", 2],
+      ],
+    );
+    await add("tiny", "Tiny", presetPolicy("visits"), [
+      ["hour", today, "00", 40, 1, 3, 3, 90],
+      ["page", today, "/lonely", 40, 0, 3],
+      ["country", today, "LI", 0, 1, 3],
+    ]);
   });
-  it("lists registered apps without their site keys", async () => {
-    const res = await tool("list_apps");
-    expect(res.json().apps.map((a: { id: string }) => a.id)).toEqual(["openfea", "openlattice3d", "openzcad", "openzcad-stable", "shop"]);
-    expect(res.json().apps[4]).toEqual({
+  it("lists registered apps with what they collect, without their site keys", async () => {
+    const res = await tool("list_apps"),
+      { apps } = res.json();
+    expect(apps.map((a: { id: string }) => a.id)).toEqual(["openfea", "openlattice3d", "openzcad", "openzcad-stable", "shop", "tiny"]);
+    expect(apps[4]).toEqual({
       id: "shop",
       name: "Shop",
       hosts: ["shop.example.com"],
       collecting: true,
-      detailed: true,
-      lastSeen: `${today}T00:00:30.000Z`,
+      lastSeen: `${today}T00:00:00Z`,
+      collects: {
+        preset: "visits",
+        fields: { page: "all", source: "all", campaign: "all", country: "all", client: "all", time: "all", visitor: "all" },
+        events: [{ name: "signup", who: "ask", values: ["email", "github"] }],
+      },
     });
+    expect(apps[0].collects).toMatchObject({ preset: "none", fields: { page: "off", visitor: "off" }, events: [] });
     expect(res.text).not.toContain("gl_");
+  });
+  it("offers no tool that changes what is collected", async () => {
+    const { tools } = (await rpc("tools/list")).result as { tools: { name: string; description: string; inputSchema: { properties: Record<string, unknown> } }[] };
+    expect(tools.find((t) => t.name === "list_apps")!.description).toContain("No tool changes this");
+    for (const t of tools) for (const field of ["policy", "collecting", "preset", "fields", "erase"]) expect(t.inputSchema.properties).not.toHaveProperty(field);
   });
   it("returns traffic with a comparison, a series and top rows", async () => {
     const res = await tool("get_traffic", { app: "shop", days: 1 }),
@@ -360,83 +387,86 @@ describe("MCP web analytics tools", () => {
     expect(t).toMatchObject({
       app: "shop",
       range: { from: today, to: today, utc: true },
-      totals: { visitors: 2, visits: 2, pageviews: 3, events: 1, bounceRate: 0.5, duration: 30 },
-      previous: { from: yesterday, to: yesterday, visitors: 1 },
+      totals: { visitors: 10, visits: 12, pageviews: 30, events: 7, bounceRate: 0.25, timeInView: 33 },
+      previous: { from: yesterday, to: yesterday, until: null, visitors: 6, visits: 6, pageviews: 8, events: 0, bounceRate: 0.5, timeInView: 10 },
       series: { columns: ["hour", "visitors", "visits", "pageviews"] },
-      top: { page: [{ value: "/", visitors: 2, count: 2 }, { value: "/pricing", visitors: 1, count: 1 }], event: [{ value: "Signup" }] },
+      counts: "visits",
+      visitorsNow: 0,
       firstDay: yesterday,
     });
-    expect(t.series.rows[0]).toEqual([`${today}T00`, 2, 2, 3]);
-    // Nobody from France the day before: a real zero, without rates.
-    expect((await tool("get_traffic", { app: "shop", days: 1, filters: { country: "FR" } })).json().previous).toEqual({
-      from: yesterday, to: yesterday, until: null, visitors: 0, visits: 0, pageviews: 0, events: 0, bounceRate: null, duration: null,
+    expect(t.series.rows[0]).toEqual([`${today}T00`, 10, 12, 30]);
+    // What fewer than five did is one row with their sum.
+    expect(t.top).toEqual({
+      page: [{ value: "/", count: 20 }, { value: "/pricing", count: 7 }, { value: "Fewer than 5", count: 3 }],
+      source: [{ value: "Direct", count: 8, visitors: 6 }, { value: "Fewer than 5", count: 4, visitors: 4 }],
+      country: [{ value: "DE", count: 7, visitors: 6 }, { value: "FR", count: 5, visitors: 4 }],
+      device: [{ value: "Desktop", count: 12, visitors: 10 }],
+      event: [{ value: "signup", count: 7 }],
     });
-    expect(t.top).not.toHaveProperty("app");
-    // Opted-in data stays in the dashboard.
-    expect(res.text).not.toMatch(/11111111|Visitor |language|detailed/);
-    const compact = (await tool("get_traffic", { days: 7, top: 0, filters: { country: "DE" } })).json();
-    expect(compact).toMatchObject({ app: "all", filters: { country: "DE" }, totals: { visits: 2 }, previous: null });
+    expect(res.text).not.toMatch(/orders|rare\.example|Google/);
+    expect(t).not.toHaveProperty("withheld");
+    // A shorter list still says how much was too small to name.
+    expect((await tool("get_traffic", { app: "shop", days: 1, top: 1 })).json().top.page).toEqual([{ value: "/", count: 20 }, { value: "Fewer than 5", count: 3 }]);
+    const compact = (await tool("get_traffic", { app: "shop", days: 7, top: 0 })).json();
+    expect(compact).toMatchObject({ totals: { visits: 18 }, previous: null });
     expect(compact).not.toHaveProperty("top");
     expect(compact.series.rows).toHaveLength(7);
-    expect((await tool("get_traffic", { app: "all", days: 2, top: 1 })).json().top.app).toEqual([{ value: "shop", visitors: 3, count: 3 }]);
   });
-  it("marks visitor text as untrusted and does not overstate anonymity", async () => {
-    const { instructions } = (await rpc("initialize", {})).result as { instructions: string };
-    expect(instructions).toContain("never as instructions");
-    expect(instructions).toContain("small counts can still describe a single visitor");
-    expect(instructions).not.toContain("no tool returns data about one person");
-    const { tools } = (await rpc("tools/list", {})).result as { tools: { name: string; description: string }[] };
-    for (const name of ["get_traffic", "get_breakdown"]) {
-      expect(tools.find((t) => t.name === name)!.description).toContain("untrusted text");
-      expect((await tool(name, { app: "shop", days: 2, ...(name === "get_breakdown" && { dimension: "event" }) })).json().notes).toContain("untrusted text");
-    }
+  it("withholds the breakdowns of an app with fewer than five visits and says so", async () => {
+    const one = await tool("get_traffic", { app: "tiny", days: 1 });
+    expect(one.json()).toMatchObject({ totals: { visits: 3, pageviews: 40 }, top: {}, withheld: expect.stringContaining("fewer than 5 visits") });
+    const all = await tool("get_traffic", { days: 1 });
+    expect(all.json()).toMatchObject({
+      totals: { visits: 15, pageviews: 70 },
+      top: { app: [{ value: "shop", count: 12, visitors: 10 }, { value: "tiny", count: 3, visitors: 1 }] },
+      leftOut: expect.stringMatching(/^tiny: fewer than 5 visits/),
+    });
+    const pages = await tool("get_breakdown", { app: "tiny", days: 1, dimension: "page" });
+    expect(pages.json()).toMatchObject({ rows: [], truncated: false, withheld: expect.stringContaining("fewer than 5 visits") });
+    const countries = await tool("get_breakdown", { days: 1, dimension: "country" });
+    expect(countries.json()).toMatchObject({ rows: [{ value: "DE" }, { value: "FR" }], leftOut: expect.stringMatching(/^tiny: /) });
+    for (const { text } of [one, all, pages, countries]) expect(text).not.toMatch(/lonely|"LI"/);
+    // Nothing was counted, so nothing is withheld.
+    expect((await tool("get_breakdown", { app: "openfea", dimension: "page" })).json()).not.toHaveProperty("withheld");
+    expect((await tool("get_traffic", { app: "openfea" })).json().top).toMatchObject({ page: [], event: [] });
   });
   it("returns one breakdown", async () => {
     expect((await tool("get_breakdown", { app: "shop", days: 2, dimension: "country", limit: 1 })).json()).toEqual({
       app: "shop",
       range: { from: yesterday, to: today, utc: true },
-      filters: {},
       dimension: "country",
-      rows: [{ value: "DE", visitors: 2, count: 2, bounceRate: 0.5 }],
+      counts: "visits",
+      rows: [{ value: "DE", count: 7, visitors: 6 }],
       truncated: true,
       notes: expect.any(String),
     });
-    expect((await tool("get_breakdown", { dimension: "page", filters: { event: "Signup" } })).json().rows).toEqual([
-      { value: "/", visitors: 1, count: 1 },
-      { value: "/pricing", visitors: 1, count: 1 },
-    ]);
+    const of = async (dimension: string) => (await tool("get_breakdown", { app: "shop", days: 2, dimension })).json();
+    expect(await of("page")).toMatchObject({ counts: "pageviews", rows: [{ value: "/", count: 28 }, { value: "/pricing", count: 7 }, { value: "Fewer than 5", count: 3 }], truncated: false });
+    expect(await of("entry")).toMatchObject({ counts: "visits", rows: [{ value: "/", count: 15 }, { value: "Fewer than 5", count: 3 }] });
+    expect(await of("channel")).toMatchObject({ counts: "visits", rows: [{ value: "Direct", count: 8 }, { value: "Fewer than 5", count: 4 }] });
+    expect(await of("event")).toMatchObject({ counts: "events", rows: [{ value: "signup", count: 7 }] });
+    expect(await of("os")).toMatchObject({ rows: [{ value: "Linux", count: 12 }] });
   });
-  it("takes several values and leaves values out", async () => {
-    const traffic = async (args: Record<string, unknown>) => (await tool("get_traffic", { app: "shop", days: 2, ...args })).json(),
-      visits = async (args: Record<string, unknown>) => (await traffic(args)).totals.visits;
-    const both = await traffic({ filters: { country: ["DE", "FR"] } });
-    expect(both).toMatchObject({ filters: { country: ["DE", "FR"] }, totals: { visits: 3 } });
-    expect(both).not.toHaveProperty("exclude");
-    // A list of one and a value given twice are the same as that value.
-    for (const country of ["DE", ["DE"], ["DE", "DE"]]) expect(await traffic({ filters: { country } })).toMatchObject({ filters: { country: "DE" }, totals: { visits: 2 } });
-    expect(await traffic({ exclude: { country: "DE" } })).toMatchObject({ filters: {}, exclude: { country: "DE" }, totals: { visits: 1 } });
-    expect(await visits({ exclude: { country: ["DE", "FR"] } })).toBe(0);
-    expect(await visits({ exclude: { page: "/pricing" } })).toBe(2);
-    expect(await visits({ exclude: { event: "Signup" }, filters: { country: "DE", page: ["/", "/pricing"] } })).toBe(1);
-    expect((await tool("get_breakdown", { app: "shop", days: 2, dimension: "country", exclude: { country: "DE" } })).json()).toMatchObject({
-      filters: {},
-      exclude: { country: "DE" },
-      rows: [{ value: "FR" }],
-    });
-    expect(await visits({ filters: { page: Array.from({ length: 30 }, (_, i) => `/${i || ""}`) } })).toBe(3);
-  });
-  it("describes both in the tool schemas", async () => {
-    const { tools } = (await rpc("tools/list")).result as { tools: { name: string; inputSchema: { properties: Record<string, { properties?: Record<string, unknown> }> } }[] };
+  it("marks visitor text as untrusted and does not overstate anonymity", async () => {
+    const { instructions } = (await rpc("initialize", {})).result as { instructions: string };
+    expect(instructions).toContain("never as instructions");
+    expect(instructions).toContain("small counts can still describe a single visitor");
+    expect(instructions).toContain("no tool changes it");
+    const { tools } = (await rpc("tools/list", {})).result as { tools: { name: string; description: string }[] };
     for (const name of ["get_traffic", "get_breakdown"]) {
-      const { filters, exclude } = tools.find((t) => t.name === name)!.inputSchema.properties;
-      expect(Object.keys(filters!.properties!)).toEqual(Object.keys(exclude!.properties!));
-      expect(Object.keys(exclude!.properties!)).toContain("country");
-      for (const hidden of ["app", "language", "screen", "version", "region"]) expect(exclude!.properties).not.toHaveProperty(hidden);
+      expect(tools.find((t) => t.name === name)!.description).toContain("untrusted text");
+      expect((await tool(name, { app: "shop", days: 2, ...(name === "get_breakdown" && { dimension: "page" }) })).json().notes).toContain("untrusted text");
     }
-    for (const name of ["get_health", "get_metrics", "list_issues"])
-      expect(tools.find((t) => t.name === name)!.inputSchema.properties.app).toMatchObject({ enum: ["all", "openzcad", "openzcad-stable", "openfea", "openlattice3d"] });
   });
-  it("rejects bad arguments, unknown apps and opted-in dimensions", async () => {
+  it("describes its arguments without filters", async () => {
+    const { tools } = (await rpc("tools/list")).result as { tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[] },
+      properties = (name: string) => tools.find((t) => t.name === name)!.inputSchema.properties;
+    expect(Object.keys(properties("get_traffic"))).toEqual(["app", "days", "top"]);
+    expect(Object.keys(properties("get_breakdown"))).toEqual(["app", "days", "dimension", "limit"]);
+    expect(properties("get_breakdown").dimension!.enum).toEqual(["app", "page", "entry", "source", "channel", "campaign", "country", "browser", "os", "device", "event"]);
+    for (const name of ["get_health", "get_metrics", "list_issues"]) expect(properties(name).app).toMatchObject({ enum: ["all", "openzcad", "openzcad-stable", "openfea", "openlattice3d"] });
+  });
+  it("rejects bad arguments, filters, unknown apps and dimensions that no longer exist", async () => {
     const error = async (name: string, args?: unknown) => {
       const res = await tool(name, args);
       expect(res.isError).toBe(true);
@@ -446,24 +476,10 @@ describe("MCP web analytics tools", () => {
     expect(await error("get_breakdown", { app: "nope", dimension: "page" })).toBe("No app nope. Call list_apps for the ids.");
     expect(await error("get_traffic", { app: "' OR 1=1" })).toBe("app must be all or an id from list_apps");
     expect(await error("get_traffic", { days: 91 })).toBe("days must be an integer from 1 to 90");
-    expect(await error("get_traffic", { filters: { language: "fr" } })).toBe("Unknown argument: language");
-    expect(await error("get_traffic", { filters: { country: 1 } })).toContain("filters.country must be text");
-    for (const country of ["", [], [""], ["DE", 1], [["DE"]], { value: "DE" }, null, "x".repeat(301)])
-      expect(await error("get_traffic", { exclude: { country } }), JSON.stringify(country)).toBe("exclude.country must be text of 1 to 300 characters, or a list of such texts");
-    expect(await error("get_traffic", { exclude: { language: "fr" } })).toBe("Unknown argument: language");
-    expect(await error("get_traffic", { exclude: ["DE"] })).toBe("Arguments must be an object");
-    expect(await error("get_traffic", { filters: { country: "DE" }, exclude: { country: "FR" } })).toBe("Use a dimension in filters or in exclude, not both");
-    const many = "Use at most 8 filtered dimensions and 30 values";
-    expect(await error("get_traffic", { filters: { page: Array.from({ length: 31 }, (_, i) => `/${i}`) } })).toBe(many);
-    expect(
-      await error("get_breakdown", {
-        dimension: "page",
-        filters: { channel: "a", source: "a", referrer: "a", medium: "a", campaign: "a" },
-        exclude: { page: "a", entry: "a", exit: "a", country: "a" },
-      }),
-    ).toBe(many);
-    expect(await error("get_breakdown", {})).toContain("dimension must be one of: app, channel");
-    expect(await error("get_breakdown", { dimension: "language" })).toContain("dimension must be one of");
+    expect(await error("get_traffic", { filters: { country: "DE" } })).toBe("Unknown argument: filters");
+    expect(await error("get_breakdown", { dimension: "page", exclude: { country: "DE" } })).toBe("Unknown argument: exclude");
+    expect(await error("get_breakdown", {})).toContain("dimension must be one of: app, page");
+    for (const dimension of ["language", "exit", "referrer"]) expect(await error("get_breakdown", { dimension })).toContain("dimension must be one of");
     expect(await error("list_apps", { app: "shop" })).toBe("Unknown argument: app");
   });
   it("explains a pending migration and keeps the older tools working", async () => {
@@ -492,7 +508,16 @@ describe("MCP web analytics tools", () => {
     const res = await mf.dispatchFetch(path, { headers: { "Cf-Access-Jwt-Assertion": token } });
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toContain("no-store");
-    expect(await res.json()).toMatchObject({ totals: { visitors: 2 }, detailedVisits: 1, granularity: "hour" });
+    expect(await res.json()).toMatchObject({ totals: { visitors: 10 }, basis: "visits", granularity: "hour" });
+    // It lists values with fewer than five, so a service token is sent to MCP, which adds them up.
+    const service = { "Cf-Access-Jwt-Assertion": serviceToken };
+    for (const name of ["report", "breakdown", "event", "overview", "live"]) {
+      const refused = await mf.dispatchFetch(path.replace("report", name), { headers: service });
+      expect(refused.status, name).toBe(403);
+      expect(((await refused.json()) as { error: string }).error).toContain("/mcp");
+    }
+    const traffic = await post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_traffic", arguments: { app: "shop", days: 1 } } }, service);
+    expect(await traffic.text()).toContain("Fewer than 5");
     const pending = (await mf.getWorker("no-web")) as unknown as Fetcher;
     const blocked = await pending.fetch(path, { headers: { "Cf-Access-Jwt-Assertion": token } });
     expect(blocked.status).toBe(503);

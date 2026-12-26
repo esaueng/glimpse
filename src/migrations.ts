@@ -13,11 +13,12 @@
 //   Ingestion falls back to the older columns (src/index.ts).
 //   "openzcad_stable_app" adds a registry row: until then only that app's web pages and settings
 //   wait for it (missingForApp), and the dashboard lists it from its own stand-in.
-// "web_retention" is no page: the daily job needs only the tables, so expired data goes even while a
-// later analytics migration is pending.
+// "web_retention" and "web_counts" are no pages but what the scheduled jobs need: the tables of
+// visit records and salts, and those of the totals. Expired data goes from the ones that exist, even
+// while a later analytics migration is pending.
 import { isBuiltinApp } from "./contract";
 
-export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels" | "openzcad_stable_app" | "analytics" | "web_retention";
+export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels" | "openzcad_stable_app" | "analytics" | "web_retention" | "web_counts";
 export const OPTIONAL_SURFACES = [
   "census_activity",
   "openzcad_channels",
@@ -38,6 +39,7 @@ export const REQUIRED_MIGRATIONS = {
   "0008_web_analytics.sql": ["analytics", "web_retention"],
   "0009_first_visit.sql": ["analytics"],
   "0010_openzcad_stable_app.sql": ["openzcad_stable_app"],
+  "0011_counts.sql": ["analytics", "web_counts"],
 } as const satisfies Record<string, readonly Surface[]>;
 
 // Wrangler's default ledger table (wrangler.jsonc sets no `migrations_table`).

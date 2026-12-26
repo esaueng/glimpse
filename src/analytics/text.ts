@@ -6,6 +6,7 @@ const EMAIL = /[^\s@]@[^\s@]+\.[^\s@]/,
   mixed = (s: string) => /[a-z]/.test(s) && /[A-Z]/.test(s),
   // No name is this long, and some rules take quadratic time on one long word.
   LONG = 1000,
+  NAME_MAX = 100,
   OVERLONG = new RegExp(`(?<![^\\s/])[^\\s/]{${LONG + 1},}[^]*`);
 
 /** True when a path segment, word or referral code looks like an identifier rather than words. */
@@ -53,6 +54,8 @@ function isSecret(raw: string): boolean {
   );
 }
 
+/** Without halves of characters outside the basic plane, which a cut leaves and a database cannot store. */
+export const whole = (text: string) => text.replace(/\p{Cs}/gu, "");
 /** One percent-encoded character: its lead byte decides how many bytes follow. */
 const ENCODED = /%[0-7][0-9a-f]|%[cd][0-9a-f]%[89ab][0-9a-f]|%e[0-9a-f](?:%[89ab][0-9a-f]){2}|%f[0-7](?:%[89ab][0-9a-f]){3}/gi;
 const decodeOne = (match: string) => {
@@ -69,16 +72,15 @@ const decodeOne = (match: string) => {
 export function decode(text: string): string {
   let value = text;
   for (let next; (next = value.replace(ENCODED, decodeOne)) !== value; ) value = next;
-  return value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return whole(value.replace(/[\u0000-\u001f\u007f]+/g, " ")).trim();
 }
 
 /**
- * Event names, campaign fields and property text as they are stored. Addresses are replaced as
- * whole words, also in other scripts and percent-encoded; the shared scrubber does the rest.
- * `strict` also replaces every word that would be ":id" in a path. The text ends at a word of more
- * than 1000 characters.
+ * Text with identifiers and secrets replaced by a word in brackets. Addresses are replaced as whole
+ * words, also in other scripts and percent-encoded, and so is every word that would be ":id" in a
+ * path; the shared scrubber does the rest. The text ends at a word of more than 1000 characters.
  */
-export function cleanText(text: string, max: number, strict = false): string | null {
+export function cleanText(text: string, max: number): string | null {
   const words = (value: string, replace: (word: string) => string) => value.replace(/[^\s/]+/g, replace);
   const readable = words(text.replace(OVERLONG, "[id]"), (word) => {
     const decoded = decode(word);
@@ -89,17 +91,22 @@ export function cleanText(text: string, max: number, strict = false): string | n
     return clean === plain ? word : (clean ?? "");
   });
   const clean = scrub(readable, LONG, isSecret);
-  return clean && scrub(strict ? words(clean, (word) => (isIdentifier(decode(word)) ? "[id]" : word)) : clean, max, isSecret);
+  return clean && scrub(words(clean, (word) => (isIdentifier(decode(word)) ? "[id]" : word)), max, isSecret);
 }
 
-const CREDENTIAL =
-  /^(?:(?:access|api|encryption|private|secret|signing)?keys?|\w*(?:tokens?|secrets?|passwords?)|pass|passwd|pwd|pass(?:code|phrase|key)s?|credentials?|sessions?|sessionid|cookies?|jwts?|o?auth|authorization|bearer)$/;
-/** Property names that suggest a credential: "accessKey", "session_id", "user-password". */
-export const isCredentialName = (name: string) =>
-  scrub(`${name}=x`) !== `${name}=x` ||
-  name
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z]+/)
-    .some((word) => CREDENTIAL.test(word));
+/** Holds an "@", also the wide forms of other keyboards: an address or a handle such as @jane. */
+export const hasHandle = (text: string) => /[@\uff20\ufe6b]/.test(text);
+/** Letters and digits that keep taking turns, such as "x7k9q2": a code, not "spring2026" or "web3summit". */
+const isCode = (word: string) =>
+  word.split(/[^A-Za-z0-9]+/).some((part) => part.length >= 6 && (part.match(/[a-z]+|\d+/gi) ?? []).length > 3);
+
+/**
+ * The name of a campaign or source as it is stored: words that hold an identifier, an address, a
+ * handle or a code are left out, and null when nothing is left. Names are the sender's own, so
+ * unlike in a path nothing stands for what is missing.
+ */
+export function cleanName(text: string): string | null {
+  const clean = cleanText(decode(text), NAME_MAX) ?? "",
+    kept = clean.split(" ").filter((word) => !/\[(?:email|id|ip|n|secret|token)\]/.test(word) && !hasHandle(word) && !isCode(word)).join(" ");
+  return /[\p{L}\p{N}\p{So}]/u.test(kept) ? kept : null;
+}

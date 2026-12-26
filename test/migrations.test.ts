@@ -28,11 +28,14 @@ describe("REQUIRED_MIGRATIONS", () => {
     expect(requiredFor("cloudflare")).toEqual(["0004_cloudflare.sql"]);
     expect(requiredFor("census_activity")).toEqual(["0005_census_activity.sql"]);
     expect(requiredFor("openzcad_channels")).toEqual(["0007_openzcad_channels.sql"]);
-    expect(requiredFor("analytics")).toEqual(["0008_web_analytics.sql", "0009_first_visit.sql"]);
+    expect(requiredFor("analytics")).toEqual(["0008_web_analytics.sql", "0009_first_visit.sql", "0011_counts.sql"]);
+    // Expired visit records and salts go even while the totals' tables are missing.
+    expect(requiredFor("web_retention")).toEqual(["0008_web_analytics.sql"]);
+    expect(requiredFor("web_counts")).toEqual(["0011_counts.sql"]);
     expect(requiredFor("openzcad_stable_app")).toEqual(["0010_openzcad_stable_app.sql"]);
   });
   it("never lets an optional surface's migration block a page", () => {
-    const blocking = ["stats", "cloudflare", "issues", "analytics", "web_retention"] as const;
+    const blocking = ["stats", "cloudflare", "issues", "analytics", "web_retention", "web_counts"] as const;
     for (const surface of OPTIONAL_SURFACES)
       for (const name of requiredFor(surface))
         for (const page of blocking) expect(requiredFor(page)).not.toContain(name);
@@ -248,6 +251,9 @@ describe("pending-migration guard on authenticated API paths", () => {
       web = (app: string) => get(`/api/analytics/report?app=${app}&from=${today}&to=${today}`);
     expect(await pending(await web("openzcad"))).toEqual(requiredFor("analytics"));
     for (const name of ["0006_issues.sql", "0008_web_analytics.sql", "0009_first_visit.sql"]) await applyMigration(db, name);
+    // The totals replace the visit records, so the pages wait for their tables too.
+    expect(await pending(await web("openzcad"))).toEqual(["0011_counts.sql"]);
+    await applyMigration(db, "0011_counts.sql");
     for (const app of ["all", "openzcad", "openfea"]) expect((await web(app)).status, app).toBe(200);
     expect(await pending(await web("openzcad-stable"))).toEqual(["0010_openzcad_stable_app.sql"]);
     // Its totals and issues do not need the entry.

@@ -1,14 +1,15 @@
 // The page map: what exists, what each page shows, and which apps it applies to.
-import { MAX_FILTER_VALUE, type AppConfig, type Color, type Filter } from "../../src/analytics/contract";
+import type { AppConfig, Color } from "../../src/analytics/contract";
+import { EVENT_NAME, presetPolicy } from "../../src/analytics/policy";
 import { APP_NAMES, BUILTIN_APPS, type BuiltinApp } from "../../src/contract";
-import { portableFilters, readFilters, readScope, type Scope } from "../ranges";
+import { readScope, type Scope } from "../ranges";
 
 export type Page = {
   id: string;
   title: string;
   /** Tabs of one group stand together. Settings is behind the gear and has tabs of its own. */
   group: "overview" | "web" | "product" | "costs" | "settings";
-  /** Web analytics: uses the app registry and, in the web group, filters. */
+  /** Web analytics: uses the app registry. */
   web?: boolean;
   /** Daily aggregates sent through service bindings by the built-in apps. */
   stats?: boolean;
@@ -19,7 +20,6 @@ export const pages = [
   { id: "home", title: "Overview", group: "overview", web: true, stats: true },
   { id: "traffic", title: "Traffic", group: "web", web: true },
   { id: "events", title: "Events", group: "web", web: true },
-  { id: "audience", title: "Audience", group: "web", web: true },
   { id: "usage", title: "Usage", group: "product", stats: true, builtinOnly: true },
   { id: "performance", title: "Performance", group: "product", stats: true, builtinOnly: true },
   { id: "storage", title: "Storage", group: "product", stats: true, builtinOnly: true },
@@ -32,49 +32,38 @@ export const pages = [
 export type View = (typeof pages)[number]["id"];
 export const pageOf = (view: View): Page & { id: View } => pages.find((p) => p.id === view)!;
 export const isView = (view: string): view is View => pages.some((p) => p.id === view);
-/** Pages that read and write `f=` filters. */
-export const filtered = (view: View) => pageOf(view).group === "web";
 /** Settings cover every app: the chosen one only says which to return to. */
 export const isSettings = (view: View) => pageOf(view).group === "settings";
 
-// Earlier links named the pages Overview, Diagnostics and Cloudflare.
+// Names in earlier links. Audience showed single visitors, which Glimpse no longer keeps.
 const legacyViews: Record<string, View> = {
   overview: "usage",
   diagnostics: "issues",
   cloudflare: "costs",
+  audience: "traffic",
 };
 
 export type Place = {
   range: Scope;
   view: View;
-  filters: Filter[];
-  /** The event being looked at on Events. It is not a filter, so it never narrows another page. */
+  /** The event being looked at on Events. */
   event: string | null;
   notice: string;
 };
-/**
- * The filters and event a page opens with. Events lists every event, so a filter by one, from
- * another page or an earlier link, becomes the event to look at. Leaving events out, or asking
- * for several, is a real filter there too, and so is any beside an event that is already named.
- */
-export function selection(view: View, filters: Filter[], event: string | null = null): Pick<Place, "filters" | "event"> {
-  if (view !== "events") return { filters, event: null };
-  if (event !== null) return { filters, event };
-  const one = filters.find((f) => f.dim === "event" && !f.not && f.values.length === 1);
-  return { filters: filters.filter((f) => f !== one), event: one?.values[0] ?? null };
-}
+/** Said once for a link from before: the address is rewritten without its filters. */
+export const NO_FILTERS = "This link had filters. They are gone because Glimpse now keeps only daily totals, not single visits.";
 export function readPlace(search: string, now = new Date()): Place {
   const query = new URLSearchParams(search),
     raw = query.get("view") ?? "",
     event = query.get("event"),
     view = isView(raw) ? raw : (legacyViews[raw] ?? "home"),
     { scope, notice } = readScope(search, now),
-    read = filtered(view) ? readFilters(search, scope.app) : { filters: [], notice: "" };
+    old = query.has("f") && pageOf(view).group === "web";
   return {
     range: scope,
     view,
-    ...selection(view, read.filters, event && event.length <= MAX_FILTER_VALUE ? event : null),
-    notice: [notice, read.notice].filter(Boolean).join(" "),
+    event: view === "events" && event !== null && EVENT_NAME.test(event) ? event : null,
+    notice: [notice, old && NO_FILTERS].filter(Boolean).join(" "),
   };
 }
 
@@ -85,10 +74,6 @@ export const applies = (page: Page, app: AppConfig | undefined) => !page.builtin
 export const viewForApp = (view: View, app: AppConfig | undefined): View =>
   isSettings(view) ? "home" : applies(pageOf(view), app) ? view : "traffic";
 
-/** Filters to carry to another page or app. */
-export const carriedFilters = (filters: Filter[], from: Place, view: View, app: string) =>
-  !filtered(view) ? [] : app === from.range.app ? filters : portableFilters(filters);
-
 const colors: Record<BuiltinApp, Color> = { openzcad: "blue", "openzcad-stable": "amber", openfea: "green", openlattice3d: "violet" };
 /** Stand-ins while the registry cannot be read, so the built-in apps' pages keep working. */
 export const builtinApps: AppConfig[] = BUILTIN_APPS.map((id) => ({
@@ -98,10 +83,15 @@ export const builtinApps: AppConfig[] = BUILTIN_APPS.map((id) => ({
   hosts: [],
   color: colors[id],
   collecting: true,
-  detailed: false,
   builtin: true,
   createdAt: "",
   lastSeen: null,
+  policy: presetPolicy("none"),
+  policyVersion: 0,
+  pending: null,
+  counted: false,
+  refusals: [],
+  refusedHost: null,
 }));
 /**
  * The registry with every built-in app in it. OpenZCAD Stable gets its entry from migration 0010;

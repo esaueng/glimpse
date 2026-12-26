@@ -19,4 +19,7 @@ const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"?#]+\.(?:js|css))"
 assert(assets.some((match) => match[1].endsWith('.js')), 'Built dashboard script is missing');
 assert(assets.some((match) => match[1].endsWith('.css')), 'Built dashboard stylesheet is missing');
 for (const [, asset] of assets) await access(resolve(root, 'dist', `.${asset}`));
-console.log('PASS: clean Wrangler dry-run generated the dashboard and its referenced assets.');
+// The Worker puts each site's settings in this one place of the script.
+const tracker = await readFile(resolve(root, 'dist/t/script.js'), 'utf8');
+assert.equal(tracker.split('__GLIMPSE_SITE__').length, 2, 'The built tracker must hold its placeholder exactly once');
+console.log('PASS: clean Wrangler dry-run generated the dashboard, its referenced assets and the tracker.');

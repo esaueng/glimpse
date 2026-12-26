@@ -4,6 +4,7 @@ import "./analytics.css";
 import "./overview.css";
 import { useState, type ReactNode } from "react";
 import { previousPeriod, type AppConfig, type Overview, type OverviewApp, type Point, type Report, type Totals } from "../../src/analytics/contract";
+import { sendsAnything } from "../../src/analytics/policy";
 import { isBuiltinApp } from "../../src/contract";
 import { isoDay } from "../../src/dates";
 import { TableScroll } from "../charts";
@@ -15,24 +16,30 @@ import { issueAttention, StatusPill } from "../pages";
 import { SortHeader, sortRows, useUrlSort, type Sortable } from "../table";
 import { AppSwatch, Skeleton } from "../ui";
 import { appState, firstVisit } from "./apps/status";
-import { change, comparedWith, dimLabel, plural, rangeLabel, share } from "./format";
+import { change, comparedWith, countLabel, dimLabel, plural, rangeLabel } from "./format";
 import {
   ChangeText,
+  countsOf,
+  coverage,
   EmptyState,
   failure,
+  LiveNow,
   LoadError,
   Metrics,
-  mixesApps,
-  PageInfo,
+  Note,
+  RankRows,
   SetUp,
+  TooFew,
   useCompare,
   useFirstArrival,
   useLive,
   useQuery,
   useStatus,
+  wholeOf,
+  arrivalsNote,
 } from "./parts";
 import type { AnalyticsPageProps } from "./props";
-import { charted, isPartial, trafficMetrics, unfinishedDay, type Charted } from "./TrafficPage";
+import { charted, isPartial, measuresFor, trafficMetrics, unfinishedDay } from "./TrafficPage";
 import { MiniTrend, TrendChart } from "./TrendChart";
 
 type Navigate = AnalyticsPageProps["navigate"];
@@ -41,28 +48,32 @@ export type OverviewProps = AnalyticsPageProps & {
   issues?: IssuesClient;
 };
 
-/** Combined totals, with rates weighted by visits. */
+const NOTHING: Totals = { visitors: 0, visits: 0, pageviews: 0, events: 0, bounceRate: null, timeInView: null };
+/** Combined totals, with rates weighted by the visits of the apps that have them. */
 export function combine(list: (Totals | null)[]): Totals | null {
   const known = list.filter((t) => t !== null);
   if (!known.length) return null;
   const sum = (of: (t: Totals) => number) => known.reduce((n, t) => n + of(t), 0),
-    visits = sum((t) => t.visits),
-    mean = (key: "bounceRate" | "duration") => (visits ? sum((t) => (t[key] ?? 0) * t.visits) / visits : null);
+    mean = (key: "bounceRate" | "timeInView") => {
+      const having = known.filter((t) => t[key] !== null && t.visits),
+        visits = having.reduce((n, t) => n + t.visits, 0);
+      return visits ? having.reduce((n, t) => n + t[key]! * t.visits, 0) / visits : null;
+    };
   return {
     visitors: sum((t) => t.visitors),
-    visits,
+    visits: sum((t) => t.visits),
     pageviews: sum((t) => t.pageviews),
     events: sum((t) => t.events),
     bounceRate: mean("bounceRate"),
-    duration: mean("duration"),
+    timeInView: mean("timeInView"),
   };
 }
 /**
- * The earlier period of every app together, or null when an app with visits has none: its visits
- * would otherwise count as growth.
+ * The earlier period of every app together, or null when an app with counts has none: they would
+ * otherwise count as growth.
  */
 export const combinePrevious = (apps: OverviewApp[]) =>
-  apps.some((a) => !a.previous && a.totals.visits > 0) ? null : combine(apps.map((a) => a.previous));
+  apps.some((a) => !a.previous && a.totals.pageviews + a.totals.events > 0) ? null : combine(apps.map((a) => a.previous));
 export function combineSeries(apps: OverviewApp[]): Point[] {
   const longest = apps.reduce<Point[]>((best, a) => (a.series.length > best.length ? a.series : best), []);
   return longest.map(({ at }, i) => {
@@ -86,9 +97,13 @@ function healthOf(health: Loaded | null | undefined, id: string, critical: Reado
   const h = appHealth(health, id);
   return h.status === "healthy" && critical.has(id) ? { ...h, status: "degraded" } : h;
 }
+/** Whether an app's visits are known in this range; otherwise it has only pageviews. */
+const hasVisits = ({ app, web }: Pick<Row, "app" | "web">) =>
+  !!web && (web.totals.visits > 0 || (web.totals.pageviews === 0 && app.policy.fields.visitor !== "off"));
 /**
- * Apps that have had visits, built-in apps known only by their requests, those that wait for their
- * first visit, and those still to set up. One that is paused on purpose is neither.
+ * Apps that have counted something, built-in apps known only by their requests, those that wait for their
+ * first visit, and those still to set up. One that is paused on purpose, or told to count nothing,
+ * is neither.
  */
 export function arrange(
   apps: AppConfig[],
@@ -100,7 +115,7 @@ export function arrange(
     const web = overview?.apps.find((o) => o.id === app.id);
     return {
       app,
-      web: web && (app.lastSeen !== null || web.totals.visits > 0) ? web : null,
+      web: web && (app.lastSeen !== null || web.totals.pageviews + web.totals.events > 0) ? web : null,
       health: healthOf(health, app.id, critical),
     };
   });
@@ -115,10 +130,7 @@ export function arrange(
 }
 
 const settled = (points: Point[], now: Date) => (points.length > 2 && isPartial(points, now) ? points.slice(0, -1) : points);
-const useMetric = (): [Charted, (id: string) => void] => {
-  const [id, set] = useQueryParam("metric", "visitors");
-  return [Object.hasOwn(charted, id) ? (id as Charted) : "visitors", set];
-};
+const useMetric = () => useQueryParam("metric", "visitors");
 
 // ---- Table of apps ----------------------------------------------------------------------
 
@@ -137,61 +149,70 @@ const none = <span className="muted">—</span>,
 const given = <T,>(value: T | null | undefined, show: (value: T) => ReactNode) => (value === null || value === undefined ? none : show(value));
 
 /**
- * The figures the apps have: visits, requests or both. An app without visits keeps "—" in their
- * columns, and the line drawn for it says that it counts requests.
+ * The figures the apps have: visits, pageviews, requests or a mix. An app without a figure keeps
+ * "—" in its column, and the line drawn for it says what it counts instead.
  */
 function columnsFor(rows: Row[], now: Date, compare: boolean): Column[] {
-  const visits = rows.some((r) => r.web),
+  const web = rows.some((r) => r.web),
+    visits = rows.some(hasVisits),
+    live = rows.some((r) => r.web && r.web.live !== null),
+    main = visits ? "visitors" : "pageviews",
+    visited = (r: Row) => (hasVisits(r) ? r.web : null),
     requests = rows.some((r) => r.health),
-    moved = ({ web }: Row) => (compare && web ? change(web.totals.visitors, web.previous?.visitors) : null),
+    moved = (r: Row) => (compare && r.web && (!visits || visited(r)) ? change(r.web.totals[main], r.web.previous?.[main]) : null),
     allUsers = "From every user’s API requests";
   const columns: (Column | false)[] = [
     visits && {
       id: "visitors",
       label: "Visitors",
-      by: (r) => r.web?.totals.visitors,
-      cell: (r) => given(r.web, (w) => <strong>{number(w.totals.visitors)}</strong>),
+      by: (r) => visited(r)?.totals.visitors,
+      cell: (r) => given(visited(r), (w) => <strong>{number(w.totals.visitors)}</strong>),
     },
     rows.some(moved) && {
       id: "change",
       label: "Change",
-      by: (r) => (moved(r) ? r.web!.totals.visitors / r.web!.previous!.visitors : null),
+      by: (r) => (moved(r) ? r.web!.totals[main] / r.web!.previous![main] : null),
       cell: (r) => given(moved(r), (c) => <ChangeText change={c} />),
-      title: "Change in visitors",
+      title: `Change in ${main}`,
     },
-    !visits && { id: "requests", label: "API requests", by: (r) => r.health?.requests, cell: (r) => given(r.health, (h) => <strong>{number(h.requests)}</strong>), title: allUsers },
+    !web && { id: "requests", label: "API requests", by: (r) => r.health?.requests, cell: (r) => given(r.health, (h) => <strong>{number(h.requests)}</strong>), title: allUsers },
     {
       id: "trend",
       label: "Trend",
       className: "ov-trend",
-      cell: ({ app, web, health }) => (
-        <span>
-          {web ? (
-            <MiniTrend values={settled(web.series, now).map((p) => p.visitors)} tone={`app-${app.color}`} label={`${app.name} visitors over the range`} />
-          ) : (
-            health && <MiniTrend values={health.dailyRequests} tone={`app-${app.color}`} label={`${app.name} API requests per day`} />
-          )}
-          {visits && !web && !!health?.requests && <span className="ov-trend-note">requests</span>}
-        </span>
-      ),
+      cell: ({ app, web: w, health }) => {
+        const of = hasVisits({ app, web: w }) ? "visitors" : "pageviews",
+          // Said only where the line is not of what the first column counts.
+          note = !web ? "" : w ? (of === main ? "" : of) : health?.requests ? "requests" : "";
+        return (
+          <span>
+            {w ? (
+              <MiniTrend values={settled(w.series, now).map((p) => p[of])} tone={`app-${app.color}`} label={`${app.name} ${of} over the range`} />
+            ) : (
+              health && <MiniTrend values={health.dailyRequests} tone={`app-${app.color}`} label={`${app.name} API requests per day`} />
+            )}
+            {note && <span className="ov-trend-note">{note}</span>}
+          </span>
+        );
+      },
     },
-    visits && { id: "pageviews", label: "Pageviews", by: (r) => r.web?.totals.pageviews, cell: (r) => given(r.web, (w) => number(w.totals.pageviews)) },
-    visits && {
+    web && { id: "pageviews", label: "Pageviews", by: (r) => r.web?.totals.pageviews, cell: (r) => given(r.web, (w) => number(w.totals.pageviews)) },
+    live && {
       id: "online",
-      label: "Online",
+      label: "Now",
       by: (r) => r.web?.live,
-      cell: (r) => given(r.web, (w) => <span className={w.live ? undefined : "muted"}>{number(w.live)}</span>),
-      title: "Active in the last 5 minutes",
+      cell: (r) => given(r.web?.live, (n) => <span className={n ? undefined : "muted"}>{number(n)}</span>),
+      title: "Visitors in the last few minutes",
     },
-    visits && requests && { id: "requests", label: "API requests", by: (r) => r.health?.requests, cell: (r) => given(r.health, (h) => number(h.requests)), title: allUsers },
-    !visits && {
+    web && requests && { id: "requests", label: "API requests", by: (r) => r.health?.requests, cell: (r) => given(r.health, (h) => number(h.requests)), title: allUsers },
+    !web && {
       id: "errors",
       label: "Server errors",
       by: (r) => r.health?.errorRate,
       cell: (r) => given(r.health?.errorRate, (v) => percent(v, 1, 2)),
       title: allUsers,
     },
-    !visits && { id: "slow", label: "Over 1 s", by: (r) => r.health?.slowShare, cell: (r) => given(r.health?.slowShare, (v) => percent(v, 1)), title: allUsers },
+    !web && { id: "slow", label: "Over 1 s", by: (r) => r.health?.slowShare, cell: (r) => given(r.health?.slowShare, (v) => percent(v, 1)), title: allUsers },
     requests && {
       id: "health",
       label: "Health",
@@ -392,50 +413,24 @@ function Health({ health, navigate }: { health: AppHealth; navigate: Navigate })
   );
 }
 
-/** The first rows of a list on Traffic. A row opens Traffic filtered to it. */
+/** The first rows of a list on Traffic. */
 function TopList({ title, dim, report, navigate }: { title: string; dim: "source" | "page"; report: Report; navigate: Navigate }) {
-  const rows = report.breakdowns[dim].slice(0, 5),
-    total = report.totals.visitors,
-    app = report.query.app;
+  const rows = report.breakdowns[dim]?.slice(0, 5) ?? [],
+    arrivals = arrivalsNote(dim, report.basis);
   return (
-    <section className="panel an-card">
+    <section className="panel an-card ov-list">
       <div className="an-card-head">
         <h2>{title}</h2>
-        <button type="button" className="link-button" onClick={() => navigate("traffic", app)}>
+        <button type="button" className="link-button" onClick={() => navigate("traffic", report.query.app)}>
           Open Traffic<span className="sr-only">: {title.toLowerCase()}</span>
         </button>
       </div>
       {rows.length ? (
-        <>
-          <div className="an-row an-row-head ov-row" aria-hidden="true">
-            <span>{dimLabel[dim]}</span>
-            <span>Visitors</span>
-            <span>Share</span>
-          </div>
-          <ol className="an-rows plain">
-            {rows.map((r) => (
-              <li key={r.value}>
-                <button
-                  type="button"
-                  className="an-row ov-row"
-                  aria-label={`${r.value}: ${plural(r.visitors, "visitor")}, ${share(r.visitors, total)}. Open in Traffic`}
-                  title={r.value}
-                  onClick={() => navigate("traffic", app, [{ dim, values: [r.value] }])}
-                >
-                  <span className="an-row-main">
-                    <i className="an-bar" style={{ width: `${(r.visitors / rows[0]!.visitors) * 100}%` }} />
-                    <span className="an-row-label">{r.value}</span>
-                  </span>
-                  <span className="numeric">{number(r.visitors)}</span>
-                  <span className="numeric muted">{share(r.visitors, total)}</span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </>
+        <RankRows dim={dim} rows={rows} total={wholeOf(dim, report)} heading={dimLabel[dim]} unit={countLabel(dim, report.basis)} />
       ) : (
         <p className="empty">None in this range.</p>
       )}
+      {arrivals && rows.length > 0 && <p className="an-note">{arrivals}</p>}
     </section>
   );
 }
@@ -462,7 +457,7 @@ type ContentProps = {
 
 /** Every app: the combined numbers, what needs attention, and the apps side by side. */
 export function AllApps({ overview, apps, health, inbox, navigate, openDay }: ContentProps & { overview: Overview | null }) {
-  const [metric, setMetric] = useMetric(),
+  const [chosen, setMetric] = useMetric(),
     { web, service, waiting, unset } = arrange(apps, overview, health, criticalApps(inbox.list)),
     rows = [...web, ...service.sort((a, b) => (b.health?.requests ?? 0) - (a.health?.requests ?? 0))];
   if (!rows.length)
@@ -492,9 +487,14 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
     sources = web.map((r) => r.web!),
     totals = combine(sources.map((a) => a.totals)),
     series = combineSeries(sources),
+    counting = web.map((r) => r.app),
+    counts = countsOf({ basis: web.some(hasVisits) ? "visits" : "pageviews", totals: totals ?? NOTHING }, counting, "all"),
+    { metric } = measuresFor(counts, chosen),
     chart = charted[metric],
+    // Lines and columns of a measure only for the apps that have it.
+    counted = web.filter((r) => metric === "pageviews" || hasVisits(r)),
     known = service.flatMap((r) => r.health ?? []),
-    compared = !unfinished && !!overview?.comparison && sources.some((a) => a.previous);
+    compared = !unfinished && !!overview && sources.some((a) => a.previous);
   return (
     <>
       {(totals || known.length > 0 || side) && (
@@ -502,7 +502,7 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
           {totals ? (
             <section className="panel an-main" aria-label="All apps together">
               <Metrics
-                items={trafficMetrics({ totals, previous: combinePrevious(sources) }, unfinished).filter((m) => m.charted)}
+                items={trafficMetrics({ totals, previous: combinePrevious(sources) }, counts, unfinished).filter((m) => m.charted)}
                 selected={metric}
                 onSelect={setMetric}
               />
@@ -516,9 +516,9 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
                 height={LOW}
                 onPick={openDay}
                 detail={(i) =>
-                  web.length > 1 && (
+                  counted.length > 1 && (
                     <span className="an-tip-split">
-                      {web.slice(0, 6).map(({ app, web: w }) => (
+                      {counted.slice(0, 6).map(({ app, web: w }) => (
                         <span key={app.id} className="an-tip-row">
                           <AppSwatch app={app} />
                           <strong>{w!.series[i] ? chart.format(chart.of(w!.series[i]) ?? 0) : "—"}</strong>
@@ -528,7 +528,7 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
                     </span>
                   )
                 }
-                columns={metric === "depth" ? [] : web.map(({ app, web: w }) => ({ name: app.name, values: w!.series.map((p) => p[metric]) }))}
+                columns={metric === "depth" ? [] : counted.map(({ app, web: w }) => ({ name: app.name, values: w!.series.map((p) => p[metric]) }))}
               />
             </section>
           ) : (
@@ -540,12 +540,13 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
       {!side && <Calm inbox={inbox} health={!!health} />}
       {/* A new set of columns starts with its own order. */}
       <AppTable key={web.length ? "visits" : "requests"} rows={rows} now={now} compare={!unfinished} open={(id) => navigate("home", id)} />
-      {(compared || (web.length > 0 && health)) && (
-        <p className="an-note">
-          {compared && `${comparedWith(overview!.comparison!)} `}
-          {health && web.length > 0 && "API requests and health count every user of a built-in app, not only web visitors."}
-        </p>
-      )}
+      <Note
+        parts={[
+          compared && comparedWith(overview.comparison),
+          web.length > 0 && coverage(counts, counting, "all"),
+          health && web.length > 0 && "API requests and health count every user of a built-in app, not only web visitors.",
+        ]}
+      />
       {web.length === 0 && waiting.length === 0 && overview ? (
         <SetUpLine action="Open settings" onOpen={() => navigate("apps", "all")}>
           No app counts web visitors yet. Give one a hostname and paste one script tag into its pages.
@@ -565,13 +566,13 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
 const nextStep = (app: AppConfig) =>
   !app.hosts.length
     ? { text: `No website is connected. Add the hostname of ${app.name} and paste one script tag into its pages to count visitors.`, action: "Add hostname" }
-    : !app.collecting
-      ? { text: `Web visits of ${app.name} are not collected.`, action: "Open settings" }
+    : !app.collecting || !sendsAnything(app.policy)
+      ? { text: `Web visits of ${app.name} are not counted.`, action: "Open settings" }
       : { text: `Waiting for the first web visit from ${app.hosts[0]}.`, action: "Get the install snippet" };
 
 /** One app: its own numbers, what needs attention there, and where its visitors come from. */
 export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: ContentProps & { report: Report | null; app: AppConfig }) {
-  const [metric, setMetric] = useMetric(),
+  const [chosen, setMetric] = useMetric(),
     compare = useCompare(),
     h = healthOf(health, app.id, criticalApps(inbox.list)),
     signals = signalsOf(inbox, health, app.id),
@@ -586,6 +587,8 @@ export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: 
       </>
     );
   const step = nextStep(app),
+    counts = countsOf(report ?? { basis: "visits", totals: NOTHING }, [app], app.id),
+    { metric } = measuresFor(counts, chosen),
     chart = charted[metric],
     values = (series: Point[]) => series.map((p) => ({ at: p.at, value: chart.of(p) })),
     now = report ? new Date(report.receivedAt) : new Date(),
@@ -596,8 +599,8 @@ export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: 
     <>
       <div className={side ? "ov-top has-side" : "ov-top"}>
         {visits ? (
-          <section className="panel an-main" aria-label="Visits over time">
-            <Metrics items={trafficMetrics(visits, unfinished).filter((m) => m.charted)} selected={metric} onSelect={setMetric} />
+          <section className="panel an-main" aria-label={counts.visits ? "Visits over time" : "Pageviews over time"}>
+            <Metrics items={trafficMetrics(visits, counts, unfinished).filter((m) => m.charted)} selected={metric} onSelect={setMetric} />
             <TrendChart
               label={chart.label}
               current={values(visits.series)}
@@ -608,6 +611,7 @@ export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: 
               whole={chart.whole}
               partial={isPartial(visits.series, now)}
               height={LOW}
+              empty={counts.visits ? undefined : "No pageviews in this range."}
               onPick={openDay}
             />
           </section>
@@ -637,7 +641,7 @@ export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: 
             {calm}
           </div>
         )}
-        {visits && visits.totals.visits > 0 && (
+        {visits && (visits.breakdowns.source || visits.breakdowns.page) && visits.totals.pageviews > 0 && (
           <div className="ov-lists">
             <TopList title="Top sources" dim="source" report={visits} navigate={navigate} />
             <TopList title="Top pages" dim="page" report={visits} navigate={navigate} />
@@ -645,7 +649,10 @@ export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: 
         )}
       </div>
       {!side && calm}
-      {visits?.previous && visits.comparison && !unfinished && <p className="an-note">{comparedWith(visits.comparison)}</p>}
+      {visits && !visits.breakdowns.page && !visits.breakdowns.source && <TooFew report={visits} />}
+      {visits && (
+        <Note parts={[visits.previous && !unfinished && comparedWith(visits.comparison), coverage(counts, [app], app.id)]} />
+      )}
       {report && !visits && (
         <SetUpLine action={step.action} onOpen={() => navigate("apps", app.id)}>
           {step.text}
@@ -660,11 +667,11 @@ function AllAppsPage({ client, apps, from, to, revision, navigate, openDay, onSt
     loader = useLoader((signal) => client.overview({ from, to }, signal), [client, from, to, revision, apps], { errorMessage: failure }),
     inbox = useInbox(issues, "all", revision),
     overview = loader.data,
-    counted = overview?.apps.some((a) => a.totals.visits > 0) || apps.some((a) => a.lastSeen !== null);
+    lives = overview?.apps.flatMap((a) => a.live ?? []) ?? [];
   useStatus(onStatus, loader);
   return (
     <Frame loader={loader} usable={!!health}>
-      {counted && <PageInfo live={live} count={overview?.apps.reduce((n, a) => n + a.live, 0) ?? null} mixed={mixesApps(apps, "all")} level="basic" />}
+      <LiveNow live={live} count={lives.length ? lives.reduce((n, l) => n + l, 0) : null} />
       <Reloading loading={loader.loading}>
         <AllApps overview={overview} apps={apps} health={health} inbox={inbox} navigate={navigate} openDay={openDay} />
       </Reloading>
@@ -683,7 +690,7 @@ function OneAppPage({ config, ...props }: OverviewProps & { config: AppConfig })
   useFirstArrival(report?.firstDay === null, live, loader.refresh);
   return (
     <Frame loader={loader} usable={!!health}>
-      {report?.firstDay && <PageInfo live={live} count={report.live} level="basic" />}
+      {report?.firstDay && <LiveNow live={live} count={report.live} />}
       <Reloading loading={loader.loading}>
         <OneApp report={report} app={config} apps={apps} health={health} inbox={inbox} navigate={navigate} openDay={openDay} />
       </Reloading>

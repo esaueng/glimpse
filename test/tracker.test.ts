@@ -1,545 +1,670 @@
-import { readFileSync } from "node:fs";
-import { webcrypto } from "node:crypto";
-import { runInNewContext } from "node:vm";
-import { describe, expect, it } from "vitest";
-import { CONSENT_VERSION, PERSON_ID, type TrackPayload } from "../src/analytics/contract";
-import { parseEvent, parseForget } from "../src/analytics/payload";
+import { beforeAll, describe, expect, it } from "vitest";
+import { bundleTracker, PLACEHOLDER as BUILT_PLACEHOLDER } from "../scripts/tracker-plugin.mjs";
+import { FIELDS, presetPolicy, type Policy } from "../src/analytics/policy";
+import { PLACEHOLDER } from "../src/analytics/site";
+import { KEY, load as loadScript, MINUTE, OFF, STORE, type Options } from "./tracker-page";
 
-const SCRIPT = readFileSync("public/t/script.js", "utf8"),
-  KEY = "gl_00112233445566aa",
-  STORE = `glimpse:${KEY}`,
-  PENDING = `${STORE}:erase:`,
-  ID = "3f2a9c1e-1b2c-4d5e-8f90-123456789abc",
-  OTHER = "4f2a9c1e-1b2c-4d5e-8f90-123456789abc",
-  MINUTE = 60_000,
-  DAY = 1440 * MINUTE,
-  optedIn = (id = ID): [string, string] => [STORE, JSON.stringify({ c: CONSENT_VERSION, id })];
+let SCRIPT = "";
+beforeAll(async () => void (SCRIPT = await bundleTracker()));
+const load = (options?: Options) => loadScript(SCRIPT, options),
+  policy = (change: Partial<Policy> = {}, base: "visits" | "ask" = "visits"): Policy => ({ ...presetPolicy(base), ...change }),
+  ASK = policy({}, "ask"),
+  view = (page: string, more: object = {}) => ({ v: 2, site: KEY, kind: "view", page, ...more }),
+  saidYes = (more: object = {}): [string, string] => [STORE, JSON.stringify({ yes: 1, asked: 1, until: "2027-06-26", ...more })];
 
-type Glimpse = { (name: string, props?: Record<string, unknown>): void; optIn(): boolean; optOut(): Promise<boolean>; optedIn(): boolean };
-type Sent = { url: string; body: TrackPayload; init: RequestInit };
-type Options = {
-  url?: string;
-  referrer?: string;
-  data?: Record<string, string>;
-  navigator?: Record<string, unknown>;
-  storage?: Map<string, string> | "blocked";
-  /** Reading and removing work, writing throws. */
-  full?: boolean;
-  prerendering?: boolean;
-  queue?: unknown[][];
-  network?: (body: { id?: string }) => Promise<unknown>;
-  now?: number;
-};
-
-/** Runs the real script against just enough of a page. */
-function load(options: Options = {}) {
-  const sent: Sent[] = [],
-    writes: string[] = [],
-    timers: { fn: () => void; every: number; next: number }[] = [],
-    listeners = { window: new Map<string, ((e: unknown) => void)[]>(), document: new Map<string, ((e: unknown) => void)[]>() };
-  const passive: string[] = [],
-    capturing: string[] = [];
-  const target = (map: Map<string, ((e: unknown) => void)[]>) => (type: string, fn: (e: unknown) => void, how?: { passive?: boolean; capture?: boolean }) => {
-    if (how?.passive) passive.push(type);
-    if (how?.capture) capturing.push(type);
-    map.set(type, [...(map.get(type) ?? []), fn]);
-  };
-  const storage = options.storage ?? new Map<string, string>();
-  const go = (url: string) => {
-    const next = new URL(url, page.location.href);
-    for (const key of ["href", "protocol", "host", "hostname", "pathname", "search", "hash"] as const) page.location[key] = next[key];
-  };
-  const clock = { now: options.now ?? 1_000_000 };
-  class FakeDate extends Date {
-    static override now = () => clock.now;
-  }
-  const page = {
-    location: { href: options.url ?? "https://app.example.com/" } as Record<string, string>,
-    navigator: { language: "de-CH", ...options.navigator },
-    innerWidth: 1280,
-    history: {
-      pushState(_state: unknown, _title: string, url: string) {
-        go(url);
-        return "original result";
-      },
-      replaceState(_state: unknown, _title: string, url: string) {
-        go(url);
-      },
-    },
-    document: {
-      currentScript: { src: "https://glimpse.test/t/script.js?v=2", dataset: { site: KEY, ...options.data } },
-      referrer: options.referrer ?? "",
-      prerendering: options.prerendering ?? false,
-      visibilityState: "visible",
-      addEventListener: target(listeners.document),
-    },
-    addEventListener: target(listeners.window),
-    get localStorage() {
-      if (storage === "blocked") throw new Error("SecurityError");
-      // As in a browser, the entries are the object's own keys and the methods are inherited.
-      return Object.assign(
-        Object.create({
-          getItem: (k: string) => storage.get(k) ?? null,
-          setItem: (k: string, v: unknown) => {
-            if (options.full) throw new Error("QuotaExceededError");
-            writes.push(k);
-            storage.set(k, String(v));
-          },
-          removeItem: (k: string) => void storage.delete(k),
-        }) as object,
-        Object.fromEntries(storage),
-      );
-    },
-    setInterval: (fn: () => void, every: number) => timers.push({ fn, every, next: clock.now + every }),
-    fetch(url: URL, init: RequestInit) {
-      sent.push({ url: String(url), init, body: JSON.parse(init.body as string) as TrackPayload });
-      return (options.network ?? (() => Promise.resolve({ ok: true })))(JSON.parse(init.body as string) as { id?: string });
-    },
-    crypto: webcrypto,
-    URL,
-    URLSearchParams,
-    Date: FakeDate,
-    glimpse: undefined as unknown,
-  };
-  go(page.location.href!);
-  if (options.queue) page.glimpse = Object.assign(() => {}, { q: options.queue });
-  // Copies descriptors, not values: reading localStorage may throw.
-  const context = Object.defineProperties({ window: page }, Object.getOwnPropertyDescriptors(page));
-  runInNewContext(SCRIPT, context);
-  const fire = (on: "window" | "document", type: string, e: unknown = {}) => {
-    for (const fn of listeners[on].get(type) ?? []) fn(e);
-  };
-  return {
-    page,
-    sent,
-    writes,
-    storage,
-    go,
-    fire,
-    clock,
-    timers,
-    listeners,
-    passive,
-    capturing,
-    /** Lets time pass with the timers running. */
-    pass(ms: number) {
-      const end = clock.now + ms;
-      for (let due; (due = timers.filter((x) => x.next <= end).sort((a, b) => a.next - b.next)[0]); due.next += due.every) {
-        clock.now = due.next;
-        due.fn();
-      }
-      clock.now = end;
-    },
-    forgets: () => sent.filter((s) => s.url.endsWith("/t/forget")).map((s) => (s.body as unknown as { id: string }).id),
-    glimpse: () => page.glimpse as Glimpse,
-    names: () => sent.map((s) => s.body.n),
-    paths: () => sent.filter((s) => s.body.n === "pageview").map((s) => new URL(s.body.u).pathname),
-    visibility(state: string) {
-      page.document.visibilityState = state;
-      fire("document", "visibilitychange");
-    },
-    rerun: () => runInNewContext(SCRIPT, context),
-  };
-}
-
-const settle = () => new Promise((next) => setTimeout(next, 5));
-
-describe("tracker script", () => {
-  it("sends a basic pageview without storage, credentials or private URL parts", () => {
-    const t = load({ url: "https://app.example.com/docs?utm_source=x&email=jane@example.com&ref=hn#section", referrer: "https://www.google.com/search?q=secret" });
-    expect(t.sent).toHaveLength(1);
+describe("what the script sends", () => {
+  it("sends one view without storage, credentials or private parts of the address", () => {
+    const t = load({ url: "https://app.example.com/docs?utm_source=x&utm_campaign=launch&email=jane@example.com#section", referrer: "https://jane.blog.example.net/secret?q=1" });
+    expect(t.messages()).toEqual([view("/docs", { source: "example.net", campaign: { source: "x", name: "launch" } })]);
     expect(t.sent[0]!.url).toBe("https://glimpse.test/t/event");
-    expect(t.sent[0]!.body).toEqual({ v: 1, k: KEY, n: "pageview", u: "https://app.example.com/docs?utm_source=x&ref=hn", r: "https://www.google.com" });
     expect(t.sent[0]!.init).toMatchObject({ method: "POST", mode: "no-cors", credentials: "omit", keepalive: true, referrerPolicy: "strict-origin" });
     expect(t.sent[0]!.init.headers).toBeUndefined();
-    expect(parseEvent(t.sent[0]!.init.body as string)).not.toBeNull();
     expect(t.writes).toEqual([]);
-    expect(SCRIPT).not.toMatch(/document\.cookie|\.cookie\b|sessionStorage|indexedDB/);
+    expect(SCRIPT).not.toMatch(/\.cookie\b|sessionStorage|indexedDB|innerHTML|randomUUID|getRandomValues/);
   });
 
+  it("holds its placeholder once, under the name the Worker replaces", () => {
+    expect(BUILT_PLACEHOLDER).toBe(PLACEHOLDER);
+    expect(SCRIPT.split(PLACEHOLDER)).toHaveLength(2);
+  });
+
+  it("leaves out a campaign part with an address and a personal referral code", () => {
+    const campaign = (query: string) => (load({ url: `https://app.example.com/?${query}` }).messages()[0] as { campaign?: unknown }).campaign;
+    expect(campaign("utm_source=jane@example.com&utm_medium=email")).toEqual({ medium: "email" });
+    expect(campaign("ref=a1b2c3d4e5f60718")).toBeUndefined();
+    expect(campaign("ref=hn")).toEqual({ source: "hn" });
+    expect(campaign("source=hn&ref=")).toEqual({ source: "hn" });
+    expect(campaign(`utm_campaign=${"x".repeat(200)}`)).toEqual({ name: "x".repeat(100) });
+  });
+
+  it("masks obvious identifiers in the path before it leaves the browser", () => {
+    const path = (p: string) => load({ url: `https://app.example.com${p}` }).paths()[0];
+    expect(path("/u/jane@example.com")).toBe("/u/:id");
+    expect(path("/u/jane%2540example.com")).toBe("/u/:id");
+    expect(path("/orders/123456/items")).toBe("/orders/:id/items");
+    expect(path("/o/%31%32%33%34%35")).toBe("/o/:id");
+    expect(path("/d/3f2a9c1e-1b2c-4d5e-8f90-123456789abc")).toBe("/d/:id");
+    expect(path("/c/deadbeefcafe")).toBe("/c/:id");
+    expect(path(`/t/${"aB".repeat(20)}`)).toBe("/t/:id");
+    expect(path(`/t/${"long-".repeat(21)}`)).toBe("/t/:id");
+    expect(path("/cart;jsessionid=12345678")).toBe("/cart");
+    expect(path("/cart%3Bjsessionid=12345678")).toBe("/:id");
+    expect(path("/caf%C3%A9/2026/winter-launch")).toBe("/caf%C3%A9/2026/winter-launch");
+    expect(path(`/${"part/".repeat(300)}`)).toHaveLength(1000);
+  });
+
+  it("applies page rules to the real address, and to what is left of it", () => {
+    const rules = policy({ skip: ["/orders/12345", "/files/:id"], group: ["/u/*"] }),
+      path = (p: string) => load({ policy: rules, url: `https://app.example.com${p}` }).paths()[0];
+    expect(path("/orders/12345")).toBeUndefined();
+    expect(path("/orders/12346")).toBe("/orders/:id");
+    expect(path("/files/99999")).toBeUndefined();
+    expect(path("/u/jane@example.com")).toBe("/u/*");
+  });
+
+  it("does not name the site itself as the source, and says the origin once", () => {
+    const t = load({ url: "https://app.example.com/?utm_source=x", referrer: "https://github.com/" });
+    t.push("/a");
+    expect(t.messages()).toEqual([view("/", { source: "github.com", campaign: { source: "x" } }), view("/a")]);
+    expect(load({ referrer: "https://www.example.com/" }).messages()).toEqual([view("/")]);
+    expect(load({ referrer: "not a url" }).messages()).toEqual([view("/")]);
+  });
+});
+
+describe("pages", () => {
   it("follows single-page navigation once per page", () => {
-    const t = load({ referrer: "https://github.com/" });
-    expect(t.page.history.pushState(null, "", "/a?x=1")).toBe("original result");
-    t.page.history.pushState(null, "", "/a?x=2");
+    const t = load();
+    expect(t.push("/a?x=1")).toBe("original result");
+    t.push("/a?x=2");
     t.page.history.replaceState(null, "", "/a?x=3");
-    t.page.history.pushState(null, "", "/b");
-    t.go("/a");
-    t.fire("window", "popstate");
+    t.push("/b");
+    t.follow("/a");
     t.fire("window", "pageshow", { persisted: false });
     t.fire("window", "pageshow", { persisted: true });
     expect(t.paths()).toEqual(["/", "/a", "/b", "/a", "/a"]);
-    // The referrer describes the arrival, not each later page.
-    expect(t.sent.map((s) => s.body.r)).toEqual(["https://github.com", undefined, undefined, undefined, undefined]);
   });
 
-  it("supports hash routing only when asked", () => {
+  it("supports hash routing only when asked, without taking #glimpse for a page", () => {
     const t = load({ url: "https://app.example.com/app/#/settings?tab=2", data: { hash: "" } });
-    t.go("/app/#!/profile");
-    t.fire("window", "hashchange");
+    t.follow("/app/#!/profile");
+    t.follow("/app/#glimpse");
     expect(t.paths()).toEqual(["/app/settings", "/app/profile"]);
+    expect(t.panel()).toContain("Your visit is counted");
     const plain = load({ url: "https://app.example.com/app/#/settings" });
-    plain.fire("window", "hashchange");
+    plain.follow("/app/#/profile");
     expect(plain.paths()).toEqual(["/app/"]);
   });
 
-  it("waits for a prerendered page to be shown", () => {
-    const t = load({ prerendering: true });
-    expect(t.sent).toEqual([]);
-    t.page.document.prerendering = false;
-    t.fire("document", "prerenderingchange");
-    expect(t.names()).toEqual(["pageview"]);
+  it("keeps the page under #glimpse what it was, so a skipped one stays skipped", () => {
+    const rules = policy({ skip: ["/admin/*"], events: { signup: { who: "all", says: "Sign-ups" } } }),
+      start = (options: Options = {}) => load({ policy: rules, url: "https://app.example.com/#/admin/users", data: { hash: "" }, ...options }),
+      use = (t: ReturnType<typeof load>) => {
+        t.follow("/#glimpse");
+        t.press("Switch off");
+        t.press("Switch on");
+        t.glimpse.count("signup");
+        t.press("\u2715");
+        t.glimpse.count("signup");
+        t.pass(6000);
+        t.visibility("hidden");
+        t.visibility("visible");
+      },
+      t = start();
+    use(t);
+    expect([t.sent, t.page.location.hash]).toEqual([[], "#/admin/users"]);
+    // Also when the router changed the route without a word.
+    const quiet = start({ url: "https://app.example.com/#/home" });
+    quiet.page.history.replaceState(null, "", "/#/admin/users");
+    use(quiet);
+    expect([quiet.paths(), quiet.kinds(), quiet.page.location.hash]).toEqual([["/home"], ["view"], "#/admin/users"]);
+    // And with a privacy signal, where the script looks at no page at all.
+    const signal = start({ navigator: { globalPrivacyControl: true } });
+    signal.follow("/#glimpse");
+    signal.press("\u2715");
+    expect(signal.page.location.hash).toBe("#/admin/users");
+    // Without data-hash a fragment is no page, and goes.
+    const plain = load({ url: "https://app.example.com/a#part" });
+    plain.follow("/a#glimpse");
+    plain.press("\u2715");
+    expect(plain.page.location.href).toBe("https://app.example.com/a");
   });
 
-  it("sends an engagement ping only after a few visible seconds", () => {
-    const t = load();
-    t.clock.now += 2000;
+  it("sends no view for a skipped page whose address was replaced", () => {
+    const t = load({ policy: policy({ skip: ["/login"] }), url: "https://app.example.com/login" });
+    t.page.history.replaceState(null, "", "/home");
     t.visibility("hidden");
-    t.clock.now += 60000;
     t.visibility("visible");
-    expect(t.names()).toEqual(["pageview"]);
-    t.clock.now += 9000;
-    t.visibility("hidden");
-    expect(t.names()).toEqual(["pageview", "engagement"]);
+    expect(t.sent).toEqual([]);
+    t.push("/next");
+    expect(t.paths()).toEqual(["/next"]);
   });
 
-  it("does nothing with GPC, Do Not Track, on local pages or without a key", () => {
+  it("waits until a prerendered or background page is seen, then counts the page it shows", () => {
+    for (const options of [{ prerendering: true }, { hidden: true }]) {
+      const t = load(options);
+      t.push("/a");
+      t.glimpse.count("signup");
+      expect(t.sent).toEqual([]);
+      t.visibility("visible");
+      expect(t.paths()).toEqual(["/a"]);
+    }
+  });
+
+  it("does not count pages an app opens while nobody looks", () => {
+    const t = load();
+    t.visibility("hidden");
+    t.push("/a");
+    t.push("/b");
+    t.visibility("visible");
+    t.visibility("hidden");
+    t.visibility("visible");
+    expect(t.paths()).toEqual(["/", "/b"]);
+  });
+
+  it("leaves views to the site with data-manual", () => {
+    const t = load({ data: { manual: "" }, referrer: "https://github.com/" });
+    t.push("/a");
+    expect(t.sent).toEqual([]);
+    t.glimpse.page();
+    t.glimpse.page("/virtual?email=jane@example.com#x");
+    t.glimpse.page("/virtual");
+    t.glimpse.page("https://[");
+    expect(t.messages()).toEqual([view("/a", { source: "github.com" }), view("/virtual"), view("/virtual")]);
+  });
+
+  it("sends nothing at all from a skipped page", () => {
+    const t = load({ policy: policy({ skip: ["/admin/*"], events: { signup: { who: "all", says: "Sign-ups" } } }), url: "https://app.example.com/Admin/users" });
+    t.glimpse.count("signup");
+    t.fire("window", "keydown");
+    t.pass(4 * MINUTE);
+    t.visibility("hidden");
+    expect(t.sent).toEqual([]);
+    t.visibility("visible");
+    t.push("/home");
+    t.pass(20_000);
+    // Time from before belongs to the page before, and is not sent from the private one.
+    t.push("/admin");
+    t.pass(20_000);
+    t.visibility("hidden");
+    expect(t.kinds()).toEqual(["view"]);
+    t.visibility("visible");
+    t.push("/home");
+    t.visibility("hidden");
+    expect(t.messages().slice(1)).toEqual([view("/home"), { v: 2, site: KEY, kind: "time", seconds: 20 }]);
+    // A path the site gives is held to the rules too, and does not hide the real one.
+    const manual = load({ policy: policy({ skip: ["/admin/*"] }), data: { manual: "" } });
+    manual.glimpse.page("/admin/x");
+    manual.go("/admin");
+    manual.glimpse.page("/fine");
+    expect(manual.sent).toEqual([]);
+  });
+
+  it("runs once even when the tag is included twice", () => {
+    const t = load();
+    t.rerun();
+    t.push("/a");
+    expect(t.paths()).toEqual(["/", "/a"]);
+  });
+});
+
+describe("where nothing may be counted", () => {
+  it("sends nothing with a privacy signal, on local pages or when paused", () => {
     for (const options of [
       { navigator: { globalPrivacyControl: true } },
       { navigator: { doNotTrack: "1" } },
       { url: "http://localhost:5173/" },
       { url: "http://127.0.0.1/" },
+      { url: "http://[::1]/" },
       { url: "http://tauri.localhost/" },
       { url: "file:///home/a.html" },
-      { data: { site: "" } },
+      { collecting: false },
+      { policy: presetPolicy("none") },
+      { storage: new Map([[OFF, "1"]]) },
     ] satisfies Options[]) {
-      const t = load(options);
-      t.glimpse()("Signup");
-      expect(t.glimpse().optIn()).toBe(false);
-      expect(t.glimpse().optedIn()).toBe(false);
-      t.page.history.pushState(null, "", "/next");
+      const t = load({ policy: policy({ events: { signup: { who: "all", says: "Sign-ups" } } }), queue: [["signup"]], ...options });
+      t.glimpse.count("signup");
+      t.glimpse.page("/x");
+      t.push("/next");
+      t.pass(5 * MINUTE);
+      t.visibility("hidden");
       expect(t.sent, JSON.stringify(options)).toEqual([]);
       expect(t.writes).toEqual([]);
     }
     expect(load({ url: "http://localhost:5173/", data: { local: "" } }).paths()).toEqual(["/"]);
   });
 
-  it("sends custom events and the stub queue, without properties before opt-in", () => {
-    const t = load({ queue: [["Early", { plan: "pro" }]] });
-    t.glimpse()("Signup", { plan: "pro" });
-    t.glimpse()("  ");
-    expect(t.names()).toEqual(["pageview", "Early", "Signup"]);
-    expect(JSON.stringify(t.sent.map((s) => s.body))).not.toContain("plan");
-    for (const s of t.sent) expect(s.body).not.toHaveProperty("d");
+  it("does not listen or ask with a privacy signal", () => {
+    const t = load({ policy: ASK, navigator: { globalPrivacyControl: true } });
+    expect([t.timers.length, [...t.listeners.window.keys()], t.listeners.document.size]).toEqual([0, ["hashchange"], 0]);
+    expect(t.panel()).toBeNull();
+    expect(t.glimpse.choice()).toBe("signal");
+    expect(t.glimpse.allow()).toBe(false);
+    expect(t.writes).toEqual([]);
+    t.glimpse.ask();
+    expect(t.panel()).toContain("asks websites not to track you");
+  });
+});
+
+describe("events", () => {
+  const events: Policy["events"] = { signup: { who: "all", says: "Sign-ups", values: ["free", "pro"] }, download: { who: "all", says: "Downloads" } };
+
+  it("sends declared events with listed values, after the view, and tells the developer about others", () => {
+    const early = (function (..._args: string[]) {
+        return arguments;
+      })("signup", "pro"),
+      t = load({ policy: policy({ events }), queue: [["download"], early] });
+    t.glimpse.count("signup", "free");
+    expect(t.messages().map((m) => (m.kind === "event" ? [m.event, m.value] : m.kind))).toEqual(["view", ["download", undefined], ["signup", "pro"], ["signup", "free"]]);
+    expect(t.warnings).toEqual([]);
+    for (const [name, value] of [["signup"], ["signup", "jane@example.com"], ["download", "x"], ["other"], ["constructor"], [""]] as [string, string?][]) t.glimpse.count(name, value);
+    t.glimpse.count(undefined as never);
+    t.glimpse.count("download", null as never);
+    expect(t.sent).toHaveLength(5);
+    expect(t.warnings).toHaveLength(7);
   });
 
-  it("leaves pageviews to the site with data-manual", () => {
-    const t = load({ data: { manual: "" } });
-    t.page.history.pushState(null, "", "/a");
+  it("keeps a list of what it sent, for the visitor", () => {
+    const t = load({ policy: policy({ events }) });
+    t.glimpse.count("download");
+    expect(t.glimpse.sent()).toEqual(t.messages());
+    for (let i = 0; i < 150; i++) t.glimpse.count("download");
+    expect(t.glimpse.sent()).toHaveLength(100);
+  });
+});
+
+describe("the visitor's choice", () => {
+  it("asks first, sends nothing before a yes, and then the page they are on", () => {
+    const t = load({ policy: ASK, url: "https://app.example.com/?utm_source=x", referrer: "https://github.com/" });
+    expect(t.panel()).toContain("May we count your visit?");
+    expect(t.panel()).toContain("No cookies. We keep daily totals, not a record of what you did.");
+    expect(t.glimpse.choice()).toBe("ask");
+    expect([t.sent, t.writes]).toEqual([[], []]);
+    t.press("Yes");
+    expect(t.messages()).toEqual([view("/", { yes: 1, source: "github.com", campaign: { source: "x" } })]);
+    expect(t.choice()).toEqual({ yes: 1, asked: 1, until: "2027-06-26" });
+    expect([t.panel(), t.glimpse.choice()]).toEqual([null, "yes"]);
+    t.glimpse.allow();
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it("takes a no, remembers it and does not ask again until it ends", () => {
+    const storage = new Map<string, string>(),
+      t = load({ policy: ASK, storage });
+    t.press("No");
+    expect(t.choice()).toEqual({ yes: 0, asked: 1, until: "2027-06-26" });
+    t.push("/a");
+    const later = policy({ since: Object.fromEntries(FIELDS.map((f) => [f, 4])) }, "ask");
+    // Not even for something new.
+    for (const p of [ASK, later]) {
+      const next = load({ policy: p, storage });
+      expect([next.panel(), next.glimpse.choice(), next.sent]).toEqual([null, "no", []]);
+    }
+    const last = load({ policy: ASK, storage, now: Date.parse("2027-06-26T23:00:00Z") }),
+      ended = load({ policy: ASK, storage, now: Date.parse("2027-06-27T00:00:00Z") });
+    expect([last.panel(), t.sent]).toEqual([null, []]);
+    expect(ended.panel()).toContain("May we count");
+  });
+
+  it("lets a yes end", () => {
+    const t = load({ policy: ASK, storage: new Map([saidYes({ until: "2026-12-25" })]) });
+    expect([t.sent, t.glimpse.choice()]).toEqual([[], "ask"]);
+  });
+
+  it("asks again when something newer needs a yes, and uses the old yes for what it covered", () => {
+    const newer = policy({ since: { ...ASK.since, source: 2 } }, "ask"),
+      storage = new Map([saidYes()]),
+      t = load({ policy: newer, storage, referrer: "https://github.com/" });
+    expect(t.messages()).toEqual([view("/", { yes: 1 })]);
+    expect(t.panel()).toContain("May we count");
+    t.press("Yes");
+    t.push("/a");
+    // The first view that may say where they came from says it.
+    expect(t.messages().slice(1)).toEqual([view("/a", { yes: 2, source: "github.com" })]);
+    expect(load({ policy: newer, storage }).panel()).toBeNull();
+    // A no to the new question is a no.
+    const other = load({ policy: newer, storage: new Map([saidYes()]) });
+    other.press("No");
+    other.push("/a");
+    expect(other.sent).toHaveLength(1);
+  });
+
+  it("asks only for what needs a yes, and starts the visit with its origin when visitors do", () => {
+    const mixed = policy({ fields: { ...ASK.fields, page: "all", source: "all" } }, "ask"),
+      t = load({ policy: mixed, referrer: "https://github.com/" });
+    expect(t.panel()).toContain("Counted for everyone:");
+    t.press("Yes");
+    t.push("/a");
+    expect(t.messages()).toEqual([view("/", { source: "github.com" }), view("/", { yes: 1, source: "github.com", again: true }), view("/a", { yes: 1 })]);
+    // Sent again it says how they arrived, once; the Worker leaves out what it has from everyone.
+    const single = load({ policy: { ...mixed, fields: { ...mixed.fields, visitor: "off" } }, referrer: "https://github.com/" });
+    single.press("Yes");
+    single.push("/a");
+    expect(single.messages().slice(1)).toEqual([view("/", { yes: 1, source: "github.com", again: true }), view("/a", { yes: 1 })]);
+    single.glimpse.refuse();
+    single.push("/b");
+    single.glimpse.allow();
+    expect(single.messages().at(-1)).toEqual(view("/b", { yes: 1, again: true }));
+    // Also when the first view had a yes already.
+    const before = load({ policy: policy({ fields: { ...mixed.fields, source: "ask", visitor: "off" } }, "ask"), referrer: "https://github.com/", storage: new Map([saidYes()]) });
+    before.glimpse.refuse();
+    before.push("/x");
+    before.glimpse.allow();
+    expect(before.messages().filter((m) => m.kind === "view" && m.source !== undefined)).toHaveLength(1);
+    // No means no to the rest only. The switch stops everything.
+    const no = load({ policy: mixed });
+    no.press("No");
+    no.push("/a");
+    expect(no.messages()[1]).toEqual(view("/a"));
+    const off = load({ policy: mixed });
+    off.press("Switch everything off");
+    off.push("/a");
+    expect([off.sent.length, off.panel(), off.choice()]).toEqual([1, null, { off: true }]);
+  });
+
+  it("sends the open page once more after a yes, once, and only for what waited for it", () => {
+    const events: Policy["events"] = { signup: { who: "ask", says: "Sign-ups" } },
+      since = { ...ASK.since, "event:signup": 1 },
+      fields = (all: string[], ask: string[]) => Object.fromEntries(FIELDS.map((f) => [f, all.includes(f) ? "all" : ask.includes(f) ? "ask" : "off"])) as Policy["fields"],
+      again = (t: ReturnType<typeof load>) => t.messages().filter((m) => "again" in m),
+      campaign = policy({ since, fields: fields(["page", "visitor"], ["campaign"]) }),
+      url = "https://app.example.com/?utm_campaign=launch",
+      t = load({ policy: campaign, url });
+    t.push("/a");
+    t.press("Yes");
+    // The page they are on now, with what is known of their arrival.
+    expect(t.messages()).toEqual([view("/"), view("/a"), view("/a", { yes: 1, campaign: { name: "launch" }, again: true })]);
+    for (const step of [() => t.glimpse.refuse(), () => t.glimpse.allow(), () => t.glimpse.off(), () => t.glimpse.on(), () => t.glimpse.allow(), () => t.visibility("hidden"), () => t.visibility("visible")]) step();
+    expect(again(t)).toHaveLength(1);
+    // A page that was sent with the yes has nothing left to say.
+    t.push("/b");
+    t.glimpse.allow();
+    expect(t.messages().slice(3)).toEqual([view("/b", { yes: 1 })]);
+
+    // The campaign was said before the yes. Without it here the visit would look like a direct one.
+    const link = load({ policy: policy({ since, fields: fields(["page", "visitor", "campaign"], ["source"]) }), url });
+    link.press("Yes");
+    expect(link.messages()).toEqual([view("/", { campaign: { name: "launch" } }), view("/", { yes: 1, campaign: { name: "launch" }, again: true })]);
+
+    // A yes to time or an event says nothing about the page.
+    for (const ask of [["time"], []]) {
+      const other = load({ policy: policy({ since, events, fields: fields(["page", "visitor"], ask) }) });
+      other.press("Yes");
+      other.glimpse.count("signup");
+      expect(other.messages()).toEqual([view("/"), { v: 2, site: KEY, kind: "event", event: "signup", yes: 1 }]);
+    }
+    // Neither does a no.
+    const no = load({ policy: campaign, url });
+    no.press("No");
+    expect(no.messages()).toEqual([view("/")]);
+    // Off in between does not make a second view of a page that was counted without a yes.
+    const back = load();
+    back.glimpse.off();
+    back.glimpse.on();
+    expect(back.messages()).toEqual([view("/")]);
+    // Answered in another tab, while this page was open without one.
+    const storage = new Map<string, string>(),
+      tab = load({ policy: campaign, url, storage });
+    storage.set(...saidYes());
+    tab.visibility("hidden");
+    tab.visibility("visible");
+    expect(again(tab)).toHaveLength(1);
+  });
+
+  it("sends again with data-manual only a page the site reported", () => {
+    const mixed = policy({ fields: { ...ASK.fields, page: "all" } }, "ask"),
+      t = load({ policy: mixed, data: { manual: "" } });
+    t.glimpse.allow();
     expect(t.sent).toEqual([]);
-    t.glimpse()("pageview");
-    expect(t.paths()).toEqual(["/a"]);
+    const reported = load({ policy: mixed, data: { manual: "" } });
+    reported.glimpse.page("/virtual");
+    reported.push("/other");
+    reported.glimpse.allow();
+    expect(reported.messages()).toEqual([view("/virtual"), view("/virtual", { yes: 1, again: true })]);
   });
 
-  it("stores an ID only at opt-in, then sends valid details", () => {
-    const t = load({ data: { version: "1.4.0 <beta>" } });
-    expect(t.glimpse().optedIn()).toBe(false);
-    expect(t.glimpse().optIn()).toBe(true);
-    expect(t.writes).toEqual([STORE]);
-    const saved = JSON.parse((t.storage as Map<string, string>).get(STORE)!) as Record<string, unknown>;
-    expect(Object.keys(saved).sort()).toEqual(["at", "c", "id"]);
-    expect(saved).toMatchObject({ c: CONSENT_VERSION, id: expect.stringMatching(PERSON_ID) });
-    t.glimpse()("Buy", { plan: "x".repeat(200), seats: 2, trial: false, nested: { a: 1 }, nothing: null, "bad key": 1, infinite: Infinity });
-    const buy = t.sent.at(-1)!;
-    expect(buy.body.d).toEqual({ c: CONSENT_VERSION, id: saved.id, l: "de-CH", s: "lg", a: "1.4.0 beta", p: { plan: "x".repeat(120), seats: 2, trial: false } });
-    expect(t.names()).toEqual(["pageview", "Buy"]);
-    for (const s of t.sent) expect(parseEvent(s.init.body as string), s.body.n).not.toBeNull();
-    // Opting in again keeps the same ID, so one opt-out still erases everything.
-    t.glimpse().optIn();
-    expect(JSON.parse((t.storage as Map<string, string>).get(STORE)!)).toMatchObject({ id: saved.id });
+  it("keeps Off for the whole address when the site gets a new key, and a yes for its own key", () => {
+    const storage = new Map([saidYes(), ["glimpse:gl_ffeeddccbbaa9988", '{"yes":0}'], ["glimpse:theme", "the site's own"]]),
+      t = load({ policy: ASK, storage });
+    t.glimpse.off();
+    // Off is the only thing left of the visitor's answers.
+    expect([...storage]).toEqual([["glimpse:theme", "the site's own"], [OFF, "1"]]);
+    for (const p of [policy(), ASK]) {
+      const next = load({ policy: p, storage, key: "gl_other" });
+      expect([next.sent, next.panel(), next.glimpse.choice()]).toEqual([[], null, "off"]);
+    }
+    expect(load({ policy: ASK, storage, key: "gl_other" }).glimpse.on()).toBe(true);
+    expect([...storage.keys()]).toEqual(["glimpse:theme"]);
+    // The numbers of the notices belong to one site, so its yes says nothing about another.
+    const both = new Map([saidYes()]),
+      other = load({ policy: ASK, storage: both, key: "gl_other" });
+    expect([other.sent, other.glimpse.choice()]).toEqual([[], "ask"]);
+    // An answer to one leaves the answer to the other alone.
+    other.press("No");
+    expect([...both.keys()]).toEqual([STORE, "glimpse:gl_other"]);
   });
 
-  it("keeps the arrival's referrer for the visit that starts at opt-in", () => {
-    const t = load({ referrer: "https://news.ycombinator.com/item?id=1" });
-    t.page.history.pushState(null, "", "/a");
-    t.glimpse().optIn();
-    t.glimpse()("Buy");
-    t.page.history.pushState(null, "", "/b");
-    t.page.history.pushState(null, "", "/c");
-    const hn = "https://news.ycombinator.com";
-    expect(t.sent.map((s) => [s.body.n, s.body.r])).toEqual([["pageview", hn], ["pageview", undefined], ["Buy", hn], ["pageview", hn], ["pageview", undefined]]);
+  it("keeps the question when a site puts a new body in place", () => {
+    const t = load({ policy: ASK });
+    t.push("/a");
+    t.swapBody();
+    expect(t.panel()).toContain("May we count");
+    t.press("Yes");
+    expect([t.paths(), t.panel()]).toEqual([["/a"], null]);
   });
 
-  it("waits for every request on its way before the second erasure", async () => {
-    const waiting: (() => void)[] = [];
-    let slow = true;
-    const t = load({ storage: new Map([[STORE, JSON.stringify({ c: CONSENT_VERSION, id: "3f2a9c1e-1b2c-4d5e-8f90-123456789abc" })]]), network: () => (slow ? new Promise((done) => waiting.push(() => done({ ok: true }))) : Promise.resolve({ ok: true })) });
-    t.glimpse()("First");
-    t.glimpse()("Second");
-    slow = false;
-    const done = t.glimpse().optOut(),
-      forgets = () => t.sent.filter((s) => s.url.endsWith("/t/forget")).length;
-    waiting[2]!();
-    await settle();
-    expect(forgets()).toBe(1);
-    waiting[1]!();
-    waiting[0]!();
-    expect(await done).toBe(true);
-    expect(forgets()).toBe(2);
+  it("says that a visit which begins with a yes on a later page was already here, once", () => {
+    const own = { policy: ASK, url: "https://app.example.com/two", referrer: "https://app.example.com/" },
+      t = load(own);
+    t.press("Yes");
+    t.push("/three");
+    expect(t.messages()).toEqual([view("/two", { yes: 1, inside: true }), view("/three", { yes: 1 })]);
+    // Not of a visitor who arrives, and not of one who said yes before.
+    for (const other of [{ ...own, referrer: "" }, { ...own, referrer: "https://github.com/" }]) {
+      const arriving = load(other);
+      arriving.press("Yes");
+      expect(arriving.sent[0]!.body).not.toContain("inside");
+    }
+    expect(load({ ...own, storage: new Map([saidYes()]) }).messages()).toEqual([view("/two", { yes: 1 })]);
+    // Nor where visitors are counted without a yes: their visit began on the first page.
+    const mixed = load({ ...own, policy: policy({ fields: { ...ASK.fields, page: "all", visitor: "all" } }, "ask") });
+    mixed.press("Yes");
+    expect(mixed.sent.map((s) => s.body).join()).not.toContain("inside");
   });
 
-  it("follows another tab, and ignores consent given to an older version", () => {
+  it("says yes only when that covers something", () => {
+    expect(load({ storage: new Map([saidYes()]) }).messages()).toEqual([view("/")]);
+    const t = load();
+    expect([t.glimpse.choice(), t.glimpse.allow(), t.glimpse.refuse(), t.writes, t.panel()]).toEqual([null, false, false, [], null]);
+  });
+
+  it("switches off and on through #glimpse, on every site", () => {
     const storage = new Map<string, string>(),
       t = load({ storage });
-    const id = "3f2a9c1e-1b2c-4d5e-8f90-123456789abc";
-    storage.set(STORE, JSON.stringify({ c: CONSENT_VERSION - 1, id }));
-    t.glimpse()("Old");
-    storage.set(STORE, JSON.stringify({ c: CONSENT_VERSION, id }));
-    t.glimpse()("Current");
-    storage.set(STORE, "not json");
-    t.glimpse()("Broken");
-    expect(t.sent.slice(1).map((s) => s.body.d?.id)).toEqual([undefined, id, undefined]);
-  });
-
-  it("removes the ID at opt-out, asks for erasure and continues as basic", async () => {
-    const t = load();
-    t.glimpse().optIn();
-    const { id } = JSON.parse((t.storage as Map<string, string>).get(STORE)!) as { id: string };
-    const done = t.glimpse().optOut();
-    // Off at once, but the ID waits under another name until the server confirms.
-    expect([...(t.storage as Map<string, string>).keys()]).toEqual([PENDING + id]);
-    expect(t.glimpse().optedIn()).toBe(false);
-    // The first request leaves at once; the page may be closing.
-    expect(t.sent.at(-1)!.url).toBe("https://glimpse.test/t/forget");
-    expect(await done).toBe(true);
-    expect((t.storage as Map<string, string>).size).toBe(0);
-    const forgets = t.sent.filter((s) => s.url.endsWith("/t/forget"));
-    expect(forgets).toHaveLength(2);
-    for (const s of forgets) expect(parseForget(s.init.body as string)).toEqual({ v: 1, k: KEY, id });
-    t.glimpse()("After");
-    expect(t.sent.at(-1)!.body).toEqual({ v: 1, k: KEY, n: "After", u: "https://app.example.com/" });
-    expect(await t.glimpse().optOut()).toBe(true);
-    expect(t.sent.filter((s) => s.url.endsWith("/t/forget"))).toHaveLength(2);
-  });
-
-  it("still erases when GPC was switched on after opting in", async () => {
-    const storage = new Map([[STORE, JSON.stringify({ c: CONSENT_VERSION, id: "3f2a9c1e-1b2c-4d5e-8f90-123456789abc" })]]),
-      t = load({ storage, navigator: { globalPrivacyControl: true } });
-    expect(t.glimpse().optedIn()).toBe(false);
-    expect(await t.glimpse().optOut()).toBe(true);
+    t.follow("/#glimpse");
+    expect(t.panel()).toContain("Your visit is counted");
+    t.press("Switch off");
+    expect(t.panel()).toContain("Counting is off");
+    t.push("/a");
+    t.pass(5 * MINUTE);
+    expect([t.sent.length, t.choice()]).toEqual([1, { off: true }]);
+    const next = load({ storage, url: "https://app.example.com/b#glimpse" });
+    expect([next.sent, next.glimpse.choice()]).toEqual([[], "off"]);
+    next.press("Switch on");
+    expect(next.paths()).toEqual(["/b"]);
     expect(storage.size).toBe(0);
+    next.press("\u2715");
+    // The same link works again.
+    expect([next.panel(), next.page.location.hash]).toEqual([null, ""]);
+    // Also while the site collects nothing.
+    const paused = load({ collecting: false, url: "https://app.example.com/#glimpse" });
+    expect(paused.panel()).toContain("Nothing is counted");
+    paused.press("Switch off");
+    expect(paused.choice()).toEqual({ off: true });
   });
 
-  it("never throws into the page", async () => {
-    const blocked = load({ storage: "blocked" });
-    expect(blocked.glimpse().optIn()).toBe(false);
-    blocked.glimpse()("Signup");
-    expect(await blocked.glimpse().optOut()).toBe(true);
-    expect(blocked.names()).toEqual(["pageview", "Signup"]);
+  it("never asks after Off, and a site's own banner cannot undo it", () => {
+    const t = load({ policy: ASK, storage: new Map([[OFF, "1"]]) });
+    expect([t.panel(), t.glimpse.allow(), t.glimpse.refuse(), t.choice(), t.sent]).toEqual([null, false, false, { off: true }, []]);
+    // Switched on again, an ask-first site has no answer yet.
+    expect(t.glimpse.on()).toBe(true);
+    expect([t.glimpse.choice(), t.sent]).toEqual(["ask", []]);
+    expect(t.panel()).toContain("May we count");
+  });
 
+  it("asks once per page load, never on a skipped or unseen page, and not with data-ask=manual", () => {
+    const t = load({ policy: { ...ASK, skip: ["/private"] }, url: "https://app.example.com/private" });
+    expect(t.panel()).toBeNull();
+    t.push("/a");
+    expect(t.panel()).toContain("May we count");
+    t.push("/private");
+    expect(t.panel()).toBeNull();
+    t.push("/a");
+    expect(t.panel()).toContain("May we count");
+    t.escape();
+    t.push("/b");
+    expect([t.panel(), t.writes]).toEqual([null, []]);
+    const hidden = load({ policy: ASK, hidden: true });
+    expect(hidden.panel()).toBeNull();
+    hidden.visibility("visible");
+    expect(hidden.panel()).toContain("May we count");
+    const own = load({ policy: ASK, data: { ask: "manual" } });
+    expect([own.panel(), own.glimpse.choice()]).toEqual([null, "ask"]);
+    expect(own.glimpse.allow()).toBe(true);
+    expect(own.paths()).toEqual(["/"]);
+    expect(own.glimpse.refuse()).toBe(true);
+    own.push("/a");
+    expect(own.sent).toHaveLength(1);
+  });
+
+  it("follows a choice made in another tab at once", () => {
     const storage = new Map<string, string>(),
-      offline = load({ storage, network: () => Promise.reject(new TypeError("Failed to fetch")) });
-    expect(offline.glimpse().optIn()).toBe(true);
-    expect(await offline.glimpse().optOut()).toBe(false);
-    const broken = load({
-      network: () => {
-        throw new Error("blocked");
-      },
-    });
-    broken.glimpse()("Signup");
-    broken.glimpse().optIn();
-    expect(await broken.glimpse().optOut()).toBe(false);
-    expect(broken.page.history.pushState(null, "", "/x")).toBe("original result");
+      t = load({ policy: ASK, storage });
+    storage.set(...saidYes());
+    t.visibility("hidden");
+    t.visibility("visible");
+    expect([t.paths(), t.panel()]).toEqual([["/"], null]);
+    storage.set(OFF, "1");
+    t.push("/a");
+    expect(t.sent).toHaveLength(1);
   });
 
-  it("keeps the ID of a failed erasure and asks again on the next call and page load", async () => {
-    let answer: () => Promise<unknown> = () => Promise.reject(new TypeError("Failed to fetch"));
-    const storage = new Map([optedIn()]),
-      network = () => answer(),
-      t = load({ storage, network });
-    expect(await t.glimpse().optOut()).toBe(false);
-    expect(t.glimpse().optedIn()).toBe(false);
-    answer = () => Promise.resolve({ ok: false, status: 429 });
-    expect(await t.glimpse().optOut()).toBe(false);
-    expect(t.forgets()).toEqual([ID, ID, ID, ID]);
-    t.glimpse()("After");
-    expect(t.sent.at(-1)!.body).not.toHaveProperty("d");
-    // Every page load retries, also where the tracker itself is switched off.
-    for (const options of [
-      {},
-      { navigator: { globalPrivacyControl: true } },
-      { navigator: { doNotTrack: "1" } },
-      { data: { manual: "" } },
-      { url: "http://localhost:5173/" },
-    ] satisfies Options[]) {
-      const next = load({ ...options, storage, network });
-      await settle();
-      expect(next.forgets(), JSON.stringify(options)).toEqual([ID]);
-      expect([...storage.keys()]).toEqual([PENDING + ID]);
-    }
-    answer = () => Promise.resolve({ ok: true });
-    load({ storage, network });
-    await settle();
-    expect(storage.size).toBe(0);
-    expect(load({ storage, network }).forgets()).toEqual([]);
-  });
-
-  it("lets the second answer decide", async () => {
-    const answers = [true, false],
-      storage = new Map([optedIn()]),
-      t = load({ storage, data: { manual: "" }, network: () => Promise.resolve({ ok: answers.shift() }) });
-    expect(await t.glimpse().optOut()).toBe(false);
-    expect([...storage.keys()]).toEqual([PENDING + ID]);
-  });
-
-  it("creates a new ID when someone opts in again while an erasure is pending", async () => {
-    let failing = [ID];
-    const storage = new Map([optedIn()]),
-      t = load({ storage, network: ({ id }) => Promise.resolve({ ok: !id || !failing.includes(id) }) });
-    expect(await t.glimpse().optOut()).toBe(false);
-    expect(t.glimpse().optIn()).toBe(true);
-    const second = (JSON.parse(storage.get(STORE)!) as { id: string }).id;
-    expect(second).not.toBe(ID);
-    // The confirmed ID goes, the other stays and the result says so.
-    expect(await t.glimpse().optOut()).toBe(false);
-    expect([...storage.keys()]).toEqual([PENDING + ID]);
-    expect(new Set(t.forgets())).toEqual(new Set([ID, second]));
-    failing = [];
-    expect(t.glimpse().optIn()).toBe(true);
-    expect(await t.glimpse().optOut()).toBe(true);
-    expect(storage.size).toBe(0);
-  });
-
-  it("removes only the confirmed ID when two tabs race", async () => {
-    const storage = new Map([[PENDING + ID, "1000000"]]),
-      waiting: (() => void)[] = [];
-    // This tab's retry is on its way while another tab adds its own pending ID.
-    load({ storage, data: { manual: "" }, network: () => new Promise((done) => waiting.push(() => done({ ok: true }))) });
-    storage.set(PENDING + OTHER, "1000000");
-    storage.set(...optedIn("5f2a9c1e-1b2c-4d5e-8f90-123456789abc"));
-    expect(waiting).toHaveLength(1);
-    waiting[0]!();
-    await settle();
-    expect([...storage.keys()]).toEqual([PENDING + OTHER, STORE]);
-  });
-
-  it("asks once more after 90 days before dropping a pending erasure, and survives damaged entries", async () => {
-    const now = 1_000_000 + 200 * DAY,
-      offline = () => Promise.reject(new TypeError("Failed to fetch")),
-      storage = new Map([[PENDING + ID, String(now - 91 * DAY)], [PENDING + OTHER, String(now - 89 * DAY)]]),
-      t = load({ storage, network: offline, now });
-    expect(t.forgets()).toEqual([ID, OTHER]);
-    expect([...storage.keys()]).toEqual([PENDING + OTHER]);
-    // The page that dropped it still knows it, so its answer stays honest. The next page does not.
-    storage.delete(PENDING + OTHER);
-    expect(await t.glimpse().optOut()).toBe(false);
-    expect(load({ storage, network: offline, now }).forgets()).toEqual([]);
-    for (const text of ["{", "null", "5", '"x"', "[]", '{"c":1}']) {
-      const damaged = new Map([[STORE, text], [PENDING + ID, text === "5" ? "soon" : text]]),
-        page = load({ storage: damaged, network: offline, now });
-      expect(page.names(), text).toContain("pageview");
-      expect(page.glimpse().optedIn()).toBe(false);
-      await page.glimpse().optOut();
-    }
-    // Without a readable time the 90 days start now, so the request is neither lost nor kept for ever.
-    for (const text of ["soon", ""]) {
-      const unclear = new Map([[PENDING + ID, text]]);
-      expect(load({ storage: unclear, network: offline, now }).forgets()).toEqual([ID]);
-      expect(unclear.get(PENDING + ID), text).toBe(String(now));
+  it("keeps a choice for the page when the browser does not store it, and says so", () => {
+    for (const options of [{ storage: "blocked" }, { full: true }] satisfies Options[]) {
+      const t = load(options);
+      expect(t.glimpse.off()).toBe(false);
+      t.push("/a");
+      t.glimpse.ask();
+      expect([t.sent.length, t.glimpse.choice()]).toEqual([1, "off"]);
+      expect(t.panel()).toContain("ends with this page");
+      const asked = load({ ...options, policy: ASK });
+      asked.press("Yes");
+      expect([asked.paths(), asked.panel()]).toEqual([["/"], null]);
     }
   });
 
-  it("still asks for erasure when storage is full, and gives the honest result", async () => {
-    let ok = false;
-    const storage = new Map([optedIn()]),
-      t = load({ storage, full: true, network: () => Promise.resolve({ ok }) });
-    expect(await t.glimpse().optOut()).toBe(false);
-    expect(t.glimpse().optedIn()).toBe(false);
-    // This page still knows the ID.
-    ok = true;
-    expect(await t.glimpse().optOut()).toBe(true);
-    expect(t.forgets()).toEqual([ID, ID, ID, ID]);
-    expect(await t.glimpse().optOut()).toBe(true);
-    expect(t.forgets()).toHaveLength(4);
+  it("takes a damaged entry for no answer", () => {
+    for (const text of ["{", "null", "5", '"x"', "[]", '{"yes":1}', '{"yes":1,"asked":1,"until":7}', '{"yes":"x","asked":"y","until":"2027-01-01"}']) {
+      const t = load({ policy: ASK, storage: new Map([[STORE, text]]) });
+      expect([t.sent, t.glimpse.choice()], text).toEqual([[], "ask"]);
+    }
   });
+});
 
-  it("writes nothing for a visitor who never opted in", async () => {
+describe("time in view", () => {
+  const seconds = (t: ReturnType<typeof load>) => t.messages().flatMap((m) => (m.kind === "time" ? [m.seconds] : []));
+
+  it("is sent on leaving, from five seconds on, and only for what was visible", () => {
     const t = load();
-    t.glimpse()("Signup");
-    expect(await t.glimpse().optOut()).toBe(true);
-    expect([t.writes, t.forgets()]).toEqual([[], []]);
+    t.pass(2000);
+    t.visibility("hidden");
+    t.pass(MINUTE);
+    t.visibility("visible");
+    expect(seconds(t)).toEqual([]);
+    t.pass(9500);
+    t.visibility("hidden");
+    // The two seconds from before are part of it.
+    expect(seconds(t)).toEqual([11]);
+    t.visibility("visible");
+    t.visibility("hidden");
+    expect(seconds(t)).toEqual([11]);
   });
 
-  it("reports a long visible session every four minutes while the person is active", () => {
+  it("is sent every four minutes and adds up while the person is active", () => {
     const t = load();
     for (const type of ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"]) {
-      const before = t.names().length;
-      t.pass(MINUTE);
-      t.fire("window", type);
       t.pass(3 * MINUTE);
-      expect(t.names().slice(before), type).toEqual(["engagement"]);
+      t.fire("window", type);
+      t.pass(MINUTE);
     }
-    // Untouched, it says nothing more.
-    const before = t.names().length;
-    t.pass(60 * MINUTE);
-    expect(t.names()).toHaveLength(before);
-    expect(t.names().filter((n) => n === "pageview")).toHaveLength(1);
+    expect(seconds(t)).toEqual([240, 240, 240, 240, 240]);
   });
 
-  it("does not take a page that scrolls by itself for use", () => {
+  it("stops five minutes after the last sign of life, and scrolling is none", () => {
     const t = load();
-    // Live logs and carousels scroll from code, and browsers scroll when content above grows.
     for (let i = 0; i < 60; i++) {
       t.pass(MINUTE);
       t.fire("window", "scroll");
     }
-    expect(t.names()).toEqual(["pageview"]);
-  });
-
-  it("sends no engagement while hidden, and no second one right after a periodic one", () => {
-    const t = load();
-    t.pass(3 * MINUTE);
+    expect(seconds(t)).toEqual([240, 60]);
+    // The idle hour before a new sign of life is not added.
+    t.pass(2 * MINUTE);
     t.fire("window", "keydown");
-    t.pass(MINUTE + 2000);
-    expect(t.names()).toEqual(["pageview", "engagement"]);
-    t.visibility("hidden");
-    t.fire("window", "keydown");
-    t.pass(30 * MINUTE);
-    expect(t.names()).toEqual(["pageview", "engagement"]);
-    // Coming back is not use by itself, and what happened before no longer counts.
-    t.visibility("visible");
-    t.pass(8 * MINUTE);
-    expect(t.names()).toEqual(["pageview", "engagement"]);
-    t.visibility("hidden");
-    expect(t.names()).toEqual(["pageview", "engagement", "engagement"]);
-  });
-
-  it("does not count time asleep, when a timer fires late", () => {
-    const t = load();
     t.pass(MINUTE);
+    t.visibility("hidden");
+    expect(seconds(t)).toEqual([240, 60, 60]);
+  });
+
+  it("leaves out time asleep, when a timer fires late", () => {
+    const t = load();
+    t.pass(4 * MINUTE);
     t.fire("window", "pointerdown");
     t.clock.now += 20 * MINUTE;
     t.timers[0]!.fn();
-    expect(t.names()).toEqual(["pageview"]);
-    t.fire("window", "pointerdown");
-    t.timers[0]!.fn();
-    expect(t.names()).toEqual(["pageview", "engagement"]);
+    expect(seconds(t)).toEqual([240]);
   });
 
-  it("listens passively, also with data-manual, and not at all when switched off", () => {
+  it("starts at the yes, and is not measured where it is never counted", () => {
+    const t = load({ policy: ASK });
+    t.pass(3 * MINUTE);
+    t.press("Yes");
+    t.pass(10_000);
+    t.visibility("hidden");
+    expect(seconds(t)).toEqual([10]);
+    const never = load({ policy: policy({ fields: { ...presetPolicy("visits").fields, time: "off" } }) });
+    expect([never.timers, never.passive]).toEqual([[], []]);
+  });
+
+  it("listens passively, also with data-manual", () => {
     const manual = load({ data: { manual: "" } });
+    manual.pass(3 * MINUTE);
     manual.fire("window", "wheel");
-    manual.pass(4 * MINUTE);
-    expect(manual.names()).toEqual(["engagement"]);
+    manual.pass(MINUTE);
+    expect(manual.kinds()).toEqual(["time"]);
     // Capturing, so an editor or game that stops these events still counts as use.
     for (const types of [manual.passive, manual.capturing]) expect(types.sort()).toEqual(["keydown", "pointerdown", "pointermove", "touchstart", "wheel"]);
-    const off = load({ navigator: { globalPrivacyControl: true } });
-    expect([off.timers.length, off.listeners.window.size, off.listeners.document.size]).toEqual([0, 0, 0]);
   });
+});
 
-  it("runs once even when the tag is included twice", () => {
-    const t = load();
-    t.rerun();
-    t.page.history.pushState(null, "", "/a");
-    expect(t.paths()).toEqual(["/", "/a"]);
-  });
+it("never throws into the page", async () => {
+  const offline = load({ network: () => Promise.reject(new TypeError("Failed to fetch")) }),
+    broken = load({
+      storage: "blocked",
+      network: () => {
+        throw new Error("blocked");
+      },
+    });
+  for (const t of [offline, broken]) {
+    t.glimpse.count("x");
+    t.glimpse.off();
+    t.glimpse.on();
+    expect(t.push("/x")).toBe("original result");
+  }
+  await new Promise((next) => setTimeout(next, 5));
+});
+
+// How it looks and is read out needs a browser. These two rules were wrong once, and nothing else
+// here would notice.
+it("keeps the empty panel in the accessibility tree and its buttons in view", () => {
+  expect(SCRIPT).toMatch(/#p:empty\{(?![^}]*(?:display|visibility):)/);
+  expect(SCRIPT).toMatch(/#b\{position:sticky;bottom:/);
 });

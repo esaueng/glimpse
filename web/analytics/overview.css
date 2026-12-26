@@ -23,9 +23,6 @@
   align-items: start;
   gap: 16px;
 }
-.an-row.ov-row {
-  grid-template-columns: minmax(0, 1fr) 4rem 3.2rem;
-}
 .ov-head {
   display: flex;
   align-items: center;
