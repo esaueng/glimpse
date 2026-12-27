@@ -605,11 +605,17 @@ describe("accounts of OpenZCAD", () => {
   });
   it("compares app starts of every app, and shows none received as missing", () => {
     const data = load("all"),
-      cells = (rows: typeof data.basic.rows) => comparison(html(<Usage data={{ ...data, basic: { ...data.basic, rows } }} app="all" />));
-    expect(cells(data.basic.rows).columns).toContain("Workspace sessions");
-    const day = data.basic.rows[0]!.day,
-      out = html(<Usage data={{ ...data, basic: { ...data.basic, rows: [{ day, app: "openfea", level: "basic", event: "workspace_session", bucket: "none", count: 4321 }] } }} app="all" />);
-    expect(out.match(/4,321/g)).toHaveLength(1);
+      row = { day: data.basic.range.from, app: "openfea", level: "basic", event: "workspace_session", bucket: "none", count: 4321 } as const;
+    at("?metric=sessions");
+    const out = html(<Usage data={{ ...data, basic: { ...data.basic, rows: [row] } }} app="all" />),
+      table = comparison(out),
+      chart = out.match(/aria-label="Workspace sessions per day by app\. [^"]*"/)![0];
+    expect(table.of("openfea", "Workspace sessions")).toBe("4,321");
+    expect(chart).toContain("OpenFEA from");
+    for (const app of ["openzcad", "openzcad-stable", "openlattice3d"] as const) {
+      expect(table.of(app, "Workspace sessions")).toBe("—");
+      expect(chart).not.toContain(`${APP_NAMES[app]} from`);
+    }
   });
   it("tells sessions that were never sent from a count of zero", () => {
     const { basic, optional } = load("openzcad"),

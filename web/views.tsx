@@ -154,7 +154,12 @@ function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
   ];
   const measures: Measure[] = [
     { id: "opened", label: "Workspaces opened", of: dailyOf(data, "workspace_opened") },
-    { id: "sessions", label: "Workspace sessions", of: (a) => dailyTotals(data.basic, "workspace_session", a).map((d) => d.value) },
+    {
+      id: "sessions",
+      label: "Workspace sessions",
+      of: (a) => (total(data.basic.rows, "workspace_session", a) ? dailyTotals(data.basic, "workspace_session", a).map((d) => d.value) : null),
+      empty: "No app starts received in this range.",
+    },
     { id: "exports", label: "Exports", of: dailyOf(data, "export_completed") },
     {
       id: "accounts",
@@ -177,7 +182,7 @@ function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
         label="Usage by app"
         columns={columns}
         initial={{ key: "opened", dir: "desc" }}
-        note="Workspace sessions counts every app start, with reloads. All cloud accounts covers everyone with an account. The other figures come from people who opted in. Exports and solver runs count completed ones."
+        note="Workspace sessions are the app starts received from everyone, with reloads. All cloud accounts covers everyone with an account. The other figures come from people who opted in. Exports and solver runs count completed ones."
         onApp={onApp}
       />
       <AppsChart days={utcDays(data.optional.range)} measures={measures} partial={isUnfinished(data.optional)} />

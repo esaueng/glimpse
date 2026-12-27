@@ -71,7 +71,7 @@ The service stores daily aggregates for 90 UTC calendar days, removes older rows
 
 OpenZCAD's browser code contributes a session count at the first visible startup of a loaded page, including reloads and signed-out visits. It sends an empty same-origin request with no credentials or referrer. It skips collection with DNT/GPC, Cloud features off, or in the desktop app. No visitor IDs, browser storage flags or persistent session histories are created. Glimpse receives the fixed event and counts it per UTC day. Multiple app starts from the same person count separately.
 
-**Extended 26 December 2026.** At the owner's request, Glimpse accepts the same count from OpenFEA and OpenLattice3D, under the same rules: one empty message per loaded page, none with DNT/GPC, nothing stored in the browser. Each app has to say so where it explains its analytics before it sends anything. Everything else these apps count in the browser still needs opt-in.
+**Extended 26 December 2026.** At the owner's request, Glimpse accepts the same count from OpenFEA and OpenLattice3D, under the same rules: one empty message per loaded page, none with DNT/GPC, nothing stored in the browser. The version of an app that sends the count also has to say so on its first page and next to its optional choice. The count does not wait until someone has read it. Everything else these apps count in the browser still needs opt-in.
 
 ## OpenZCAD adoption aggregates
 
