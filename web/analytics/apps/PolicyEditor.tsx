@@ -8,7 +8,7 @@ import { applyPreset, draftOf, draftPreset, draftProblem, policyOf, sameDraft, u
 import { Events } from "./Events";
 import { planOf } from "./plan";
 import { Review } from "./Review";
-import { LiveSample } from "./Sample";
+import { LiveSample } from "./LiveSample";
 import { CAREFUL, erasedWords, fieldWords, moment, presetWords, whoWords } from "./words";
 
 const presets = PRESETS.map((id) => ({ id, ...presetWords[id] })),
