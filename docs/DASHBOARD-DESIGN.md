@@ -181,8 +181,8 @@ app it shows only what applies to it: no N/A tiles, no panels about others.
   beside it, or below it on narrow pages: the sentence visitors read, its days
   and its listed values. Events are counted by the day, so one day has no chart.
 - Usage: a table and a chart line per app, or for one app a card of key figures,
-  where pressing one charts it. OpenZCAD has a Basic group (all cloud accounts,
-  signed-in accounts, workspace sessions) and a Detailed one. Below: account
+  where pressing one charts it. Each app has a Basic group (workspace sessions, and
+  for OpenZCAD all cloud accounts and signed-in accounts) and a Detailed one. Below: account
   activity, CAD operations, feature categories, OpenFEA workflow and solver
   backend, part counts and lattice cells, each only for apps that send them.
 - Performance: API requests, server errors and the shares of timed requests

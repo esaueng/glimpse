@@ -35,7 +35,7 @@ Reviewed 15 October 2026. This records a technical approach and its limits; it i
 
 *Service-binding metrics only. Web analytics has no basic and optional levels; see [its section](#web-analytics).*
 
-**Basic statistics** count API requests, server failures (HTTP 5xx), and response time buckets inside each app Worker. They observe work the server already performs. Static asset requests and health probes are excluded. Hosted OpenZCAD also reports [basic adoption aggregates](#openzcad-adoption-aggregates). Browser-local exports and solves cannot be counted this way: the dashboard marks these as opt-in only in Basic mode.
+**Basic statistics** count API requests, server failures (HTTP 5xx), and response time buckets inside each app Worker. They observe work the server already performs. Static asset requests and health probes are excluded. Each hosted app also counts its [starts](#app-starts), and OpenZCAD reports [basic adoption aggregates](#openzcad-adoption-aggregates). Browser-local exports and solves cannot be counted this way: the dashboard marks these as opt-in only in Basic mode.
 
 **Optional analytics** count fixed feature/workflow actions and local outcomes only after an affirmative checkbox choice. They start off for every browser, including browsers with an old default-on analytics preference. OpenZCAD and OpenFEA save only `granted-v2` under their own consent keys; the earlier `granted-v1` choice does not authorize expanded collection. OpenLattice3D sends the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) only under its own `granted-v2`; an older `granted-v1` there still covers only the original events. No identifier is generated. The choice is separate across apps, not synchronized to an account. Refusal has no effect on the application. The same control withdraws consent immediately; pending requests are aborted, future sends recheck storage, and other open tabs follow storage events. DNT/GPC suppress sends. OpenLattice3D's version with the package differs in some points: see [Apps that use the package](#apps-that-use-the-package). If saving withdrawal fails, collection stops in that page and the UI explains that site storage must be cleared to remove an older saved grant. Requests already received cannot be recalled; anonymous aggregate counts cannot be attributed to a person for deletion. No client has retries, replay, or session recording; the package collects counts for about two seconds before it sends them.
 
@@ -67,11 +67,15 @@ Optional ingress is capped at 120 requests/minute per app/Cloudflare rate-limit 
 
 The service stores daily aggregates for 90 UTC calendar days, removes older rows on its daily cron, and excludes expired rows from reads even if the cron is delayed. Infrastructure/database backups may have separate retention; review these before launch. Dashboard access uses Cloudflare Access with server-side signature, issuer, audience, expiry validation, and no application identity storage. Authentication necessarily uses the identity provider's own authentication data/cookies, separate from analytics.
 
+## App starts
+
+OpenZCAD's browser code contributes a session count at the first visible startup of a loaded page, including reloads and signed-out visits. It sends an empty same-origin request with no credentials or referrer. It skips collection with DNT/GPC, Cloud features off, or in the desktop app. No visitor IDs, browser storage flags or persistent session histories are created. Glimpse receives the fixed event and counts it per UTC day. Multiple app starts from the same person count separately.
+
+**Extended 26 December 2026.** At the owner's request, Glimpse accepts the same count from OpenFEA and OpenLattice3D, under the same rules: one empty message per loaded page, none with DNT/GPC, nothing stored in the browser. Each app has to say so where it explains its analytics before it sends anything. Everything else these apps count in the browser still needs opt-in.
+
 ## OpenZCAD adoption aggregates
 
 Basic snapshots contain only total registered cloud accounts, distinct accounts with a valid web login and the count of those logins, plus a monotonic generation number. They use existing account and login records, independent of the optional analytics and project statistics grants. Valid logins can outlast app use.
-
-The browser contributes a session count at the first visible startup of a loaded page, including reloads and signed-out visits. It sends an empty same-origin request with no credentials or referrer. It skips collection with DNT/GPC, Cloud features off, or in the desktop app. No visitor IDs, browser storage flags or persistent session histories are created. Glimpse receives the fixed event and counts it per UTC day. Multiple app starts from the same person count separately.
 
 Fixed service entrypoints keep OpenZCAD Beta and OpenZCAD Stable separate, including their optional counters and snapshots. The dashboard shows them as two apps. OpenZCAD history from before the split belongs to Beta. Access and 90-day aggregate retention are the same for both. Glimpse cannot link accounts across the two or count unique signed-out visitors.
 
@@ -79,7 +83,7 @@ Showing two apps instead of one app with a channel switch changed only how store
 
 ## Consent law is broader than cookies
 
-The [ICO guidance on storage and access technologies](https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/guidance-on-the-use-of-storage-and-access-technologies/) covers technologies beyond cookies and describes conditional exceptions, including statistical purposes. “Cookieless” is not a legal conclusion. Optional browser usage analytics require opt-in. The consent-independent OpenZCAD workspace count requires review of the intended deployment and its updated public notice before activation.
+The [ICO guidance on storage and access technologies](https://ico.org.uk/for-organisations/direct-marketing-and-privacy-and-electronic-communications/guidance-on-the-use-of-storage-and-access-technologies/) covers technologies beyond cookies and describes conditional exceptions, including statistical purposes. “Cookieless” is not a legal conclusion. Optional browser usage analytics require opt-in. The consent-independent [count of app starts](#app-starts) requires review of the intended deployment and its updated public notice before activation.
 
 The [CNIL guidance on cookies and trackers](https://cnil.fr/fr/cookies-et-autres-traceurs/que-dit-la-loi) distinguishes consent requirements and conditional audience-measurement exemptions. No general exemption is asserted here. The [CNIL consent guidance](https://cnil.fr/fr/les-bases-legales/consentement) informs the affirmative, freely chosen, specific and withdrawable control. Anonymous totals alone do not resolve the lawfulness of collection before aggregation.
 

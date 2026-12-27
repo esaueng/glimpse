@@ -101,7 +101,7 @@ export function PrivacyPage() {
           items={[
             [
               "Basic",
-              "API counts, errors and coarse latency. OpenZCAD Beta and Stable also report total cloud accounts, active web logins and visible app starts.",
+              "API counts, errors, coarse latency and visible app starts. OpenZCAD Beta and Stable also report total cloud accounts and active web logins.",
             ],
             [
               "After opt-in",

@@ -17,6 +17,8 @@ what runs. What was checked in production is in the [validation ledger](docs/VAL
 - A person approves every new event and value of such an app on the Apps page, and can stop each one at once.
 - The Apps page shows a sample of what a site sends, a review before anything new is counted, a text for the site's privacy page, and why messages
   were not counted.
+- OpenFEA and OpenLattice3D can report how often they are started, as OpenZCAD does: a daily total with reloads and without visitors.
+  Usage shows it for each app.
 
 ### Changed
 

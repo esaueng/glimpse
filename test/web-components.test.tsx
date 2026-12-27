@@ -501,11 +501,11 @@ describe("one app", () => {
       });
     expect(usage("openfea")).toEqual({
       panels: ["Simulation workflow", "What people work on", "Parts per saved model"],
-      figures: ["Workspaces opened", "Solver runs completed", "Exports completed", "Features used"],
+      figures: ["Workspace sessions", "Workspaces opened", "Solver runs completed", "Exports completed", "Features used"],
     });
     expect(usage("openlattice3d")).toEqual({
       panels: ["What people work on", "Unit cells per generated lattice"],
-      figures: ["Workspaces opened", "Lattices generated", "Exports completed"],
+      figures: ["Workspace sessions", "Workspaces opened", "Lattices generated", "Exports completed"],
     });
   });
   it("lists only the kinds of work an app can send", () => {
@@ -602,6 +602,14 @@ describe("accounts of OpenZCAD", () => {
     const last = basic.adoption!.at(-1)!;
     expect(figures(out)["All cloud accounts"]).toBe(String(last.accounts));
     expect(figures(out)["Opted-in accounts"]).toBe(String(optional.census[0]!.accounts));
+  });
+  it("compares app starts of every app, and shows none received as missing", () => {
+    const data = load("all"),
+      cells = (rows: typeof data.basic.rows) => comparison(html(<Usage data={{ ...data, basic: { ...data.basic, rows } }} app="all" />));
+    expect(cells(data.basic.rows).columns).toContain("Workspace sessions");
+    const day = data.basic.rows[0]!.day,
+      out = html(<Usage data={{ ...data, basic: { ...data.basic, rows: [{ day, app: "openfea", level: "basic", event: "workspace_session", bucket: "none", count: 4321 }] } }} app="all" />);
+    expect(out.match(/4,321/g)).toHaveLength(1);
   });
   it("tells sessions that were never sent from a count of zero", () => {
     const { basic, optional } = load("openzcad"),
