@@ -143,6 +143,8 @@ function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
   const rows = data.optional.rows,
     census = data.optional.census;
   const columns: Column[] = [
+    // None received is not zero: an app may not send them yet.
+    { id: "sessions", label: "Workspace sessions", of: (a) => total(data.basic.rows, "workspace_session", a) || null },
     { id: "opened", label: "Workspaces opened", of: countOf(data, "workspace_opened") },
     { id: "exports", label: "Exports", of: countOf(data, "export_completed") },
     { id: "solves", label: "Solver runs", of: countOf(data, "solver_completed") },
@@ -152,6 +154,12 @@ function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
   ];
   const measures: Measure[] = [
     { id: "opened", label: "Workspaces opened", of: dailyOf(data, "workspace_opened") },
+    {
+      id: "sessions",
+      label: "Workspace sessions",
+      of: (a) => (total(data.basic.rows, "workspace_session", a) ? dailyTotals(data.basic, "workspace_session", a).map((d) => d.value) : null),
+      empty: "No app starts received in this range.",
+    },
     { id: "exports", label: "Exports", of: dailyOf(data, "export_completed") },
     {
       id: "accounts",
@@ -174,7 +182,7 @@ function AllUsage({ data, onApp }: { data: Loaded; onApp?: OpenApp }) {
         label="Usage by app"
         columns={columns}
         initial={{ key: "opened", dir: "desc" }}
-        note="All cloud accounts covers everyone with an account. The other figures come from people who opted in. Exports and solver runs count completed ones."
+        note="Workspace sessions are the app starts received, with or without opt-in: reloads count again, and browsers with Do Not Track or Global Privacy Control send none. All cloud accounts covers everyone with an account. The other figures come from people who opted in. Exports and solver runs count completed ones."
         onApp={onApp}
       />
       <AppsChart days={utcDays(data.optional.range)} measures={measures} partial={isUnfinished(data.optional)} />
@@ -237,7 +245,10 @@ function AppUsage({ data, app }: { data: Loaded; app: BuiltinApp }) {
         { level: "basic", figures: accountFigures(data, app) },
         { level: "detailed", figures: [...optedInFigures(censusHistory(data.optional.census, app)), ...detailed] },
       ]
-    : [{ level: "detailed", figures: detailed }];
+    : [
+        { level: "basic", figures: [sessionFigure(data, app)] },
+        { level: "detailed", figures: detailed },
+      ];
   const operations = grouped(rows, (r) => r.event === "feature_operation" && r.app === app).map((r) => ({
     label: label(operationLabels, r.bucket),
     value: r.count,
@@ -290,11 +301,24 @@ function AppUsage({ data, app }: { data: Loaded; app: BuiltinApp }) {
   );
 }
 
-/** Everyone with a cloud account, and every app start, whether or not they opted in. */
+/** Every app start, whether or not the person opted in. */
+const sessionFigure = (data: Loaded, app: BuiltinApp): Figure => {
+  const sessions = total(data.basic.rows, "workspace_session", app);
+  return {
+    id: "sessions",
+    label: "Workspace sessions",
+    // Older versions of the apps do not send them, so none received is not a count of zero.
+    value: sessions ? number(sessions) : "—",
+    note: sessions ? "Includes reloads" : "No app starts received",
+    days: dailyTotals(data.basic, "workspace_session", app),
+    partial: isUnfinished(data.basic),
+    empty: "No app starts received in this range.",
+  };
+};
+/** Everyone with a cloud account, and every app start. */
 function accountFigures(data: Loaded, app: BuiltinApp): Figure[] {
   const history = adoptionOf(data, app),
-    latest = history.at(-1),
-    sessions = total(data.basic.rows, "workspace_session", app);
+    latest = history.at(-1);
   return [
     {
       id: "accounts",
@@ -312,16 +336,7 @@ function accountFigures(data: Loaded, app: BuiltinApp): Figure[] {
       days: history.map((r) => ({ day: r.day, value: r.signedInAccounts })),
       empty: NO_SNAPSHOT,
     },
-    {
-      id: "sessions",
-      label: "Workspace sessions",
-      // Older OpenZCAD versions do not send them, so none received is not a count of zero.
-      value: sessions ? number(sessions) : "—",
-      note: sessions ? "Includes reloads" : "No app starts received",
-      days: dailyTotals(data.basic, "workspace_session", app),
-      partial: isUnfinished(data.basic),
-      empty: "No app starts received in this range.",
-    },
+    sessionFigure(data, app),
   ];
 }
 function optedInFigures(history: CensusRow[]): Figure[] {

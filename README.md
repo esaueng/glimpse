@@ -94,9 +94,9 @@ send fixed daily totals from their own Workers through private service bindings:
 
 | App | Totals |
 | --- | --- |
-| **OpenZCAD Beta**, **OpenZCAD Stable** | API counters and basic adoption totals; opt-in CAD operations, exports, diagnostics, sizes and transfers; cloud account and storage snapshots with a separate account permission |
-| **OpenFEA** | API counters; opt-in mesh, solver and export outcomes, workflow steps, diagnostics, sizes and transfers |
-| **OpenLattice3D** | API counters; opt-in workspace opens, export and generation outcomes and timing, diagnostics, and project and lattice size ranges |
+| **OpenZCAD Beta**, **OpenZCAD Stable** | API counters, app starts and basic adoption totals; opt-in CAD operations, exports, diagnostics, sizes and transfers; cloud account and storage snapshots with a separate account permission |
+| **OpenFEA** | API counters and app starts; opt-in mesh, solver and export outcomes, workflow steps, diagnostics, sizes and transfers |
+| **OpenLattice3D** | API counters and app starts; opt-in workspace opens, export and generation outcomes and timing, diagnostics, and project and lattice size ranges |
 
 These totals have their own, stricter [privacy rules](docs/PRIVACY.md#strict-data-boundary)
 and consent choices, and are never merged with visits. A choice made there is not a yes to

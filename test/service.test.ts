@@ -1069,6 +1069,16 @@ describe("census activity counts", () => {
   });
 });
 
+it("accepts app starts from every app, with no detail and at the Basic level only", () => {
+  const start = { level: "basic", event: "workspace_session", bucket: "none" };
+  for (const app of ["openzcad", "openfea", "openlattice3d"] as const) {
+    expect(metric(start, app)).toEqual(start);
+    expect(metric({ ...start, bucket: "lt_100ms" }, app)).toBeNull();
+    expect(metric({ ...start, level: "optional" }, app)).toBeNull();
+    expect(metric({ ...start, visitor: "private" }, app)).toBeNull();
+  }
+});
+
 it("receives both releases of OpenZCAD through fixed RPC bindings and returns them as two apps", async () => {
   type Binding = {
     GLIMPSE: {

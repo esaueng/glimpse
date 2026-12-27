@@ -501,11 +501,11 @@ describe("one app", () => {
       });
     expect(usage("openfea")).toEqual({
       panels: ["Simulation workflow", "What people work on", "Parts per saved model"],
-      figures: ["Workspaces opened", "Solver runs completed", "Exports completed", "Features used"],
+      figures: ["Workspace sessions", "Workspaces opened", "Solver runs completed", "Exports completed", "Features used"],
     });
     expect(usage("openlattice3d")).toEqual({
       panels: ["What people work on", "Unit cells per generated lattice"],
-      figures: ["Workspaces opened", "Lattices generated", "Exports completed"],
+      figures: ["Workspace sessions", "Workspaces opened", "Lattices generated", "Exports completed"],
     });
   });
   it("lists only the kinds of work an app can send", () => {
@@ -602,6 +602,20 @@ describe("accounts of OpenZCAD", () => {
     const last = basic.adoption!.at(-1)!;
     expect(figures(out)["All cloud accounts"]).toBe(String(last.accounts));
     expect(figures(out)["Opted-in accounts"]).toBe(String(optional.census[0]!.accounts));
+  });
+  it("compares app starts of every app, and shows none received as missing", () => {
+    const data = load("all"),
+      row = { day: data.basic.range.from, app: "openfea", level: "basic", event: "workspace_session", bucket: "none", count: 4321 } as const;
+    at("?metric=sessions");
+    const out = html(<Usage data={{ ...data, basic: { ...data.basic, rows: [row] } }} app="all" />),
+      table = comparison(out),
+      chart = out.match(/aria-label="Workspace sessions per day by app\. [^"]*"/)![0];
+    expect(table.of("openfea", "Workspace sessions")).toBe("4,321");
+    expect(chart).toContain("OpenFEA from");
+    for (const app of ["openzcad", "openzcad-stable", "openlattice3d"] as const) {
+      expect(table.of(app, "Workspace sessions")).toBe("—");
+      expect(chart).not.toContain(`${APP_NAMES[app]} from`);
+    }
   });
   it("tells sessions that were never sent from a count of zero", () => {
     const { basic, optional } = load("openzcad"),

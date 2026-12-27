@@ -79,7 +79,7 @@ export function metric(value: unknown, app: App): Metric | null {
   const allowed: readonly string[] =
     v.level === "basic" ? BASIC : v.level === "optional" ? OPTIONAL : [];
   if (v.level === "basic" && v.event === "workspace_session")
-    return app === "openzcad" && v.bucket === "none"
+    return v.bucket === "none"
       ? { level: "basic", event: v.event, bucket: "none" }
       : null;
   if (!allowed.includes(v.event)) {
