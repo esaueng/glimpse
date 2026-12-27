@@ -29,6 +29,7 @@ import { hostMatches } from "../../src/analytics/hosts";
 import { APP_NAMES, isBuiltinApp } from "../../src/contract";
 import { ServerError } from "../api";
 import type { AnalyticsClient } from "./client";
+import { decideLink, demoLink } from "./demo-link";
 
 /** The longest range, 90 days, and the one it is compared with, which begins on the same weekday 91 days before. */
 export const DEMO_DAYS = 181;
@@ -491,6 +492,7 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
       counted: a.id in profiles,
       refusals: [],
       refusedHost: null,
+      link: null,
     };
   });
   const find = (id: string) => {
@@ -525,7 +527,8 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
         pending: next && { policy: next, starts: tomorrow },
       });
     };
-  // One app with a change that waits for tomorrow, and one whose tag is on an unknown hostname.
+  // One app with a change that waits for tomorrow. In another the tag is on an unknown hostname, and
+  // events of the app itself wait for a decision.
   change(find("openfea"), { ...find("openfea").policy, fields: { ...find("openfea").policy.fields, campaign: "all" } });
   save({
     ...find("openlattice3d"),
@@ -534,6 +537,7 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
       { reason: "value", count: 9 },
     ],
     refusedHost: { host: "preview.lattice.example.com", at: isoDay(new Date(clock - 3 * 3600_000)) },
+    link: demoLink(now),
   });
 
   /** A resolved promise, unless the page has already moved on. */
@@ -579,6 +583,7 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
           counted: false,
           refusals: [],
           refusedHost: null,
+          link: null,
         };
         notices.set(id, preset === "ask" ? 1 : 0);
         applies(id, 0, created.policy);
@@ -606,6 +611,11 @@ export function demoAnalytics(now = new Date()): AnalyticsClient {
           own = erase?.length ? counted().get(id) : undefined;
         if (own) for (const item of erase!) eraseFrom(own, item);
         return next;
+      }),
+    decideEvents: (id, decision) =>
+      answer(undefined, () => {
+        const app = find(id);
+        return save({ ...app, link: decideLink(app.link, decision) });
       }),
     rotateKey: (id) => answer(undefined, () => save({ ...find(id), siteKey: randomKey() })),
     deleteApp: (id) =>

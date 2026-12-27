@@ -12,6 +12,8 @@
   "include": [
     "test",
     "scripts/**/*.mjs",
+    "packages/glimpse/src/cli.ts",
+    "packages/glimpse/build.mjs",
     "vite.config.ts",
     "vite.demo.config.ts",
     "worker-configuration.d.ts"

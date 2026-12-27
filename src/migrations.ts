@@ -13,16 +13,19 @@
 //   Ingestion falls back to the older columns (src/index.ts).
 //   "openzcad_stable_app" adds a registry row: until then only that app's web pages and settings
 //   wait for it (missingForApp), and the dashboard lists it from its own stand-in.
+//   "app_events" adds what apps list themselves and what a person approved of it (src/events.ts).
+//   Until then the Apps page shows nothing of it and OpenLattice3D is counted by its fixed list.
 // "web_retention" and "web_counts" are no pages but what the scheduled jobs need: the tables of
 // visit records and salts, and those of the totals. Expired data goes from the ones that exist, even
 // while a later analytics migration is pending.
 import { isBuiltinApp } from "./contract";
 
-export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels" | "openzcad_stable_app" | "analytics" | "web_retention" | "web_counts";
+export type Surface = "stats" | "cloudflare" | "census_activity" | "issues" | "openzcad_channels" | "openzcad_stable_app" | "app_events" | "analytics" | "web_retention" | "web_counts";
 export const OPTIONAL_SURFACES = [
   "census_activity",
   "openzcad_channels",
   "openzcad_stable_app",
+  "app_events",
 ] as const satisfies readonly Surface[];
 
 // Every file in migrations/ must be listed here, mapped to the API surfaces whose schema
@@ -40,6 +43,7 @@ export const REQUIRED_MIGRATIONS = {
   "0009_first_visit.sql": ["analytics"],
   "0010_openzcad_stable_app.sql": ["openzcad_stable_app"],
   "0011_counts.sql": ["analytics", "web_counts"],
+  "0012_app_events.sql": ["app_events"],
 } as const satisfies Record<string, readonly Surface[]>;
 
 // Wrangler's default ledger table (wrangler.jsonc sets no `migrations_table`).

@@ -513,6 +513,14 @@ describe("one app", () => {
     expect(out).toContain('<span class="rank-label">Create</span>');
     for (const kind of ["Edit", "Mesh", "Solve"]) expect(out).not.toContain(`<span class="rank-label">${kind}</span>`);
     expect(out).toContain("≥100k");
+    // An app that lists its own events can send a kind that is new to Glimpse.
+    const data = load("openlattice3d"),
+      day = data.optional.rows[0]!.day;
+    data.optional = { ...data.optional, rows: [{ day, app: "openlattice3d", level: "optional", event: "feature_category", bucket: "create", count: 10 }, { day, app: "openlattice3d", level: "optional", event: "feature_category", bucket: "repair", count: 30 }] };
+    const more = html(<Usage data={data} app="openlattice3d" />);
+    expect(more).toContain('<span class="rank-label">Repair</span>');
+    expect(more).toContain("40 uses");
+    expect(more).toContain("75.0%");
   });
   it("shows on Performance only the operations an app times", () => {
     const operations = (app: string) => {

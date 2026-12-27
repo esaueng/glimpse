@@ -1,10 +1,11 @@
 # Glimpse privacy and consent review
 
-This page covers four things with different rules:
+This page covers five things with different rules:
 
 | Part | Where | Status |
 | --- | --- | --- |
 | Service-binding metrics of OpenZCAD (Beta and Stable), OpenFEA and OpenLattice3D | [Two distinct purposes](#two-distinct-purposes) to [ADR 0001 review](#review-openlattice3d-targeted-subset-adr-0001) | Reviewed; dates below |
+| Apps that use `@esaueng/glimpse` | [Apps that use the package](#apps-that-use-the-package) | Decided with ADR 0004 (26 December 2026). Not deployed when this was written |
 | Issue inbox and agent access | [Workers Issues review](#review-issue-inbox-workers-issues-webhook) | Recorded 15 November 2026 |
 | Cloudflare infrastructure monitor | Rest of this introduction, and [CLOUDFLARE.md](CLOUDFLARE.md) | Review pending |
 | Web analytics for any site | [Web analytics](#web-analytics) | Decided with ADR 0002 (22 December 2026) and ADR 0003 (26 December 2026). Each site still needs its own review |
@@ -36,7 +37,7 @@ Reviewed 15 October 2026. This records a technical approach and its limits; it i
 
 **Basic statistics** count API requests, server failures (HTTP 5xx), and response time buckets inside each app Worker. They observe work the server already performs. Static asset requests and health probes are excluded. Hosted OpenZCAD also reports [basic adoption aggregates](#openzcad-adoption-aggregates). Browser-local exports and solves cannot be counted this way: the dashboard marks these as opt-in only in Basic mode.
 
-**Optional analytics** count fixed feature/workflow actions and local outcomes only after an affirmative checkbox choice. They start off for every browser, including browsers with an old default-on analytics preference. OpenZCAD and OpenFEA save only `granted-v2` under their own consent keys; the earlier `granted-v1` choice does not authorize expanded collection. OpenLattice3D sends the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) only under its own `granted-v2`; an older `granted-v1` there still covers only the original events. No identifier is generated. The choice is separate across apps, not synchronized to an account. Refusal has no effect on the application. The same control withdraws consent immediately; pending requests are aborted, future sends recheck storage, and other open tabs follow storage events. DNT/GPC suppress sends. If saving withdrawal fails, collection stops in that page and the UI explains that site storage must be cleared to remove an older saved grant. Requests already received cannot be recalled; anonymous aggregate counts cannot be attributed to a person for deletion. The client has no event queue, retries, replay, or session recording.
+**Optional analytics** count fixed feature/workflow actions and local outcomes only after an affirmative checkbox choice. They start off for every browser, including browsers with an old default-on analytics preference. OpenZCAD and OpenFEA save only `granted-v2` under their own consent keys; the earlier `granted-v1` choice does not authorize expanded collection. OpenLattice3D sends the [targeted subset](#review-openlattice3d-targeted-subset-adr-0001) only under its own `granted-v2`; an older `granted-v1` there still covers only the original events. No identifier is generated. The choice is separate across apps, not synchronized to an account. Refusal has no effect on the application. The same control withdraws consent immediately; pending requests are aborted, future sends recheck storage, and other open tabs follow storage events. DNT/GPC suppress sends. OpenLattice3D's version with the package differs in some points: see [Apps that use the package](#apps-that-use-the-package). If saving withdrawal fails, collection stops in that page and the UI explains that site storage must be cleared to remove an older saved grant. Requests already received cannot be recalled; anonymous aggregate counts cannot be attributed to a person for deletion. No client has retries, replay, or session recording; the package collects counts for about two seconds before it sends them.
 
 Optional totals represent **opted-in users only**. They are not representative of all users. No consent rate, funnel per person, unique count, returning-visitor metric, or cross-app join is possible. “Workflow” means independent counts of steps; it does not reconstruct a sequence.
 
@@ -245,8 +246,11 @@ Rejected from OpenLattice3D: `error_mesh`, `error_solver`, `error_cloud_save`,
 `solver_backend`, `part_count`, `feature_operation`, the `edit`, `mesh` and
 `solve` feature categories, the census and anything unknown. `lattice_cells` is
 rejected from OpenZCAD and OpenFEA. Local reports (`schema: 2`) accept
-`app: "openlattice3d"` with exactly the same per-app scope. In a local report, a rejected row is left
-out and counted; its text is not shown.
+`app: "openlattice3d"`.
+
+**Since [ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md)** this list is where OpenLattice3D's approvals started, no longer a fixed limit: its live counts follow what a person has
+approved on the Apps page, and `feature_category` `other`, which it never sent, is not approved. A local report of OpenLattice3D shows every row with a well-formed name
+(at most 40 letters, digits, `_`, `.` and `-`), also one that is not approved. In reports of the other apps, an unknown row is left out and counted, and its text is not shown.
 
 ### Cell-count bounds
 
@@ -293,6 +297,45 @@ out and counted; its text is not shown.
    download.
 3. Glimpse deployed with this allowlist before the OpenLattice3D adapter
    ships; earlier Glimpse versions reject these events. The order was not recorded.
+
+## Apps that use the package
+
+*For the data of an app itself, sent with `@esaueng/glimpse`. OpenLattice3D is the first; until it has moved, nothing uses this. Decision: [ADR 0004](decisions/0004-apps-ask-and-a-person-approves.md).*
+
+The limits of the [strict data boundary](#strict-data-boundary) stay: fixed names, daily totals, 90 days, no ID, no
+free text. This is what changes.
+
+| Step | What happens | What it cannot do |
+| --- | --- | --- |
+| The question | A card lists every sentence of the app's `glimpse.json` under three purposes, with nothing ticked. Yes and No are equally easy | Count anything before a yes, also not "for later" |
+| The answer | Kept in the browser as `glimpse:app:<app>`: the notice agreed to for each purpose, and the last day. Six months for a yes and for a no | Be renewed or widened without the person |
+| A count | The browser checks the answer, the browser's privacy signal and the file, and waits about two seconds to send what belongs together | Carry anything but `[event, value, how often]` |
+| The app's own server | Checks the origin, the privacy signal, the size, the file and the rate limit. Passes event, value, purpose and number to Glimpse through a private binding | Pass on headers, addresses, cookies or an IP address |
+| Glimpse | Adds each item to the total of its day if a person has approved exactly this event, value and purpose | Store anything about an item that is not approved, not even that it came |
+
+- **Privacy signals.** Global Privacy Control and Do Not Track stop everything, in the browser and again on the server. So does
+  the Off switch of a Glimpse website tag at the same address.
+- **A no takes effect at once,** in every open tab. If the browser stores nothing, an answer holds only in its own tab, and the card says so. What waits is dropped and a request on its way is stopped if that is still possible. A total that was already added to cannot be
+  taken back, because nothing says whose count it was. The card says this before the yes.
+- **What a page has sent** can be seen and downloaded while the page is open. It is kept in memory only and is gone with the page or a no.
+- **One message can carry several counts.** While it travels, it shows what one page did within about two seconds. The app's server and Glimpse store no such link.
+- **The app's file itself** is stored in Glimpse, with the hours in which it first arrived and was last used. It holds the app's own texts and nothing about people. A message has to arrive before Glimpse learns
+  about a new version, so the first person with a yes makes it appear.
+- **Not enforced by Glimpse:** that a person really agreed. It can check only what the app's server sends.
+- **A daily limit.** Glimpse stops adding once an app has 20,000 opt-in counts in a UTC day, and the Apps page says so. Made-up messages can reach it too, and then keep the real ones out for the rest of
+  that day.
+
+### Answers from before the package
+
+OpenLattice3D's `granted-v1` covers the six original events and `granted-v2` all of today's list. The new version takes
+the answer over once, with exactly that scope, and removes the old entry. It ends six months after that day. An answer to one
+app never covers another app or website visits.
+
+### Before an app moves
+
+1. The app's owner approves the sentences, and checks that they describe every value listed under them.
+2. Its own privacy text names the three purposes, Glimpse as the place where totals are kept, 90 days, and how to stop.
+3. `glimpse check` runs in the app's tests against the version that is live, so that a changed sentence cannot pass without a new notice.
 
 ## Review: issue inbox (Workers Issues webhook)
 

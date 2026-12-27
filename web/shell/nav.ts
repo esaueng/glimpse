@@ -92,6 +92,7 @@ export const builtinApps: AppConfig[] = BUILTIN_APPS.map((id) => ({
   counted: false,
   refusals: [],
   refusedHost: null,
+  link: null,
 }));
 /**
  * The registry with every built-in app in it. OpenZCAD Stable gets its entry from migration 0010;

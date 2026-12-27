@@ -713,6 +713,166 @@
   color: var(--text);
 }
 
+/* From the app itself */
+.app-events,
+.app-events > section,
+.event-text,
+.event-told {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.app-events {
+  gap: var(--s4);
+  /* Names and sentences are the app's own. */
+  overflow-wrap: anywhere;
+}
+.app-events > section > .muted {
+  padding-bottom: var(--s2);
+}
+.app-events > .small,
+.event-text > p {
+  max-width: 76ch;
+}
+.app-events h5 {
+  margin: var(--s3) 0 var(--s1);
+  font-size: calc(12 * var(--text-px));
+  font-weight: 500;
+  color: var(--muted);
+}
+.app-events h4 {
+  margin: 0;
+  font-size: calc(14 * var(--text-px));
+  font-weight: 600;
+}
+.app-events :is(h4, p):focus:not(:focus-visible) {
+  outline: none;
+}
+.event-list .confirm {
+  margin: var(--s1) 0;
+}
+.app-events .plain-list {
+  list-style: disc;
+  font-size: calc(13 * var(--text-px));
+}
+.app-events .range-notice .plain-list {
+  padding-top: var(--s2);
+}
+.event-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  min-height: 36px;
+  padding-bottom: var(--s2);
+}
+.event-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.event-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s4);
+  padding: var(--s2) 0;
+  border-top: 1px solid var(--line-soft);
+}
+.event-text {
+  flex: 1 1 260px;
+  gap: var(--s1);
+}
+/* A phone has room for the number and the button beside the sentence. */
+.with-totals > li {
+  column-gap: var(--s2);
+}
+.with-totals .event-text {
+  flex-basis: 110px;
+}
+.event-says {
+  font-weight: 500;
+}
+.event-list .error-message {
+  flex: 1 1 100%;
+}
+.event-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+  font-size: calc(12 * var(--text-px));
+  color: var(--text-soft);
+}
+.event-values > li {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--sunken);
+}
+.event-values code,
+.event-counts code {
+  color: var(--text);
+}
+.event-total {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.event-counts {
+  max-width: 420px;
+  margin: 0;
+  font-size: calc(12 * var(--text-px));
+  color: var(--text-soft);
+}
+.event-counts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: 3px 0;
+}
+.event-counts dt {
+  min-width: 0;
+}
+.event-counts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.event-out {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+  padding-top: var(--s2);
+}
+.confirm .review-erase label {
+  flex-direction: row;
+}
+.event-told {
+  gap: var(--s3);
+  padding-top: var(--s2);
+}
+.event-told dl {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  font-size: calc(13 * var(--text-px));
+}
+.event-told dt {
+  margin-bottom: 2px;
+  font-size: calc(12 * var(--text-px));
+  color: var(--muted);
+}
+.event-told dd {
+  max-width: 76ch;
+  margin: 0;
+  color: var(--text-soft);
+}
+
 /* Not counted */
 .not-counted {
   display: flex;

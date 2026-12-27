@@ -6,6 +6,7 @@ import type {
   Breakdown,
   Dimension,
   EventReport,
+  LinkDecision,
   Live,
   NewApp,
   Overview,
@@ -24,6 +25,8 @@ export type AnalyticsClient = {
   updateApp(id: string, patch: AppPatch): Promise<AppConfig>;
   /** Saves what the site sends. Rejects when someone else saved in between. */
   savePolicy(id: string, change: PolicyChange): Promise<AppConfig>;
+  /** Decides about what the app itself sends. Rejects with status 409 when its list is no longer the one that was shown. */
+  decideEvents(id: string, decision: LinkDecision): Promise<AppConfig>;
   rotateKey(id: string): Promise<AppConfig>;
   deleteApp(id: string): Promise<void>;
   overview(range: { from: string; to: string }, signal?: AbortSignal): Promise<Overview>;

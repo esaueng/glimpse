@@ -1,3 +1,4 @@
+import { EVENT, VALUE } from "../packages/glimpse/src/file";
 // Mirrored in the app integrations. No free-form dimensions or diagnostic text.
 export const TIMINGS = [
   "lt_100ms",
@@ -189,6 +190,7 @@ export type Report = {
 /**
  * Checks a user-shared report. A well-formed row whose event or value this version does not know is
  * left out and only counted, because an app can be newer than Glimpse. Its text is not returned.
+ * OpenLattice3D brings its own list, so there every row that could be in a glimpse.json is known.
  * Any other fault refuses the whole report.
  */
 export function parseReport(value: unknown): { report: Report; skipped: number } | null {
@@ -221,7 +223,7 @@ export function parseReport(value: unknown): { report: Report; skipped: number }
     const key = JSON.stringify([r.event, r.bucket]);
     if (seen.has(key)) return null;
     seen.add(key);
-    if (expandedMetric(r.event, r.bucket, v.app))
+    if (v.app === "openlattice3d" ? EVENT.test(r.event) && VALUE.test(r.bucket) : expandedMetric(r.event, r.bucket, v.app))
       rows.push({ event: r.event, bucket: r.bucket, count: r.count });
   }
   return {

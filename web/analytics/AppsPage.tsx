@@ -6,6 +6,7 @@ import { withBuiltins } from "../shell/nav";
 import { SortHeader, sortRows, useUrlSort } from "../table";
 import { AppSwatch, HeaderActions, Panel } from "../ui";
 import { AddApp } from "./apps/AddApp";
+import { AppEvents, linkNote } from "./apps/AppEvents";
 import "./apps/apps.css";
 import "../settings.css";
 import { AppSettings } from "./apps/AppSettings";
@@ -13,7 +14,7 @@ import { Install } from "./apps/Install";
 import { MissingSecret, NotCounted, refusedCount, UnknownHost } from "./apps/NotCounted";
 import { PolicyEditor } from "./apps/PolicyEditor";
 import { unsavedOf } from "./apps/draft";
-import { appState, lastSeen, stateLabel } from "./apps/status";
+import { appState, lastSeen, stateLabel, toApprove } from "./apps/status";
 import { sends } from "./apps/words";
 import { number } from "../data";
 import type { AnalyticsPageProps } from "./props";
@@ -56,17 +57,20 @@ function AppDetail({
   notice,
   install,
   policy,
+  link,
   settings,
 }: {
   app: AppConfig;
   notice: ReactNode;
   install?: ReactNode;
   policy: ReactNode;
+  /** What the app itself sends, for an app that has told what. */
+  link?: ReactNode;
   settings: ReactNode;
 }) {
   // What is needed first comes first and open. It then stays as it is, so that nothing jumps when
   // the hostname is saved or the first visit arrives.
-  const [first] = useState((): "policy" | "install" | "settings" => (!app.hosts.length ? "settings" : appState(app) === "waiting" ? "install" : "policy")),
+  const [first] = useState((): "link" | "policy" | "install" | "settings" => (toApprove(app) || app.link?.unseen ? "link" : !app.hosts.length ? "settings" : appState(app) === "waiting" ? "install" : "policy")),
     refused = refusedCount(app);
   const parts = {
     install: install && (
@@ -75,6 +79,11 @@ function AppDetail({
       </Part>
     ),
     policy,
+    link: link && app.link && (
+      <Part title="From the app itself" note={linkNote(app.link)} open={first === "link"}>
+        {link}
+      </Part>
+    ),
     refusals: app.hosts.length > 0 && (
       <Part
         title="Not counted"
@@ -89,7 +98,7 @@ function AppDetail({
       </Part>
     ),
   };
-  const order = [first, ...(["policy", "install", "refusals", "settings"] as const).filter((p) => p !== first)];
+  const order = [first, ...(["policy", "link", "install", "refusals", "settings"] as const).filter((p) => p !== first)];
   return (
     <div className="app-detail">
       {notice}
@@ -98,7 +107,9 @@ function AppDetail({
       ))}
       {app.builtin && (
         <p className="muted small">
-          Product and health data from {app.name} arrives separately and does not depend on these settings.
+          {app.link
+            ? `What the server of ${app.name} counts, such as requests and errors, arrives separately and does not depend on anything on this page.`
+            : `Product and health data from ${app.name} arrives separately and does not depend on these settings.`}
         </p>
       )}
     </div>
@@ -246,7 +257,8 @@ export function AppsPage({
           {sortRows(rows, sort, columns).map((app) => {
             const expanded = open === app.id,
               // The form that would say so is closed.
-              unsaved = !expanded && unsavedOf(client).has(app.id);
+              unsaved = !expanded && unsavedOf(client).has(app.id),
+              approve = toApprove(app);
             return (
               <li key={app.id}>
                 <h2>
@@ -270,12 +282,13 @@ export function AppsPage({
                       {collects(app) ? (
                         <>
                           <span className="badge">{sends(app.policy).name}</span>
-                          {/* A phone has room for two of these. What is not saved matters more. */}
-                          {app.pending && !unsaved && <span className="badge">Planned</span>}
+                          {/* A phone has room for two of these. What waits for a person matters more. */}
+                          {app.pending && !unsaved && !approve && <span className="badge">Planned</span>}
                         </>
                       ) : (
                         <span className="muted small">{app.hosts.length ? stateLabel.paused : "Nothing yet"}</span>
                       )}
+                      {approve && <span className="badge">{approve}</span>}
                       {unsaved && <span className="badge">Not saved</span>}
                     </span>
                     <span className="col-seen">
@@ -300,6 +313,7 @@ export function AppsPage({
                         onApps={onApps}
                       />
                     }
+                    link={app.link && <AppEvents client={client} app={app} link={app.link} onChanged={replace} onApps={onApps} />}
                     install={
                       app.hosts.length > 0 &&
                       app.id !== added && (

@@ -87,10 +87,22 @@ export const cloudStatusLabels: Record<string, string> = {
   network: "Network",
   other: "Other",
 };
-export const label = (labels: Record<string, string>, key: string) =>
-  labels[key] ?? key;
+/** What an object of labels itself holds: an event can be called "constructor", which every object has. */
+const own = <T>(labels: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(labels, key) ? labels[key] : undefined);
+export const label = (labels: Record<string, string>, key: string) => own(labels, key) ?? key;
 export const capitalize = (value: string) =>
   value.charAt(0).toUpperCase() + value.slice(1);
+// Apps can send events and values that are not named here: a person approves them in Settings, Apps.
+const plainEvent = (event: string) => capitalize(event.replace(/[_.-]+/g, " ").trim()) || event;
+/** lt_5s → "<5s", 5s_10s → "5s–10s", gte_10s → "≥10s"; anything else keeps its own spelling. */
+const plainValue = (value: string) =>
+  value
+    .replace(/^lt_(?=\d)/, "<")
+    .replace(/^gte_(?=\d)/, "≥")
+    .replace(/^(\d[^_]*)_(\d[^_]*)$/, "$1–$2")
+    .replace(/_/g, " ");
+/** Readable name for a diagnostic code: error_mesh → "Mesh". */
+export const diagnosticLabel = (event: string) => own(diagnosticLabels, event) ?? plainEvent(event.replace(/^error_/, ""));
 export const timingLabels = [
   "<100 ms",
   "100 ms–1 s",
@@ -134,24 +146,20 @@ const bucketLabels: Record<string, string> = {
 };
 /** Readable name for an allowlisted event code, e.g. error_mesh → "Mesh error". */
 export function eventLabel(event: string): string {
-  if (event in diagnosticLabels) {
-    const code = event as keyof typeof diagnosticLabels;
-    return diagnosticEventLabels[code] ?? `${diagnosticLabels[code]} error`;
-  }
-  return eventLabels[event] ?? event;
+  const code = own(diagnosticLabels, event);
+  if (code) return own(diagnosticEventLabels as Record<string, string>, event) ?? `${code} error`;
+  return own(eventLabels, event) ?? plainEvent(event);
 }
 /** Readable name for a bucket of an event, e.g. 1s_10s → "1–10 s". */
 export function bucketLabel(event: string, bucket: string): string {
   if (event === "feature_operation") return label(operationLabels, bucket);
   if (event === "cloud_status") return label(cloudStatusLabels, bucket);
-  if (event === "feature_category") return capitalize(bucket);
+  if (event === "feature_category") return capitalize(plainValue(bucket));
   if (event === "lattice_cells")
-    return bucket in cellLabels
-      ? `${cellLabels[bucket as keyof typeof cellLabels]} cells`
-      : bucket;
+    return `${own(cellLabels, bucket) ?? plainValue(bucket)} cells`;
   if (event === "part_count") {
     const i = (PARTS as readonly string[]).indexOf(bucket);
-    return i >= 0 ? partLabels[i]! : bucket;
+    return i >= 0 ? partLabels[i]! : plainValue(bucket);
   }
-  return bucketLabels[bucket] ?? bucket;
+  return own(bucketLabels, bucket) ?? plainValue(bucket);
 }

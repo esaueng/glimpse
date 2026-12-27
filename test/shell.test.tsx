@@ -44,6 +44,7 @@ const app = (over: Partial<AppConfig> = {}): AppConfig => ({
   counted: true,
   refusals: [],
   refusedHost: null,
+  link: null,
   ...over,
 });
 const client = { origin: "https://glimpse.example.com" } as AnalyticsClient;

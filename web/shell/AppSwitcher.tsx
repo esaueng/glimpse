@@ -1,14 +1,14 @@
 // The app switcher: which app every page is about. A button that opens a searchable listbox.
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { AppConfig } from "../../src/analytics/contract";
-import { appHint, appState } from "../analytics/apps/status";
+import { appHint, appState, toApprove } from "../analytics/apps/status";
 import { AppSwatch } from "../ui";
 
 type Option = { id: string; app?: AppConfig; name: string; hint: string };
 /** With fewer apps than this the whole list is in view and a search box would only be in the way. */
 const SEARCH_FROM = 9;
 /** Said beside an app only when it is worth knowing before opening it. */
-const hint = (app: AppConfig) => (["live", "waiting", "paused"].includes(appState(app)) ? appHint(app) : "");
+const hint = (app: AppConfig) => toApprove(app) || (["live", "waiting", "paused"].includes(appState(app)) ? appHint(app) : "");
 
 export function matchApps(apps: AppConfig[], text: string): AppConfig[] {
   const query = text.trim().toLowerCase();
@@ -184,7 +184,7 @@ export function AppSwitcher({
                 <AppSwatch app={option.app} />
                 <span className="switcher-name">{option.name}</span>
                 {option.app && option.hint && (
-                  <span className={`switcher-hint ${appState(option.app)}`}>{option.hint}</span>
+                  <span className={toApprove(option.app) ? "switcher-hint" : `switcher-hint ${appState(option.app)}`}>{option.hint}</span>
                 )}
                 {option.id === app && (
                   <svg className="check" viewBox="0 0 24 24" aria-hidden="true">

@@ -1,6 +1,7 @@
 # ADR 0001: OpenLattice3D and the expanded (v2) analytics contract
 
-- **Status:** Accepted — Option B (owner, 13 November 2026)
+- **Status:** Accepted — Option B (owner, 13 November 2026). The fixed list below is replaced by approvals:
+  [ADR 0004](0004-apps-ask-and-a-person-approves.md), 26 December 2026
 - **Date:** proposed 12 November 2026; accepted 13 November 2026
 - **Roadmap:** [feature candidate 3](../ROADMAP.md#feature-candidates)
 - **Deciders:** the owner. The Glimpse side is implemented; no app repository is changed.

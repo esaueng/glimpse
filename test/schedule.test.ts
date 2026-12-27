@@ -25,7 +25,8 @@ describe("web analytics retention", () => {
     FIRST = "0009_first_visit.sql",
     CHANNELS = "0007_openzcad_channels.sql",
     STABLE_APP = "0010_openzcad_stable_app.sql",
-    COUNTS = "0011_counts.sql";
+    COUNTS = "0011_counts.sql",
+    APP_EVENTS = "0012_app_events.sql";
   let mf: Miniflare, db: Awaited<ReturnType<Miniflare["getD1Database"]>>;
   const env = () => ({ DB: db }) as never;
   const day = (ago: number) => new Date(now.getTime() - ago * 86400000).toISOString().slice(0, 10);
@@ -44,7 +45,7 @@ describe("web analytics retention", () => {
   beforeAll(async () => {
     mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", compatibilityDate: "2026-10-15", d1Databases: ["DB"] }));
     db = await mf.getD1Database("DB");
-    await applyMigrations(db, MIGRATION_FILES.filter((f) => ![CHANNELS, WEB, FIRST, STABLE_APP, COUNTS].includes(f)));
+    await applyMigrations(db, MIGRATION_FILES.filter((f) => ![CHANNELS, WEB, FIRST, STABLE_APP, COUNTS, APP_EVENTS].includes(f)));
   }, 30000);
   afterAll(() => mf?.dispose());
 

@@ -34,10 +34,17 @@ export const stateLabel: Record<AppState, string> = {
 export const firstVisit = (apps: AppConfig[]) =>
   `Waiting for the first visit to ${apps.length === 1 ? apps[0]!.name : `${number(apps.length)} apps`}`;
 /** "This hour", "Last hour", "5 h ago" or "3 d ago". */
-export const lastSeen = (app: AppConfig, now = Date.now()) => {
-  if (!app.lastSeen) return "Never";
-  const hours = hoursSince(app.lastSeen, now);
+export const lastSeen = (app: AppConfig, now = Date.now()) => (app.lastSeen ? hourWords(app.lastSeen, now) : "Never");
+export const hourWords = (iso: string, now = Date.now()) => {
+  const hours = hoursSince(iso, now);
   return hours === 0 ? "This hour" : hours === 1 ? "Last hour" : hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
+};
+/** What the app itself sends and nobody has decided about, one entry an event. */
+export const waitingEvents = (app: Pick<AppConfig, "link">) => app.link?.events.filter((e) => e.values.some((v) => v.state === "waiting")) ?? [];
+/** "3 to approve", or nothing. */
+export const toApprove = (app: Pick<AppConfig, "link">) => {
+  const events = waitingEvents(app).length;
+  return events ? `${number(events)} to approve` : "";
 };
 /** One or two words for the app switcher. */
 export function appHint(app: AppConfig, now = Date.now()): string {

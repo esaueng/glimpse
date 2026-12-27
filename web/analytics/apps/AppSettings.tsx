@@ -1,5 +1,5 @@
 // Settings for one app: identity, hostnames, what is collected, and the destructive actions.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COLORS, type AppConfig, type AppPatch } from "../../../src/analytics/contract";
 import { asked } from "../../../src/analytics/policy";
 import { Switch } from "../../ui";
@@ -7,19 +7,26 @@ import type { AnalyticsClient } from "../client";
 import { mergeHosts, parseHosts } from "./hosts";
 
 /** Asks again in place before something that cannot be undone. */
-function Confirm({
+export function Confirm({
   action,
+  about,
   explanation,
   button,
   phrase,
+  children,
   onConfirm,
 }: {
   action: string;
+  /** Which one, where several stand on a page. Only read out. */
+  about?: string;
   explanation: string;
   button: string;
   /** Text that must be typed first. */
   phrase?: string;
-  onConfirm: () => Promise<void>;
+  /** Something to choose with it. Gone, and so back as it was, when this closes. */
+  children?: ReactNode;
+  /** Gets what was chosen in this form, and in no other that is open. */
+  onConfirm: (chosen: FormData) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false),
     [typed, setTyped] = useState(""),
@@ -40,6 +47,7 @@ function Confirm({
     return (
       <button ref={trigger} type="button" className="quiet" onClick={() => setOpen(true)}>
         {action}
+        {about && <span className="sr-only"> {about}</span>}
       </button>
     );
   const ready = !phrase || typed.trim() === phrase;
@@ -47,16 +55,17 @@ function Confirm({
     <form
       className="confirm"
       role="group"
-      aria-label={action}
+      aria-label={about ? `${action} ${about}` : action}
       onKeyDown={(e) => {
         if (e.key === "Escape") close();
       }}
       onSubmit={async (e) => {
         e.preventDefault();
         if (!ready || busy) return;
+        const chosen = new FormData(e.currentTarget);
         setBusy(true);
         try {
-          await onConfirm();
+          await onConfirm(chosen);
           close();
         } finally {
           setBusy(false);
@@ -64,6 +73,7 @@ function Confirm({
       }}
     >
       <p>{explanation}</p>
+      {children}
       {phrase && (
         <label>
           <span>
@@ -229,7 +239,8 @@ export function AppSettings({
           disabled={busy}
           onChange={(collecting) => void update({ collecting }, collecting ? "Collecting" : "Paused")}
         >
-          Off pauses everything this site sends. Totals stay, and expire as usual.
+          Off pauses website visits and events. Totals stay, and expire as usual.
+          {app.link && " What the app itself counts goes on: stop that under “From the app itself”."}
         </Switch>
       </div>
       <div className="danger-zone">

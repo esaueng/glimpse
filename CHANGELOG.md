@@ -12,12 +12,15 @@ what runs. What was checked in production is in the [validation ledger](docs/VAL
   Pages only and Nothing ([ADR 0003](docs/decisions/0003-totals-only.md)).
 - A built-in question for sites that ask first, an Off switch for every visitor at `#glimpse` that also holds after a new
   site key, and a public page per site that says what is counted, what is planned and what has changed.
+- `@esaueng/glimpse`, a package for apps: a list of events in one file, a card that asks people for each purpose, and a relay for
+  the app's own Worker. OpenLattice3D uses it first ([ADR 0004](docs/decisions/0004-apps-ask-and-a-person-approves.md), migration `0012`).
+- A person approves every new event and value of such an app on the Apps page, and can stop each one at once.
 - The Apps page shows a sample of what a site sends, a review before anything new is counted, a text for the site's privacy page, and why messages
   were not counted.
 
 ### Changed
 
-- **Needs action before deployment:** migration `0011` and the secret `VISITOR_SECRET`
+- **Needs action before you deploy:** migration `0011` and the secret `VISITOR_SECRET`
   ([steps](docs/SETUP.md#totals-and-settings-per-site-migration-0011)).
 - Web analytics keeps daily totals and no record of a visit. Totals stay for 25 months; rare values are merged into "Other" after the month.
 - The tag is `/t/<site key>.js`, without a `data-site` attribute. No site used the earlier `/t/script.js`.

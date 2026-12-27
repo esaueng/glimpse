@@ -24,12 +24,10 @@ they use. It adds up daily totals and keeps no record of a visit. For each site 
 counted, from everyone or only from visitors who say yes. App health, reported issues and Cloudflare costs are in the same dashboard. It runs
 on one Cloudflare Worker and one D1 database.
 
-> **Status, 26 December 2026:** an earlier version of web analytics is deployed, but no app is
-> connected yet, so it collects nothing. This page describes the version with totals only
-> ([ADR 0003](docs/decisions/0003-totals-only.md)), which needs a migration and a secret first. The
-> [rollout checklist](docs/ROADMAP.md#web-analytics-rollout) lists what remains, and the
-> [validation ledger](docs/VALIDATION.md) what has been checked. The public demo is deployed
-> separately and may show an older version.
+> **Status, 26 December 2026:** web analytics is deployed, but no website is connected yet, so it
+> collects nothing. The package for apps below is written and not published yet. The
+> [roadmap](docs/ROADMAP.md) lists what remains, and the [validation ledger](docs/VALIDATION.md) what
+> has been checked. The public demo is deployed separately and may show an older version.
 
 ## What is counted
 
@@ -104,6 +102,11 @@ These totals have their own, stricter [privacy rules](docs/PRIVACY.md#strict-dat
 and consent choices, and are never merged with visits. A choice made there is not a yes to
 web analytics. The built-in apps are registered without a hostname and set to **Nothing**, so web analytics
 collects nothing from them until the owner changes both.
+
+OpenLattice3D is the first to use the package [`@esaueng/glimpse`](packages/glimpse/README.md): one file lists what it may count, a card
+asks people for each purpose, and a person approves every new event and value in Glimpse
+([decision](docs/decisions/0004-apps-ask-and-a-person-approves.md)). The other apps follow. Apps that are not built in cannot
+use it yet.
 
 The two releases of OpenZCAD send the same totals and are read as two apps. Beta keeps the id `openzcad` and all
 earlier history; Stable is `openzcad-stable` ([setup](docs/SETUP.md#openzcad-beta-and-stable-migrations-0007-and-0010)).
