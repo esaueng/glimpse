@@ -515,7 +515,11 @@ describe("one app", () => {
       { day, app: "openzcad", level: "optional", event: "library_custom_export", bucket: "rack", count: 37 },
       { day, app: "openzcad-stable", level: "optional", event: "library_custom_export", bucket: "rack", count: 41 },
     ] };
-    const table = html(<Usage data={data} app="openzcad" />).split("Model library activity").at(-1)!;
+    const output = html(<Usage data={data} app="openzcad" />);
+    // The shared table style pins row headings during horizontal scrolling.
+    expect(output).toMatch(/class="table-scroll pd-shares"[^>]*aria-label="Model library activity"/);
+    const table = output.split("Model library activity").at(-1)!;
+    expect(table).toContain('<th scope="row">Custom hammer holder</th>');
     expect(table).toContain("Edited exports");
     expect(table).toContain("Custom hammer holder");
     expect(table).toContain(">37</td>");

@@ -321,7 +321,7 @@ function LibraryUsage({ rows, app }: { rows: Row[]; app: BuiltinApp }) {
   return (
     <Panel title="Model library" note="Separate opt-in · event counts">
       {counts.some((series) => series.some(Boolean)) ? (
-        <TableScroll label="Model library activity" className="wide">
+        <TableScroll label="Model library activity" className="pd-shares">
           <table>
             <thead>
               <tr>
@@ -332,7 +332,7 @@ function LibraryUsage({ rows, app }: { rows: Row[]; app: BuiltinApp }) {
             <tbody>
               {groups.map((group, i) => (
                 <tr key={group}>
-                  <th className="nowrap" scope="row">{models[group]}</th>
+                  <th scope="row">{models[group]}</th>
                   {LIBRARY_EVENTS.map((key, j) => (
                     <td className="numeric" key={key}>{libraryMetric(key, group) ? number(counts[j]![i]!) : "—"}</td>
                   ))}
@@ -341,10 +341,12 @@ function LibraryUsage({ rows, app }: { rows: Row[]; app: BuiltinApp }) {
             </tbody>
           </table>
         </TableScroll>
-      ) : <p>No library counts received in this range.</p>}
-      <p>Returns count the first visit on a later UTC day in the same browser. Printables requires a visible referrer.
-      Edited counts the first successful change per page. Edited exports are a subset of STL and STEP saves.
-      Shop clicks count trips to Esau Labs. Purchases and unique visitors are unknown.</p>
+      ) : <p className="empty">No library counts received in this range.</p>}
+      <p className="panel-note">
+        Returns count once per browser on a later UTC day. Printables requires a visible referrer.
+        Edits count once per page. STL and STEP include edited exports.
+        Shop clicks do not confirm purchases.
+      </p>
     </Panel>
   );
 }
