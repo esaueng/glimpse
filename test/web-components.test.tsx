@@ -488,7 +488,7 @@ describe("one app", () => {
     };
     for (const app of ["openzcad", "openzcad-stable"])
       expect(usage(app)).toEqual({
-        panels: ["Account activity", "Parts per saved model", "Top CAD operations", "What people work on"],
+        panels: ["Account activity", "Parts per saved model", "Top CAD operations", "What people work on", "Model library"],
         figures: [
           "All cloud accounts",
           "Signed-in accounts",
@@ -507,6 +507,20 @@ describe("one app", () => {
       panels: ["What people work on", "Unit cells per generated lattice"],
       figures: ["Workspace sessions", "Workspaces opened", "Lattices generated", "Exports completed"],
     });
+  });
+  it("separates library actions by model, channel and range", () => {
+    const data = load("openzcad");
+    const day = data.optional.rows[0]!.day;
+    data.optional = { ...data.optional, rows: [
+      { day, app: "openzcad", level: "optional", event: "library_custom_export", bucket: "rack", count: 37 },
+      { day, app: "openzcad-stable", level: "optional", event: "library_custom_export", bucket: "rack", count: 41 },
+    ] };
+    const table = html(<Usage data={data} app="openzcad" />).split("Model library activity").at(-1)!;
+    expect(table).toContain("Edited exports");
+    expect(table).toContain("Custom hammer holder");
+    expect(table).toContain(">37</td>");
+    expect(table).not.toContain(">41</td>");
+    expect(html(<Usage data={data} app="openfea" />)).not.toContain("Model library");
   });
   it("lists only the kinds of work an app can send", () => {
     const out = html(<Usage data={load("openlattice3d")} app="openlattice3d" />);

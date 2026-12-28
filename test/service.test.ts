@@ -1146,3 +1146,12 @@ it("tells a dashboard that still asks for a channel to reload, instead of answer
   }
   expect((await mf.dispatchFetch("https://glimpse.test/api/stats?app=openzcad&channel=stable")).status).toBe(401);
 });
+
+it("limits public library counts to optional OpenZCAD events and known groups", () => {
+  const view = { level: "optional", event: "library_view", bucket: "rack" };
+  expect(metric(view, "openzcad")).toEqual(view);
+  for (const app of ["openfea", "openlattice3d"] as const) expect(metric(view, app)).toBeNull();
+  for (const bad of [{ level: "basic" }, { bucket: "private.step" }, { width: 8 }, { event: "library_order" },
+    { event: "library_stl", bucket: "catalog" }, { event: "library_private" }])
+    expect(metric({ ...view, ...bad }, "openzcad")).toBeNull();
+});
