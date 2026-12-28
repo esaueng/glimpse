@@ -4,6 +4,9 @@ import {
   ACTIVITY_MIN_COUNT,
   CELLS,
   EXPANDED,
+  LIBRARY_EVENTS,
+  LIBRARY_MODELS,
+  libraryMetric,
   expandedMetric,
   PARTS,
   SIZES,
@@ -297,7 +300,54 @@ function AppUsage({ data, app }: { data: Loaded; app: BuiltinApp }) {
           />
         )}
       </div>
+      {productOf(app) === "openzcad" && <LibraryUsage rows={rows} app={app} />}
     </>
+  );
+}
+
+const models: Record<(typeof LIBRARY_MODELS)[number] | "catalog", string> = {
+  catalog: "Catalog", rack: "Custom hammer holder", bin: "Gridfinity bin", holder: "Stock hammer holder",
+  foot: "Walking stick foot", tv_mount: "Apple TV mount", filter: "Filter bracket", clothespin: "Clothespin",
+  shield: "Camera shield", other: "Other models",
+};
+const actions: Record<(typeof LIBRARY_EVENTS)[number], string> = {
+  library_view: "Views", library_printables: "From Printables", library_return: "Returns",
+  library_customize: "Edited", library_stl: "STL", library_step: "STEP",
+  library_custom_export: "Edited exports", library_editor: "Editor opens", library_order: "Shop clicks",
+};
+function LibraryUsage({ rows, app }: { rows: Row[]; app: BuiltinApp }) {
+  const groups = ["catalog", ...LIBRARY_MODELS] as const;
+  const counts = LIBRARY_EVENTS.map((event) => bucketCounts(rows, event, groups, app));
+  return (
+    <Panel title="Model library" note="Separate opt-in · event counts">
+      {counts.some((series) => series.some(Boolean)) ? (
+        <TableScroll label="Model library activity" className="pd-shares">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                {LIBRARY_EVENTS.map((key) => <th key={key} scope="col" className="numeric">{actions[key]}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((group, i) => (
+                <tr key={group}>
+                  <th scope="row">{models[group]}</th>
+                  {LIBRARY_EVENTS.map((key, j) => (
+                    <td className="numeric" key={key}>{libraryMetric(key, group) ? number(counts[j]![i]!) : "—"}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
+      ) : <p className="empty">No library counts received in this range.</p>}
+      <p className="panel-note">
+        Returns count once per browser on a later UTC day. Printables requires a visible referrer.
+        Edits count once per page. STL and STEP include edited exports.
+        Shop clicks do not confirm purchases.
+      </p>
+    </Panel>
   );
 }
 

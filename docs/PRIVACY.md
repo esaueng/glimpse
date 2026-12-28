@@ -536,3 +536,17 @@ anything that belongs to one person in a campaign link.
    call `glimpse.allow()`.
 4. Done 22 December 2026: the D1 Time Travel period and Cloudflare's log retention are written down
    [above](#limits-and-legal-caveats). Notices should name them.
+
+## OpenZCAD public model library
+
+A separate, default-off choice on library pages covers only the fixed library
+counts in `src/expanded.ts`. Existing browser and account grants do not enable
+it. The browser checks DNT, GPC, cloud mode and native shell status before
+counting. The local choice holds the last UTC day to distinguish a later visit.
+Withdrawal removes it and cancels pending sends.
+
+Only the public model group and action reach Glimpse. The browser checks the
+Printables origin locally. No referrer, dimensions, URL, date, order details,
+project data or identifier travel in the body. The existing optional service
+binding, channel separation and daily retention apply. Counts can be lost,
+and cannot identify a visitor or show whether a click became an order.

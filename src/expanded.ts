@@ -148,12 +148,22 @@ export const LATTICE_EXPANDED: Readonly<Record<string, readonly string[]>> = {
 };
 /** Apps that may send expanded (v2) metrics and local reports, each within its own scope. */
 export const EXPANDED_APPS = ["openzcad", "openfea", "openlattice3d"] as const;
+// Public library only. Never accept arbitrary slugs, paths or settings.
+export const LIBRARY_MODELS = ["rack","bin","holder","foot","tv_mount","filter","clothespin","shield","other"] as const;
+export const LIBRARY_EVENTS = ["library_view","library_printables","library_return","library_customize","library_stl","library_step","library_custom_export","library_editor","library_order"] as const;
+export function libraryMetric(event: string, bucket: string): boolean {
+  if (!(LIBRARY_EVENTS as readonly string[]).includes(event)) return false;
+  if (bucket === "catalog") return ["library_view", "library_printables", "library_return"].includes(event);
+  if (event === "library_order") return ["holder","foot","tv_mount","filter","clothespin","shield"].includes(bucket);
+  return (LIBRARY_MODELS as readonly string[]).includes(bucket);
+}
 export function expandedMetric(
   event: unknown,
   bucket: unknown,
   app: string,
 ): boolean {
   if (typeof event !== "string" || typeof bucket !== "string") return false;
+  if (app === "openzcad" && libraryMetric(event, bucket)) return true;
   if (app === "openlattice3d")
     return (
       Object.hasOwn(LATTICE_EXPANDED, event) &&
