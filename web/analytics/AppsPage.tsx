@@ -74,7 +74,7 @@ function AppDetail({
     refused = refusedCount(app);
   const parts = {
     install: install && (
-      <Part title="Install" note="The code for your site, and what to tell visitors" open={first === "install"}>
+      <Part title="Install" note={isBuiltinApp(app.id) ? "Count visits and the public notice" : "The code for your site, and what to tell visitors"} open={first === "install"}>
         {install}
       </Part>
     ),
@@ -243,8 +243,8 @@ export function AppsPage({
       <section className="panel set-panel apps" aria-label="Apps">
         {!adding && !fresh && !apps.some((a) => a.hosts.length) && (
           <p className="set-note">
-            <strong>Start with one website.</strong> Open an app and enter its hostname, or add an app. You then get
-            one line of code to paste into the site.
+            <strong>Start with one website.</strong> Open an app and enter its hostname, or add an app.
+            Built-in apps use their own Count visits switch. Other sites use a script.
           </p>
         )}
         <div className="set-row set-head">

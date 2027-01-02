@@ -1,6 +1,8 @@
 // "What this site sends": the owner's choices, a live sample of one visit, and a review before saving.
 import { useEffect, useId, useRef, useState } from "react";
 import type { AppConfig, Erasable } from "../../../src/analytics/contract";
+import { visitScope, visitSetting } from "../../../src/analytics/notice";
+import { isBuiltinApp } from "../../../src/contract";
 import { FIELDS, PRESETS, WHO, changes, fieldNames } from "../../../src/analytics/policy";
 import type { AnalyticsClient } from "../client";
 import { ChoiceCards, ChoiceRow } from "./Choices";
@@ -9,10 +11,26 @@ import { Events } from "./Events";
 import { planOf } from "./plan";
 import { Review } from "./Review";
 import { LiveSample } from "./LiveSample";
-import { CAREFUL, erasedWords, fieldWords, moment, presetWords, whoWords } from "./words";
+import { CAREFUL, changeWords, erasedWords, fieldWords, moment, presetWords, whoWords } from "./words";
 
 const presets = PRESETS.map((id) => ({ id, ...presetWords[id] })),
   who = WHO.map((id) => ({ id, name: whoWords[id] }));
+const appPresets = PRESETS.map((id) => ({
+  id, name: presetWords[id].name, text: {
+    visits: "Count opted-in visits, pageviews, country and device details.",
+    ask: "Blocks all app pageviews, even after opt-in.",
+    pages: "Count opted-in pageviews without identifying daily visitors.",
+    none: "Count no app pageviews.",
+  }[id],
+}));
+const appWho = WHO.map((id) => ({ id, name: { all: "Opted in", ask: "Tracker only", off: "Never" }[id] }));
+const appFields = {
+  ...fieldWords,
+  page: "Only the fixed path / is sent.",
+  source: "The app sends no referrer.",
+  campaign: "The app sends no campaign labels.",
+  time: "The app sends no time in view.",
+};
 /** What the owner chose last: a planned change counts as chosen, although it does not apply yet. */
 const newest = (app: AppConfig) => app.pending?.policy ?? app.policy;
 
@@ -120,12 +138,12 @@ export function PolicyEditor({
       setError(e instanceof Error ? e.message : "The newest version could not be loaded. Try again.");
     }
   };
-  const planned = base.pending;
+  const planned = base.pending, builtIn = isBuiltinApp(app.id);
   return (
     <section className="policy" aria-labelledby={id}>
       <div className="policy-head">
         <h3 id={id} ref={heading} tabIndex={-1}>
-          What this site sends
+          {builtIn ? "What Glimpse counts from this app" : "What this site sends"}
         </h3>
         <span className="muted small" role="status">
           {saved}
@@ -151,7 +169,7 @@ export function PolicyEditor({
           </p>
           <ul className="plain-list small">
             {changes(base.policy, planned.policy).map((change) => (
-              <li key={change.text}>{change.text}</li>
+              <li key={change.text}>{changeWords(change, builtIn)}</li>
             ))}
           </ul>
           <button type="button" className="link-button" onClick={() => edit(draftOf(base.policy))}>
@@ -164,6 +182,7 @@ export function PolicyEditor({
           <Review
             app={base}
             plan={plan}
+            secret={secret}
             unchanged={!dirty}
             busy={busy}
             error={error}
@@ -181,12 +200,14 @@ export function PolicyEditor({
             <div className="policy-part">
               <ChoiceCards
                 label="Start from"
-                choices={presets}
+                choices={builtIn ? appPresets : presets}
                 value={draftPreset(draft)}
                 onChange={(preset) => edit(applyPreset(draft, preset))}
               />
               <p className="muted small">
-                {draftPreset(draft) ? CAREFUL : `Your own mix. ${CAREFUL}`}
+                {builtIn
+                  ? "The app has its own Count visits switch. It never sends a tracker response. Ask first blocks all pageviews and Tracker only fields stay empty."
+                  : draftPreset(draft) ? CAREFUL : `Your own mix. ${CAREFUL}`}
               </p>
             </div>
             <div className="policy-part">
@@ -196,8 +217,8 @@ export function PolicyEditor({
                   <ChoiceRow
                     key={field}
                     label={fieldNames[field]}
-                    text={fieldWords[field]}
-                    choices={who}
+                    text={builtIn ? appFields[field] : fieldWords[field]}
+                    choices={builtIn ? appWho : who}
                     value={draft.fields[field]}
                     onChange={(value) => edit({ ...draft, fields: { ...draft.fields, [field]: value } })}
                   />
@@ -213,8 +234,10 @@ export function PolicyEditor({
               <div className="form">
                 <p className="muted small">
                   One rule per line. <code>*</code> stands for one part of the address, and at the end for everything below it.
-                  <strong> Anyone can read these rules in the script and on the public page, where removed rules stay in the history</strong>,
-                  so do not name a page that must stay secret.
+                  {builtIn ? " The app only sends /. Rules never need project paths." : (
+                    <><strong> Anyone can read these rules in the script and on the public page, where removed rules stay in the history</strong>,
+                    so do not name a page that must stay secret.</>
+                  )}
                 </p>
                 <div className="fields">
                   <label>
@@ -262,7 +285,16 @@ export function PolicyEditor({
               </div>
             </details>
           </div>
-          <LiveSample app={app} plan={plan} origin={client.origin} secret={secret} />
+          {isBuiltinApp(app.id) ? (
+            <aside className="sample" aria-labelledby={`${id}-sample`}>
+              <h4 id={`${id}-sample`}>One opted-in visit</h4>
+              <p>After someone enables {visitSetting[app.id]}, the app sends a fixed <code>/</code> view per visible load.</p>
+              <p className="sample-out" aria-live="polite">{visitScope(plan.policy, secret)}</p>
+              {!app.collecting && <p>Collection is paused.</p>}
+              {!app.hosts.length && <p>Add a hostname before collecting visits.</p>}
+              {!secret && <p>Daily visitors and visits need a visitor secret.</p>}
+            </aside>
+          ) : <LiveSample app={app} plan={plan} origin={client.origin} secret={secret} />}
           <div className="policy-actions" data-dirty={dirty || undefined}>
             <button
               ref={review}

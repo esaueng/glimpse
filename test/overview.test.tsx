@@ -105,10 +105,11 @@ describe("combining apps", () => {
     // Nor is one that was told to count nothing.
     expect(with_({ policy: presetPolicy("none") })).toEqual([0, 0]);
     // A built-in app without a website has its service data; with one, its first visit is awaited too.
-    const cad = (hosts: string[]) =>
-      arrange(apps.map((a) => (a.id === "openzcad-stable" ? { ...a, hosts, lastSeen: null } : a)), null, health).waiting.map((a) => a.id);
+    const cad = (hosts: string[], policy = presetPolicy("visits")) =>
+      arrange(apps.map((a) => (a.id === "openzcad-stable" ? { ...a, hosts, policy, lastSeen: null } : a)), null, health).waiting.map((a) => a.id);
     expect(cad([])).toEqual(["unit-converter"]);
     expect(cad(["cad.example"])).toEqual(["openzcad-stable", "unit-converter"]);
+    expect(cad(["cad.example"], presetPolicy("ask"))).toEqual(["unit-converter"]);
   });
   it("counts a healthy app with an open critical issue as degraded", () => {
     const status = (critical: string[]) => arrange(apps, overview, quiet, new Set(critical)).web.find((r) => r.app.id === "openfea")!.health!.status;
@@ -194,6 +195,7 @@ describe("all apps", () => {
     expect(rows).toHaveLength(4);
     expect(words(out)).toContain("All users of 4 apps");
     expect(words(out)).toContain("No app counts web visitors yet.");
+    expect(words(out)).not.toContain("paste one script tag");
     expect(out).not.toContain("not set up yet");
     expect(out).not.toMatch(/NaN|undefined/);
   });
@@ -295,15 +297,36 @@ describe("one app", async () => {
     expect(words(out)).toContain("Fewer than 5 visits in this range");
     expect(out).not.toContain("Top sources");
   });
+  it("shows starts when a browser app has activity but no web or API traffic", () => {
+    const starts: Loaded = { basic: { ...health.basic, rows: [
+      { app: "openfea", day: day(1), event: "workspace_session", count: 39, level: "basic", bucket: "none" }
+    ] }, optional: { ...health.optional, rows: [] } };
+    const out = words(page("openfea", { report: never, health: starts }));
+    expect(out).toContain("App active");
+    expect(out).toMatch(/App starts 39/);
+    expect(out).not.toContain("No OpenFEA");
+  });
+  it("defaults to starts on OpenLattice3D even with historical 404 counts and permits switching", () => {
+    const data: Loaded = { basic: { ...health.basic, rows: [
+      { app: "openlattice3d", day: day(1), event: "workspace_session", count: 12, level: "basic", bucket: "none" },
+      { app: "openlattice3d", day: day(1), event: "api_request", count: 15, level: "basic", bucket: "none" },
+    ] }, optional: { ...health.optional, rows: [] } };
+    const view = () => page("openlattice3d", { report: never, health: data });
+    expect(view()).toContain('aria-pressed="true" title="Chart app starts"');
+    open("?metric=requests");
+    expect(view()).toContain('aria-pressed="true" title="Chart api requests"');
+  });
   it("shows requests, health and how to connect a website when it has no visits", () => {
     const out = page("openzcad", { report: never, health, app: config("openzcad", { hosts: [], lastSeen: null }) }),
       seen = words(out);
     expect(seen).toMatch(/Health .* API requests [\d,]+ All users .*Server errors .*Over 1 s/);
     expect(seen).toContain("No website is connected.");
+    expect(seen).not.toContain("script tag");
     expect(out.match(/>Add hostname<\/button>/g)).toHaveLength(1);
     expect(out).not.toContain("Top sources");
     // The next step follows from what is already done.
     expect(words(page("openzcad", { report: never, health }))).toContain("Waiting for the first web visit from beta.cad.example.com.");
+    expect(words(page("openzcad", { report: never, health }))).toContain("Privacy &amp; data → Count visits");
     expect(words(page("openzcad", { report: never, health, app: config("openzcad", { collecting: false }) }))).toContain("Web visits of OpenZCAD Beta are not counted.");
   });
   it("explains the set-up of an app that has nothing yet", () => {

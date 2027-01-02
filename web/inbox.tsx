@@ -8,7 +8,7 @@ import { appName, number, type Loaded } from "./data";
 import { Diagnostics } from "./diagnostics";
 import { FilterBar, focusFilters, type ActiveFilter, type FilterField, type FilterOption } from "./filters";
 import { useLoader, useQueryParam, useUrlState, writeSearch, type HistoryMode } from "./hooks";
-import type { Issue, IssueFilter, IssueList, IssuesClient, IssueStatus } from "./issues-api";
+import { issueApps, type Issue, type IssueFilter, type IssueList, type IssuesClient, type IssueStatus } from "./issues-api";
 import { capitalize, label } from "./labels";
 import { inScope } from "./scope";
 import { SortHeader, sortRows, useUrlSort, type Sort, type Sortable } from "./table";
@@ -61,11 +61,15 @@ const utc = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
 // Filters. Each field is one key in the URL with its values separated by commas.
 const valueOf: Record<string, (issue: Issue) => string | null> = {
-  apps: (i) => i.app,
   severity: (i) => i.severity,
   category: (i) => i.category,
   service: (i) => i.service,
 };
+function valuesOf(field: string, issue: Issue): string[] {
+  if (field === "apps") return issueApps(issue);
+  const value = valueOf[field]?.(issue);
+  return value ? [value] : [];
+}
 const allowed: Record<string, (value: string) => boolean> = {
   apps: isBuiltinApp,
   severity: (v) => Object.hasOwn(severityLabel, v),
@@ -100,7 +104,7 @@ export function findIssues(issues: Issue[], filters: ActiveFilter[], text = ""):
   return issues.filter((issue) => {
     const said = [issue.title, issue.service, issue.detail.errorType].map((t) => t?.toLowerCase() ?? "");
     return (
-      filters.every((f) => f.values.includes(valueOf[f.field]?.(issue) ?? "")) &&
+      filters.every((f) => valuesOf(f.field, issue).some((v) => f.values.includes(v))) &&
       words.every((word) => said.some((t) => t.includes(word)))
     );
   });
@@ -109,8 +113,7 @@ export function findIssues(issues: Issue[], filters: ActiveFilter[], text = ""):
 export function countIssues(issues: Issue[], field: string): Map<string, number> {
   const counts = new Map<string, number>();
   for (const issue of issues) {
-    const value = valueOf[field]!(issue);
-    if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    for (const value of valuesOf(field, issue)) counts.set(value, (counts.get(value) ?? 0) + 1);
   }
   return new Map([...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
 }
@@ -271,6 +274,9 @@ function Row({
                   <i className={`swatch ${issue.app}`} aria-hidden="true" />
                   {appName(issue.app)}
                 </span>
+              )}
+              {issue.detail.affectedApps && (
+                <span>{["Shared across Workers", ...issueApps(issue).map(appName)].join(" · ")}</span>
               )}
               {issue.service && <span>{issue.service}</span>}
               {issue.category !== "error" && <span>{label(categoryLabel, issue.category)}</span>}

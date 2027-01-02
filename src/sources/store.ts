@@ -111,17 +111,41 @@ const appNamed = (service: string): BuiltinApp | null => {
  */
 export async function appFor(db: D1Database, service: string | null): Promise<BuiltinApp | null> {
   if (!service) return null;
-  const named = appNamed(service);
   try {
     const row = await db
       .prepare("SELECT app FROM cf_resources WHERE kind='Workers' AND name=? AND active=1")
       .bind(service)
       .first<{ app: string }>();
-    if (row && isBuiltinApp(row.app)) return named && row.app === productOf(named) ? named : row.app;
+    return mappedApp(service, row?.app);
   } catch {
     // The Cloudflare monitor tables (0004) are optional here.
   }
-  return named;
+  return appNamed(service);
+}
+
+function mappedApp(service: string, assigned?: string): BuiltinApp | null {
+  const named = appNamed(service);
+  return isBuiltinApp(assigned) && !(named && assigned === productOf(named)) ? assigned : named;
+}
+
+// Resolve the entire set with a single inventory read. Keep only the known
+// app IDs in detail, including [] for a shared issue with no known app.
+async function sharedApps(db: D1Database, services: string[]): Promise<BuiltinApp[]> {
+  const assigned = new Map<string, string>();
+  try {
+    const rows = await db.prepare(
+      "SELECT name,app FROM cf_resources WHERE kind='Workers' AND active=1 AND name IN (SELECT value FROM json_each(?))",
+    ).bind(JSON.stringify(services)).all<{ name: string; app: string }>();
+    for (const row of rows.results) assigned.set(row.name, row.app);
+  } catch {
+    // The monitor tables are optional. Worker names still identify hosted apps.
+  }
+  const apps = new Set<BuiltinApp>();
+  for (const name of services) {
+    const app = mappedApp(name, assigned.get(name));
+    if (app) apps.add(app);
+  }
+  return [...apps];
 }
 
 /**
@@ -138,7 +162,9 @@ export async function ingest(db: D1Database, source: string, event: IssueEvent, 
     fingerprint = await sha256(`${source}\n${event.fingerprint}`),
     id = `iss_${fingerprint.slice(0, 16)}`,
     seen = event.lastSeen && event.lastSeen <= at ? event.lastSeen : at,
-    detail = JSON.stringify(event.detail),
+    detail = JSON.stringify(event.sharedServices
+      ? { ...event.detail, affectedApps: await sharedApps(db, event.sharedServices) }
+      : event.detail),
     app = await appFor(db, event.service),
     occ = event.occurrences;
   const inserted = await db
@@ -184,8 +210,18 @@ export async function ingest(db: D1Database, source: string, event: IssueEvent, 
         -- cannot hide an occurrence that happened after it.
         status_at=CASE WHEN ${next} <> status THEN ?2 ELSE status_at END,
         occurrences=CASE WHEN ?3 IS NULL THEN occurrences + (CASE WHEN ?1 = 1 THEN 0 ELSE 1 END) ELSE MAX(occurrences, ?3) END,
-        last_seen=CASE WHEN ?1 = 0 AND ?2 > last_seen THEN ?2 ELSE last_seen END,
-        app=COALESCE(?5,app), service=COALESCE(?6,service), category=?7, severity=?8, title=?9, detail=?10,
+        first_seen=MIN(first_seen, ?14),
+        -- Earlier deliveries without a service used receipt time. Replace that
+        -- estimate on the first attributed replay with a provider timestamp.
+        last_seen=CASE WHEN ?1 = 0 AND (?2 > last_seen OR
+          (service IS NULL AND ?6 IS NOT NULL AND ?15 = 1 AND last_seen=first_seen AND deliveries=1))
+          THEN ?2 ELSE last_seen END,
+        app=CASE WHEN ?16=1 THEN NULL ELSE COALESCE(?5,app) END,
+        service=CASE WHEN ?16=1 THEN NULL ELSE COALESCE(?6,service) END, category=?7, severity=?8, title=?9,
+        -- A status-only notification does not replace known membership.
+        detail=CASE WHEN ?16=0 AND ?6 IS NULL AND json_valid(detail)
+          AND json_type(detail,'$.affectedApps')='array'
+          THEN json_set(?10,'$.affectedApps',json_extract(detail,'$.affectedApps')) ELSE ?10 END,
         url=COALESCE(?11,url), deliveries=deliveries+1, updated_at=?4
        WHERE source=?12 AND fingerprint=?13
        RETURNING prev_status, status`,
@@ -204,6 +240,9 @@ export async function ingest(db: D1Database, source: string, event: IssueEvent, 
       event.url,
       source,
       fingerprint,
+      event.firstSeen && event.firstSeen <= seen ? event.firstSeen : seen,
+      event.lastSeen && event.lastSeen <= at ? 1 : 0,
+      event.sharedServices ? 1 : 0,
     )
     .first<{ prev_status: Status; status: Status }>();
   if (!row) return { id, created: false };
@@ -234,30 +273,24 @@ const toIssue = (row: IssueRow): Issue => {
 export type IssueFilter = { status?: Status | "active"; app?: string; category?: string; limit?: number };
 
 export async function listIssues(db: D1Database, filter: IssueFilter = {}) {
-  const where: string[] = [],
-    args: unknown[] = [];
+  const scoped: string[] = [], scopeArgs: unknown[] = [];
+  if (filter.app && filter.app !== "all") {
+    scoped.push(`(app=? OR (app IS NULL AND EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid(detail) THEN detail END,'$.affectedApps') WHERE value=?
+    )))`);
+    scopeArgs.push(filter.app, filter.app);
+  }
+  if (filter.category) {
+    scoped.push("category=?");
+    scopeArgs.push(filter.category);
+  }
+  const where = [...scoped], args = [...scopeArgs];
   if (filter.status === "active") where.push("status IN ('open','acknowledged')");
   else if (filter.status) {
     where.push("status=?");
     args.push(filter.status);
   }
-  if (filter.app && filter.app !== "all") {
-    where.push("app=?");
-    args.push(filter.app);
-  }
-  if (filter.category) {
-    where.push("category=?");
-    args.push(filter.category);
-  }
   const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const scoped = [
-    ...(filter.app && filter.app !== "all" ? ["app=?"] : []),
-    ...(filter.category ? ["category=?"] : []),
-  ];
-  const scopeArgs = [
-    ...(filter.app && filter.app !== "all" ? [filter.app] : []),
-    ...(filter.category ? [filter.category] : []),
-  ];
   const [list, counts] = await db.batch([
     db
       .prepare(

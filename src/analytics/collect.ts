@@ -134,7 +134,7 @@ async function notice(request: Request, env: TrackEnv, site: Site, now: Date): P
     host = hosts.find((h) => !h.startsWith("*.") && !isLocal(h)) ?? hosts.find((h) => h.startsWith("*.")) ?? hosts[0]!,
     // Made once for as long as the site is remembered: the history can be long, and anyone may ask for this page.
     known = memory(env.DB).sites.get(siteKey),
-    html = known?.page ?? noticeHtml({ name, siteKey, host, collecting, policy, pending, history: await siteHistory(env.DB, site.id, now) }, now);
+    html = known?.page ?? noticeHtml({ id: site.id, name, siteKey, host, collecting, policy, pending, history: await siteHistory(env.DB, site.id, now) }, now);
   if (known) known.page = html;
   return new Response(request.method === "HEAD" ? null : html, {
     headers: {

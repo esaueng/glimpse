@@ -83,12 +83,12 @@ export function PrivacyPage() {
         <Panel title="Turning it off">
           <ul className="plain-list">
             <li>
-              Every visitor has a switch: <code>#glimpse</code> at the end of any address of the site opens it
+              On sites with the Glimpse script, add <code>#glimpse</code> to the address to open the visitor’s switch
             </li>
             <li>Global Privacy Control and Do Not Track stop counting altogether, also after a yes</li>
             <li>With Ask first, nothing is counted before a yes, and a no is as easy to give</li>
             <li>You can pause an app in Apps. This does not affect the metrics below</li>
-            <li>Built-in apps can be paused, not deleted. They send no web analytics until you choose what</li>
+            <li>Built-in apps can be paused, not deleted. They send a fixed / view only when the visitor enables Count visits in the app. The choice starts off and stays separate from usage analytics.</li>
           </ul>
         </Panel>
       </div>

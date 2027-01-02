@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COLORS, type AppConfig, type AppPatch } from "../../../src/analytics/contract";
 import { asked } from "../../../src/analytics/policy";
+import { isBuiltinApp } from "../../../src/contract";
 import { Switch } from "../../ui";
 import type { AnalyticsClient } from "../client";
 import { mergeHosts, parseHosts } from "./hosts";
@@ -102,8 +103,10 @@ export function Confirm({
 }
 
 /** What a new key changes for the site and its visitors. */
-export const rotateWords = (app: Pick<AppConfig, "policy" | "pending">) =>
-  [
+export const rotateWords = (app: Pick<AppConfig, "id" | "policy" | "pending">) =>
+  isBuiltinApp(app.id)
+    ? "Visit counting stops until you update the app with the new key and deploy it. The public page address changes too. Copy the new privacy text. In-app choices stay the same."
+    : [
     "The code on your site stops counting at once, until you paste the new one.",
     "The address of the public page changes too, so copy the privacy text again.",
     "Visitors who switched counting off stay off.",
@@ -191,7 +194,7 @@ export function AppSettings({
         </label>
         <p id={`${app.id}-hosts`} className="muted small">
           One per line. Messages from other addresses are not counted. <code>*.example.com</code> covers its
-          subdomains. The first one is shown on the public page, with a link to the visitor’s switch.
+          subdomains. {isBuiltinApp(app.id) ? "Use the hostname where the app is served." : "The first one is shown on the public page, with a link to the visitor’s switch."}
         </p>
         <label>
           Name
@@ -248,7 +251,7 @@ export function AppSettings({
           action="Replace site key"
           explanation={rotateWords(app)}
           button="Replace site key"
-          onConfirm={() => run(() => client.rotateKey(app.id), "New key ready. Update the code on your site.")}
+          onConfirm={() => run(() => client.rotateKey(app.id), isBuiltinApp(app.id) ? "New key ready. Update and deploy the app." : "New key ready. Update the code on your site.")}
         />
         {!app.builtin && (
           <Confirm

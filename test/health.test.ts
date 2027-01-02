@@ -40,6 +40,19 @@ describe("appHealth", () => {
     expect(h.dailyRequests).toEqual(days.map(() => 1000));
     expect(h.lastDay).toBe("2026-11-07");
   });
+  it("distinguishes app starts and voluntary reports from backend health", () => {
+    const starts = { ...row(to, "openfea", "workspace_session", 39), level: "basic" as const };
+    const data = loaded([starts]);
+    expect(appHealth(data, "openfea")).toMatchObject({ status: "active", requests: 0, dailyStarts: [0, 0, 0, 0, 0, 0, 39] });
+    expect(attention(data, "openfea")).toEqual([]);
+    for (const app of ["openzcad", "openzcad-stable"] as const) {
+      expect(attention(loaded([{ ...starts, app }], [row(to, app, "export_failed", 1)]), app))
+        .toContainEqual(expect.objectContaining({ id: app + ":idle" }));
+    }
+    const lattice = loaded(traffic("openlattice3d"), [row(to, "openlattice3d", "generation_completed", 1)]);
+    expect(appHealth(lattice, "openlattice3d").status).toBe("active");
+    expect(appHealth(loaded(traffic("openlattice3d")), "openlattice3d").status).toBe("unrated");
+  });
   it("is degraded at 1% server errors and failing at 5%", () => {
     expect(appHealth(loaded(traffic("openfea", days.map(() => 10))), "openfea").status).toBe("degraded");
     expect(appHealth(loaded(traffic("openfea", days.map(() => 50))), "openfea").status).toBe("failing");

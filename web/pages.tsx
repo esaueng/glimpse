@@ -16,7 +16,7 @@ import {
 import { appHealth, attention, statusLabel, type AppHealth, type Attention } from "./health";
 import { useLoader } from "./hooks";
 import { ago } from "./inbox";
-import type { IssuesClient } from "./issues-api";
+import { criticalApps, type IssuesClient } from "./issues-api";
 import { AppsChart, CompareTable, FigureChart, PageLevel, type Figure, type OpenApp } from "./product";
 import { inScope, timingTones } from "./scope";
 import { Panel } from "./ui";
@@ -82,7 +82,7 @@ export function issueAttention(list: Awaited<ReturnType<IssuesClient["list"]>> |
       severity: i.severity === "critical" ? "critical" : "warning",
       app: isBuiltinApp(i.app) ? i.app : undefined,
       title: i.title,
-      detail: `${[i.service, `${number(i.occurrences)} occurrences`, `${ago(i.last_seen)} ago`].filter(Boolean).join(" · ")}`,
+      detail: `${[i.detail?.affectedApps ? "Shared across Workers" : i.service, `${number(i.occurrences)} occurrences`, `${ago(i.last_seen)} ago`].filter(Boolean).join(" · ")}`,
       view: "issues",
     }));
   const quiet = open.filter((i) => i.severity === "info");
@@ -97,7 +97,7 @@ export function issueAttention(list: Awaited<ReturnType<IssuesClient["list"]>> |
   return items;
 }
 
-const statuses: AppHealth["status"][] = ["idle", "healthy", "degraded", "failing"];
+const statuses: AppHealth["status"][] = ["idle", "unrated", "active", "healthy", "degraded", "failing"];
 /** Stands in for Overview while the app registry cannot be read: health, and what needs a look. */
 export function Home({
   data,
@@ -119,13 +119,11 @@ export function Home({
   const rank = { critical: 0, warning: 1, info: 2 };
   const apps = inScope(app),
     // An open critical issue from a source marks a healthy app degraded.
-    critical = new Set(
-      (inbox.data?.issues ?? []).filter((i) => i.status === "open" && i.severity === "critical").map((i) => i.app),
-    ),
+    critical = criticalApps(inbox.data ?? null),
     health = Object.fromEntries(
       apps.map((a) => {
         const h = appHealth(data, a);
-        return [a, h.status === "healthy" && critical.has(a) ? { ...h, status: "degraded" } : h];
+        return [a, (h.status === "healthy" || h.status === "active" || h.status === "unrated") && critical.has(a) ? { ...h, status: "degraded" } : h];
       }),
     ) as Record<BuiltinApp, AppHealth>,
     items = [...issueAttention(inbox.data), ...attention(data, app)].sort((a, b) => rank[a.severity] - rank[b.severity]);

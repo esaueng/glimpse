@@ -122,6 +122,20 @@ describe("scrub", () => {
 });
 
 describe("Cloudflare Workers Issues adapter", () => {
+  it("reads the Workers Issues delivery rather than its notification timestamp", () => {
+    const issue = {
+      id: "abc", title: "HTTP 503", count: "17", status: "active",
+      services: [{ name: "openzcad-beta", type: "worker" }],
+      first_observed: "2026-12-01T00:00:00Z", last_observed: "2026-12-02T00:00:00Z",
+    };
+    const parse = (value: unknown) => cloudflareIssues.parse({ data: { issue: value }, ts: 1800000000 });
+    expect(parse(issue)).toMatchObject({ events: [{
+      fingerprint: "id:abc", service: "openzcad-beta", occurrences: 17, resolved: false,
+      firstSeen: "2026-12-01T00:00:00.000Z", lastSeen: "2026-12-02T00:00:00.000Z",
+    }] });
+    expect(parse({ ...issue, status: "resolved", services: [...issue.services, { name: "other" }] }))
+      .toMatchObject({ events: [{ service: null, resolved: true }] });
+  });
   it("recognises the Save and Test message", () => {
     expect(
       cloudflareIssues.parse({
@@ -443,6 +457,59 @@ describe("webhook and inbox service", () => {
         expect(JSON.stringify(body)).not.toContain(value);
       }
     }
+  });
+
+  it("repairs an unattributed delivery when the same issue is sent with its service and dates", async () => {
+    const { id, secret } = (await (await api("/api/sources", {
+      method: "POST", body: JSON.stringify({ kind: "cloudflare-issues", name: "Replay" }),
+    })).json()) as Record<string, string>;
+    const issue = { id: "retry", title: "Failure on beta" };
+    await deliver(id, secret, { data: { issue } });
+    const replay = { data: { issue: { ...issue, services: [{ name: "openzcad-beta" }], count: 3,
+      first_observed: "2026-01-01T00:00:00Z", last_observed: "2026-01-04T00:00:00Z" } } };
+    await deliver(id, secret, replay);
+    await deliver(id, secret, replay);
+    const db = await mf.getD1Database("DB", "glimpse");
+    const rows = await db.prepare("SELECT app,service,first_seen,last_seen,occurrences FROM issues WHERE source=?").bind(id).all();
+    expect(rows.results).toEqual([{ app: "openzcad", service: "openzcad-beta", occurrences: 3,
+      first_seen: "2026-01-01T00:00:00.000Z", last_seen: "2026-01-04T00:00:00.000Z" }]);
+  });
+
+  it("uses resolution time for earlier deliveries and clears a shared issue’s single owner", async () => {
+    const { id, secret } = (await (await api("/api/sources", {
+      method: "POST", body: JSON.stringify({ kind: "cloudflare-issues", name: "Shared" }),
+    })).json()) as Record<string, string>;
+    const issue = { id: "old", title: "Shared failure" };
+    await deliver(id, secret, { data: { issue, script_name: "openzcad-beta" }, ts: "2026-01-04T10:01:00Z" });
+    await deliver(id, secret, { ts: "2026-01-04T10:02:00Z", data: { issue: {
+      ...issue, status: "resolved", last_observed: "2026-01-04T10:00:00Z",
+      services: [{ name: "openzcad-beta" }, { name: "openfea" }],
+    } } });
+    const db = await mf.getD1Database("DB", "glimpse");
+    expect(await db.prepare("SELECT app,service,status FROM issues WHERE source=?").bind(id).first())
+      .toEqual({ app: null, service: null, status: "resolved" });
+  });
+
+  it("scopes one shared alert to the affected apps, retaining membership on status-only deliveries", async () => {
+    const { id, secret } = (await (await api("/api/sources", {
+      method: "POST", body: JSON.stringify({ kind: "cloudflare-issues", name: "Multi" }),
+    })).json()) as Record<string, string>;
+    const issue = { id: "many", title: "Multi-service incident", risk: "critical" };
+    const inbox = async (app: string) => (await (await api(`/api/issues?app=${app}&status=active&category=error`)).json()) as {
+      issues: { title: string; detail: { affectedApps?: string[] } }[]; counts: { open: number };
+    };
+    const before = (await inbox("openfea")).counts.open;
+    const services = ["openzcad-stable", "openfea", "openfea-api", "unknown"].map((name) => ({ name }));
+    await deliver(id, secret, { data: { issue: { ...issue, services } } });
+    await deliver(id, secret, { data: { issue } });
+    for (const app of ["all", "openfea", "openzcad-stable"]) {
+      const rows = (await inbox(app)).issues.filter((i) => i.title === issue.title);
+      expect(rows.map((i) => i.detail.affectedApps)).toEqual([["openzcad-stable", "openfea"]]);
+    }
+    expect((await inbox("openfea")).counts.open).toBe(before + 1);
+    expect((await inbox("openzcad")).issues.map((i) => i.title)).not.toContain(issue.title);
+    await deliver(id, secret, { data: { issue: { ...issue, services: [{ name: "openzcad-stable" }] } } });
+    expect((await inbox("openfea")).counts.open).toBe(before);
   });
 
   it("ignores replays and stale end events when choosing a status", async () => {

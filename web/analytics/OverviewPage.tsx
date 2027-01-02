@@ -4,14 +4,14 @@ import "./analytics.css";
 import "./overview.css";
 import { useState, type ReactNode } from "react";
 import { previousPeriod, type AppConfig, type Overview, type OverviewApp, type Point, type Report, type Totals } from "../../src/analytics/contract";
-import { sendsAnything } from "../../src/analytics/policy";
+import { visitSetting } from "../../src/analytics/notice";
 import { isBuiltinApp } from "../../src/contract";
 import { isoDay } from "../../src/dates";
 import { TableScroll } from "../charts";
 import { number, percent, type Loaded } from "../data";
 import { appHealth, attention, statusReason, type AppHealth, type Attention } from "../health";
 import { useLoader, useQueryParam } from "../hooks";
-import type { IssueList, IssuesClient } from "../issues-api";
+import { criticalApps, type IssueList, type IssuesClient } from "../issues-api";
 import { issueAttention, StatusPill } from "../pages";
 import { SortHeader, sortRows, useUrlSort, type Sortable } from "../table";
 import { AppSwatch, Skeleton } from "../ui";
@@ -88,14 +88,11 @@ export function combineSeries(apps: OverviewApp[]): Point[] {
 }
 
 export type Row = { app: AppConfig; web: OverviewApp | null; health: AppHealth | null };
-/** Apps with an open critical issue. */
-const criticalApps = (inbox: IssueList | null): ReadonlySet<string | null> =>
-  new Set(inbox?.issues.filter((i) => i.status === "open" && i.severity === "critical").map((i) => i.app));
 /** A built-in app's health; an open critical issue makes a healthy one degraded. */
 function healthOf(health: Loaded | null | undefined, id: string, critical: ReadonlySet<string | null>): AppHealth | null {
   if (!health || !isBuiltinApp(id)) return null;
   const h = appHealth(health, id);
-  return h.status === "healthy" && critical.has(id) ? { ...h, status: "degraded" } : h;
+  return (h.status === "healthy" || h.status === "active" || h.status === "unrated") && critical.has(id) ? { ...h, status: "degraded" } : h;
 }
 /** Whether an app's visits are known in this range; otherwise it has only pageviews. */
 const hasVisits = ({ app, web }: Pick<Row, "app" | "web">) =>
@@ -145,7 +142,7 @@ type Column = {
 };
 const none = <span className="muted">—</span>,
   /** Worst first. */
-  concern = { failing: 3, degraded: 2, idle: 1, healthy: 0 } as const;
+  concern = { failing: 3, degraded: 2, idle: 1, unrated: 1, active: 0, healthy: 0 } as const;
 const given = <T,>(value: T | null | undefined, show: (value: T) => ReactNode) => (value === null || value === undefined ? none : show(value));
 
 /**
@@ -183,13 +180,14 @@ function columnsFor(rows: Row[], now: Date, compare: boolean): Column[] {
       cell: ({ app, web: w, health }) => {
         const of = hasVisits({ app, web: w }) ? "visitors" : "pageviews",
           // Said only where the line is not of what the first column counts.
-          note = !web ? "" : w ? (of === main ? "" : of) : health?.requests ? "requests" : "";
+          starts = !w && health?.dailyStarts.some(Boolean) && (!health.requests || health.app === "openlattice3d"),
+          note = starts ? "starts" : !web ? "" : w ? (of === main ? "" : of) : health?.requests ? "requests" : "";
         return (
           <span>
             {w ? (
               <MiniTrend values={settled(w.series, now).map((p) => p[of])} tone={`app-${app.color}`} label={`${app.name} ${of} over the range`} />
             ) : (
-              health && <MiniTrend values={health.dailyRequests} tone={`app-${app.color}`} label={`${app.name} API requests per day`} />
+              health && <MiniTrend values={starts ? health.dailyStarts : health.dailyRequests} tone={`app-${app.color}`} label={`${app.name} ${starts ? "starts" : "API requests"} per day`} />
             )}
             {note && <span className="ov-trend-note">{note}</span>}
           </span>
@@ -344,15 +342,17 @@ const LOW = 120;
 
 /** Requests of built-in apps: the numbers there are before a website is connected. */
 function Requests({ list, range, head, openDay }: { list: AppHealth[]; range: { from: string; to: string }; head?: ReactNode; openDay?: (day: string) => void }) {
-  const [id, setMetric] = useQueryParam("metric", "requests"),
-    metric = id === "errors" ? "errors" : "requests",
+  const [id, setMetric] = useQueryParam("metric", ""),
+    starts = list.length === 1 && list[0]!.dailyStarts.some(Boolean),
+    preferStarts = starts && (!list[0]!.requests || list[0]!.app === "openlattice3d"),
+    metric = id === "errors" ? "errors" : id === "requests" ? "requests" : (starts && id === "starts") || preferStarts ? "starts" : "requests",
     sum = (of: (h: AppHealth) => number) => list.reduce((n, h) => n + of(h), 0),
     requests = sum((h) => h.requests),
     errors = sum((h) => h.errors),
     start = Date.parse(range.from),
     points = (list[0]?.dailyRequests ?? []).map((_, i) => ({
       at: isoDay(new Date(start + i * 86400_000)),
-      value: sum((h) => (metric === "errors" ? h.dailyErrors : h.dailyRequests)[i] ?? 0),
+      value: sum((h) => (metric === "starts" ? h.dailyStarts : metric === "errors" ? h.dailyErrors : h.dailyRequests)[i] ?? 0),
     })),
     slow = list.length === 1 ? list[0]!.slowShare : null;
   return (
@@ -360,6 +360,7 @@ function Requests({ list, range, head, openDay }: { list: AppHealth[]; range: { 
       {head}
       <Metrics
         items={[
+          ...(starts ? [{ id: "starts", label: "App starts", value: number(sum((h) => h.dailyStarts.reduce((a, b) => a + b, 0))), charted: true, note: "Includes reloads" }] : []),
           { id: "requests", label: "API requests", value: number(requests), charted: true, note: list.length > 1 ? `All users of ${plural(list.length, "app")}` : "All users" },
           { id: "errors", label: "Server errors", value: percent(errors, requests, 2), charted: true, note: plural(errors, "error") },
           ...(slow === null ? [] : [{ id: "slow", label: "Over 1 s", value: percent(slow, 1) }]),
@@ -368,7 +369,7 @@ function Requests({ list, range, head, openDay }: { list: AppHealth[]; range: { 
         onSelect={setMetric}
       />
       <TrendChart
-        label={metric === "errors" ? "Server errors" : "API requests"}
+        label={metric === "starts" ? "App starts" : metric === "errors" ? "Server errors" : "API requests"}
         current={points}
         names={{ current: rangeLabel(range) }}
         partial={points.at(-1)?.at === isoDay(new Date())}
@@ -549,7 +550,7 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
       />
       {web.length === 0 && waiting.length === 0 && overview ? (
         <SetUpLine action="Open settings" onOpen={() => navigate("apps", "all")}>
-          No app counts web visitors yet. Give one a hostname and paste one script tag into its pages.
+          No app counts web visitors yet. Check the hostname and visit settings. Built-in apps need a visitor to enable Count visits.
         </SetUpLine>
       ) : (
         todo.length > 0 && (
@@ -563,12 +564,14 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
 }
 
 /** What is missing before a built-in app counts web visitors. */
-const nextStep = (app: AppConfig) =>
-  !app.hosts.length
-    ? { text: `No website is connected. Add the hostname of ${app.name} and paste one script tag into its pages to count visitors.`, action: "Add hostname" }
-    : !app.collecting || !sendsAnything(app.policy)
-      ? { text: `Web visits of ${app.name} are not counted.`, action: "Open settings" }
-      : { text: `Waiting for the first web visit from ${app.hosts[0]}.`, action: "Get the install snippet" };
+const nextStep = (app: AppConfig) => {
+  if (!app.hosts.length) return { text: `No website is connected. Add the hostname of ${app.name}.`, action: "Add hostname" };
+  if (!app.collecting || appState(app) === "off") return { text: `Web visits of ${app.name} are not counted. Check collection and visit settings.`, action: "Open settings" };
+  const waiting = `Waiting for the first web visit from ${app.hosts[0]}.`;
+  return isBuiltinApp(app.id)
+    ? { text: `${waiting} Visitors can opt in at ${visitSetting[app.id]}.`, action: "View visit settings" }
+    : { text: waiting, action: "Get the install snippet" };
+};
 
 /** One app: its own numbers, what needs attention there, and where its visitors come from. */
 export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: ContentProps & { report: Report | null; app: AppConfig }) {
@@ -579,7 +582,7 @@ export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: 
     needsAttention = (signals.length > 0 || inbox.pending) && <NeedsAttention items={signals} inbox={inbox} app={app.id} navigate={navigate} />,
     // Visits were counted at some time, though perhaps not in this range.
     visits = report && report.firstDay !== null ? report : null;
-  if (report && !visits && !h?.requests && (h || !app.builtin))
+  if (report && !visits && !h?.lastDay && (h || !app.builtin))
     return (
       <>
         <SetUp apps={apps} app={app.id} navigate={navigate} />

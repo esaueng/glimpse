@@ -1,18 +1,20 @@
 // The step between choosing and saving: what happens when, and what may be deleted with it.
 import { useEffect, useRef, useState } from "react";
+import { isBuiltinApp } from "../../../src/contract";
+import { visitScope } from "../../../src/analytics/notice";
 import type { AppConfig, Erasable } from "../../../src/analytics/contract";
 import { eventsToErase, type Plan, type Step } from "./plan";
-import { eraseWords, moment, upper } from "./words";
+import { changeWords, eraseWords, moment, upper } from "./words";
 
-function Changes({ step }: { step: Step }) {
+function Changes({ step, builtIn }: { step: Step; builtIn: boolean }) {
   return (
     <>
       <ul className="plain-list">
         {step.changes.map((change) => (
-          <li key={change.text}>{change.text}</li>
+          <li key={change.text}>{changeWords(change, builtIn)}</li>
         ))}
       </ul>
-      {step.sentences.length > 0 && (
+      {!builtIn && step.sentences.length > 0 && (
         <div className="review-words">
           <p className="muted small">The public page then also says, under “Counted from everyone”:</p>
           <ul className="plain-list">
@@ -29,6 +31,7 @@ function Changes({ step }: { step: Step }) {
 export function Review({
   app,
   plan,
+  secret,
   unchanged = false,
   busy,
   error,
@@ -37,6 +40,7 @@ export function Review({
 }: {
   app: AppConfig;
   plan: Plan;
+  secret: boolean;
   /** Nothing is saved but the deletion of what was switched off earlier. */
   unchanged?: boolean;
   busy: boolean;
@@ -50,6 +54,7 @@ export function Review({
     heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   const { now, next, asks, ends, earlier } = plan,
+    builtIn = isBuiltinApp(app.id),
     deletes = erase.length > 0 || events.trim() !== "",
     box = (item: Erasable, before = false) => (
       <label key={item}>
@@ -106,11 +111,18 @@ export function Review({
       </h4>
       {!unchanged && (
         <div className="review-steps">
+          {builtIn && (
+            <p className="muted small">
+              These settings limit what Glimpse accepts. Only people who enable Count visits send a fixed / view.
+              The app sends no referrer, campaign, time in view or tracker response. Ask first blocks all app pageviews.{" "}
+              {visitScope(plan.policy, secret)}
+            </p>
+          )}
           <section>
             <h5>Applies now</h5>
             {now.changes.length ? (
               <>
-                <Changes step={now} />
+                <Changes step={now} builtIn={builtIn} />
                 <p className="muted small">
                   Glimpse applies it within a minute. Browsers can go on sending the old way for about ten minutes; what is no longer
                   allowed is dropped on arrival.
@@ -123,13 +135,15 @@ export function Review({
           {next && (
             <section>
               <h5>Starts on {moment(next.starts)}</h5>
-              <Changes step={next} />
+              <Changes step={next} builtIn={builtIn} />
               <p className="muted small">
-                It counts more from everyone, so it waits for the next day. Until then the public page announces it.
+                {builtIn
+                  ? "The change starts the next day. The public page describes what this means for opted-in visits."
+                  : "It counts more from everyone, so it waits for the next day. Until then the public page announces it."}
               </p>
             </section>
           )}
-          {asks.length > 0 && (
+          {!builtIn && asks.length > 0 && (
             <section>
               <h5>{plan.again ? "Asks visitors again" : "Asks visitors"}</h5>
               <ul className="plain-list">

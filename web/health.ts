@@ -13,12 +13,14 @@ export const SPIKE = { min: 5, factor: 3 } as const;
 /** Failure share of exports, solves or generations worth flagging, given enough attempts. */
 export const FAILURE = { share: 0.1, minAttempts: 5 } as const;
 
-export type Status = "healthy" | "degraded" | "failing" | "idle";
+export type Status = "healthy" | "degraded" | "failing" | "idle" | "active" | "unrated";
 export const statusLabel: Record<Status, string> = {
   healthy: "Healthy",
   degraded: "Degraded",
   failing: "Failing",
   idle: "No traffic",
+  active: "App active",
+  unrated: "No API",
 };
 
 export type AppHealth = {
@@ -32,6 +34,7 @@ export type AppHealth = {
   slowShare: number | null;
   diagnostics: number;
   workspaces: number;
+  dailyStarts: number[];
   dailyRequests: number[];
   dailyErrors: number[];
   lastDay: string | null;
@@ -63,13 +66,18 @@ export function appHealth(data: Loaded, app: BuiltinApp): AppHealth {
     slow = latency.slice(2).reduce((n, v) => n + v, 0);
   const errorRate = requests ? errors / requests : null,
     slowShare = timed ? slow / timed : null;
+  const dailyStarts = daily(basic, "workspace_session", app, range);
+  const activity = (app === "openfea" || app === "openlattice3d") &&
+    (dailyStarts.some(Boolean) || optional.some((r) => r.app === app && r.count > 0));
+  // Local work can be active without an API. Older OpenLattice3D Workers
+  // counted unknown routes (404s) as requests, never successful generations.
   const status: Status = !requests
-    ? "idle"
+    ? activity ? "active" : "idle"
     : errorRate! >= ERROR_RATE.failing
       ? "failing"
       : errorRate! >= ERROR_RATE.degraded || (slowShare ?? 0) >= SLOW_SHARE
         ? "degraded"
-        : "healthy";
+        : app === "openlattice3d" ? activity ? "active" : "unrated" : "healthy";
   const seen = [...basic, ...optional].filter((r) => r.app === app).map((r) => r.day).sort();
   return {
     app,
@@ -80,6 +88,7 @@ export function appHealth(data: Loaded, app: BuiltinApp): AppHealth {
     slowShare,
     diagnostics: diagnosticCount(optional, app),
     workspaces: total(optional, "workspace_opened", app),
+    dailyStarts,
     dailyRequests: daily(basic, "api_request", app, range),
     dailyErrors: daily(basic, "api_error", app, range),
     lastDay: seen.at(-1) ?? null,
@@ -87,8 +96,13 @@ export function appHealth(data: Loaded, app: BuiltinApp): AppHealth {
 }
 
 /** Why an app has its status. A healthy app's status turns to degraded when a critical issue is open. */
-export function statusReason({ status, errorRate, slowShare }: AppHealth): string {
+export function statusReason({ status, errorRate, slowShare, app }: AppHealth): string {
   if (status === "healthy") return "";
+  if (status === "unrated") return "Lattice generation runs locally. Older API counts include unknown routes.";
+  if (status === "active") return app === "openlattice3d"
+    ? "Lattice generation runs in the browser. Earlier API counts include unknown routes."
+    : "Glimpse received app activity without any backend API requests.";
+  if (status === "idle" && app === "openlattice3d") return "No app activity in this range.";
   if (status === "idle") return "No API requests in this range.";
   const failed = [ERROR_RATE.failing, ERROR_RATE.degraded].find((limit) => (errorRate ?? 0) >= limit);
   if (failed) return `${percent(failed, 1, 0)} or more of requests failed.`;
@@ -153,7 +167,7 @@ export function attention(data: Loaded, scope: string): Attention[] {
         id: `${app}:idle`,
         severity: "info",
         app,
-        title: `No ${name} API requests received`,
+        title: app === "openlattice3d" || app === "openfea" ? `No ${name} activity received` : `No ${name} API requests received`,
         detail: "Check the app's service binding and collection switch",
         view: "sources",
       });

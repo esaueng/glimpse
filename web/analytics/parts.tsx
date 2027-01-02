@@ -13,6 +13,8 @@ import {
   type Report,
 } from "../../src/analytics/contract";
 import { FIELDS, sendsAnything, type Field, type Policy } from "../../src/analytics/policy";
+import { visitSetting } from "../../src/analytics/notice";
+import { isBuiltinApp } from "../../src/contract";
 import { number } from "../data";
 import { useLoader, useQueryParam, type Loader } from "../hooks";
 import { SortHeader, sortRows, useLocalSort } from "../table";
@@ -632,13 +634,14 @@ export function SetUp({ apps, app, navigate }: Pick<AnalyticsPageProps, "apps" |
   if (!one && first.length)
     return (
       <EmptyState title={firstVisit(first)} action={open("Open settings")}>
-        <p>Paste each app’s script tag into its pages, then open one of them. This page updates by itself.</p>
+        {first.some((a) => isBuiltinApp(a.id)) && <p>Built-in apps send visits only when someone turns on Count visits in the app.</p>}
+        {first.some((a) => !isBuiltinApp(a.id)) && <p>For a website, paste its script tag into its pages, then open one of them.</p>}
       </EmptyState>
     );
   if (!one)
     return (
       <EmptyState title="No visits yet" action={open(apps.length ? "Set up an app" : "Add an app")}>
-        <p>Add your app’s hostname, then paste one script tag into its pages.</p>
+        <p>Check the hostname and collection settings. Built-in apps also require someone to enable Count visits in the app.</p>
       </EmptyState>
     );
   if (!one.hosts.length)
@@ -651,6 +654,16 @@ export function SetUp({ apps, app, navigate }: Pick<AnalyticsPageProps, "apps" |
     return (
       <EmptyState title={`Collection is off for ${one.name}`} action={open("Open Apps")}>
         <p>Turn it on to start counting visits.</p>
+      </EmptyState>
+    );
+  if (isBuiltinApp(one.id))
+    return appState(one) === "off" ? (
+      <EmptyState title={`${one.name} counts no app pageviews`} action={open("Choose what to count")}>
+        <p>Check the visit policy and page rules. Ask first blocks even opted-in views.</p>
+      </EmptyState>
+    ) : (
+      <EmptyState title="Waiting for the first visit" action={open("View visit settings")}>
+        <p>Visits from {one.hosts[0]} require someone to opt in at {visitSetting[one.id]}. This page updates by itself.</p>
       </EmptyState>
     );
   if (!sendsAnything(one.policy))
