@@ -229,7 +229,7 @@ export async function readData(
       "SELECT id,name,visibility,budget FROM cf_apps ORDER BY name",
     ),
     env.DB.prepare(
-      "SELECT id,native_id AS nativeId,name,kind,app,active FROM cf_resources ORDER BY kind,name",
+      "SELECT id,native_id AS nativeId,name,kind,app,active,manual FROM cf_resources ORDER BY kind,name",
     ),
     env.DB.prepare(
       "SELECT day,resource,metric,value,unit,aggregation FROM cf_usage WHERE day>=? ORDER BY day",
@@ -248,6 +248,27 @@ export async function readData(
     results.map((r) => r.results);
   if ([apps, resources, subscriptions].some((r) => r!.length > ROW_LIMIT))
     throw new Error("Monitor response exceeds limit");
+  // GraphQL spells applicationId as a UUID, inventory as 32 hex digits.
+  // Join at read time so earlier days and future reassignments agree. Keep
+  // exact matches and explicit assignments, including manual "unassigned".
+  const inventory = resources as unknown as (Resource & { manual: number })[];
+  const containerId = (id: string) =>
+    /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id)
+      ? id.replaceAll("-", "").toLowerCase() : "";
+  const active = new Map<string, string>(), historic = new Map<string, string>();
+  for (const r of inventory) {
+    if (r.kind !== "Containers" || (!r.active && !r.manual && r.app === "unassigned")) continue;
+    const key = containerId(r.nativeId);
+    const matches = r.active ? active : historic;
+    if (key) matches.set(key, matches.has(key) ? "" : r.id);
+  }
+  const aliases = new Map<string, string>();
+  for (const r of inventory) {
+    if (r.kind !== "Containers" || r.active || r.manual || r.app !== "unassigned") continue;
+    const key = containerId(r.nativeId);
+    const match = active.get(key) ?? historic.get(key);
+    if (match) aliases.set(r.id, match);
+  }
   const coverageRows = sources as Coverage[];
   for (const [label, bound] of [
     ["Usage history", usageFrom],
@@ -280,7 +301,7 @@ export async function readData(
   return {
     ...emptyData(true, now),
     apps: apps as App[],
-    resources: (resources as unknown as Resource[]).map((r) => ({
+    resources: inventory.filter((r) => !aliases.has(r.id)).map(({ manual: _manual, ...r }) => ({
       ...r,
       active: !!r.active,
       ...(r.nativeId === "@account"
@@ -289,7 +310,7 @@ export async function readData(
             dashboardUrl: `https://dash.cloudflare.com/${env.CF_ACCOUNT_ID}/${paths[r.kind]}${encodeURIComponent(r.nativeId)}${r.kind === "Workers" ? "/production" : ""}`,
           }),
     })),
-    usage: usage as Usage[],
+    usage: (usage as Usage[]).map((u) => ({ ...u, resource: aliases.get(u.resource) ?? u.resource })),
     charges: charges as Charge[],
     subscriptions: subscriptions as Subscription[],
     coverage: coverageRows,

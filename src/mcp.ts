@@ -264,7 +264,9 @@ async function call(db: D1Database, name: string, raw: unknown, now: Date): Prom
           return {
             app: a,
             name: APP_NAMES[a],
-            status: h.status,
+            // Keep the published four API states. A browser start alone is
+            // evidence of activity, not of a working backend.
+            status: h.status === "active" || h.status === "unrated" ? "idle" : h.status,
             requests: h.requests,
             serverErrors: h.errors,
             serverErrorShare: ratio(h.errorRate),
@@ -276,7 +278,7 @@ async function call(db: D1Database, name: string, raw: unknown, now: Date): Prom
         needsAttention: attention(data, app).map(({ id: _, ...item }) => item),
         ...incomplete(data),
         openIssues: issues ? { open: issues.open, acknowledged: issues.acknowledged } : "inbox not set up",
-        notes: "Requests and errors cover all users; diagnostics cover opted-in users only.",
+        notes: "Requests and errors cover all users; diagnostics cover opted-in users only. An idle API can still have browser activity.",
       };
     }
     case "get_metrics": {

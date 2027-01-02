@@ -22,7 +22,7 @@ triage issues.
 | `list_apps` | Every registered app: id, name, hostnames, collecting, what it counts and from whom, the hour of the last counted page (never the site key). For an app that lists its own events, how many of them wait for approval (`eventsWaiting`) and whether its daily limit is reached; both absent until `0012_app_events.sql` is applied | No |
 | `get_traffic` | Visitors, visits, pageviews, events, bounce rate and time in view for one app or all, with the period before, a daily or hourly series and top rows | No |
 | `get_breakdown` | One dimension in full: apps, pages, entry pages, sources, channels, campaigns, countries, browsers, systems, devices or events | No |
-| `get_health` | Status per app (healthy, degraded, failing, idle), requests, server-error and slow-request shares, opted-in diagnostics, ranked "needs attention", open issue counts | No |
+| `get_health` | API status per app (healthy, degraded, failing, idle), requests, server-error and slow-request shares, opted-in diagnostics, ranked "needs attention", open issue counts. Idle includes browser activity with no measurable backend. | No |
 | `get_metrics` | Daily requests and errors per app, response-time ranges, failure counts, top diagnostic codes | No |
 | `list_issues` | Inbox issues by status, app and category | No |
 | `get_issue` | One issue: Worker, error type, stack frames, counts, times, Cloudflare link, note, activity | No |

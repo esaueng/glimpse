@@ -16,6 +16,7 @@ export type IssueEvent = {
   category: Category;
   severity: Severity;
   service: string | null;
+  shared?: boolean;
   occurrences: number | null;
   firstSeen: string | null;
   lastSeen: string | null;
@@ -51,8 +52,9 @@ export function pick(value: unknown, paths: string[]): unknown {
   return undefined;
 }
 const time = (v: unknown): string | null => {
+  if (typeof v === "string" && /^\d{10,13}$/.test(v)) v = Number(v);
   const ms = typeof v === "number" ? (v < 1e12 ? v * 1000 : v) : typeof v === "string" ? Date.parse(v) : NaN;
-  return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null;
+  return Number.isFinite(ms) && ms > 0 && ms <= 8.64e15 ? new Date(ms).toISOString() : null;
 };
 const count = (v: unknown): number | null => {
   const n = typeof v === "string" ? Number(v) : v;
@@ -102,7 +104,12 @@ export const cloudflareIssues: Adapter = {
       "name",
     ]);
     const title = scrub(rawTitle, 200);
-    const service = scrub(
+    // Workers Issues deliveries list affected services. A shared issue must
+    // not be attributed to whichever Worker happens to appear first.
+    const services = pick(payload, ["data.issue.services"]);
+    const single = Array.isArray(services) && services.length === 1 ? services[0] : null;
+    const shared = Array.isArray(services) && services.length > 1;
+    const service = shared ? null : scrub(
       pick(payload, [
         "data.issue.script_name",
         "data.script_name",
@@ -112,9 +119,13 @@ export const cloudflareIssues: Adapter = {
         "data.service",
         "data.issue.worker",
         "data.config.name",
-      ]),
+      ]) ?? pick(single, ["name"]),
       100,
     );
+    const resolved = payload.alert_event === "ALERT_STATE_EVENT_END" ||
+      String(pick(payload, ["data.issue.status"])).toLowerCase() === "resolved" || !!pick(payload, ["data.episode.resolved_at"]);
+    // A resolution is later than the occurrence that prompted it.
+    const end = resolved ? time(pick(payload, ["data.episode.resolved_at", "data.issue.resolved_at", "ts"])) : null;
     if (!title) return { kind: "unrecognised" };
     const errorType = scrub(pick(payload, ["data.issue.error_type", "data.error_type", "data.error.name", "data.exception.name"]), 80);
     const stack = pick(payload, ["data.issue.stack", "data.stack", "data.error.stack", "data.exception.stack"]);
@@ -139,12 +150,12 @@ export const cloudflareIssues: Adapter = {
           category: security ? "security" : "error",
           severity,
           service,
-          occurrences: count(pick(payload, ["data.issue.occurrences", "data.occurrences", "data.occurrence_count", "data.count"])),
-          firstSeen: time(pick(payload, ["data.issue.first_seen", "data.first_seen", "data.episode.first_failed", "data.episode.first_fired"])),
-          lastSeen: time(pick(payload, ["data.issue.last_seen", "data.last_seen", "data.episode.last_failed", "ts"])),
+          shared,
+          occurrences: count(pick(payload, ["data.issue.count", "data.issue.occurrences", "data.occurrences", "data.occurrence_count", "data.count"])),
+          firstSeen: time(pick(payload, ["data.issue.first_observed", "data.issue.first_seen", "data.first_seen", "data.episode.first_failed", "data.episode.first_fired"])),
+          lastSeen: end ?? time(pick(payload, ["data.issue.last_observed", "data.issue.last_seen", "data.last_seen", "data.episode.last_failed", "ts"])),
           url: dashboardUrl(pick(payload, ["data.issue.url", "data.url", "data.dashboard_url", "data.link"])),
-          resolved:
-            payload.alert_event === "ALERT_STATE_EVENT_END" || !!pick(payload, ["data.episode.resolved_at"]),
+          resolved,
           detail: {
             ...(errorType ? { errorType } : {}),
             ...(frames(stack).length ? { frames: frames(stack) } : {}),

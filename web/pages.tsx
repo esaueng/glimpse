@@ -97,7 +97,7 @@ export function issueAttention(list: Awaited<ReturnType<IssuesClient["list"]>> |
   return items;
 }
 
-const statuses: AppHealth["status"][] = ["idle", "healthy", "degraded", "failing"];
+const statuses: AppHealth["status"][] = ["idle", "unrated", "active", "healthy", "degraded", "failing"];
 /** Stands in for Overview while the app registry cannot be read: health, and what needs a look. */
 export function Home({
   data,
@@ -125,7 +125,7 @@ export function Home({
     health = Object.fromEntries(
       apps.map((a) => {
         const h = appHealth(data, a);
-        return [a, h.status === "healthy" && critical.has(a) ? { ...h, status: "degraded" } : h];
+        return [a, (h.status === "healthy" || h.status === "active" || h.status === "unrated") && critical.has(a) ? { ...h, status: "degraded" } : h];
       }),
     ) as Record<BuiltinApp, AppHealth>,
     items = [...issueAttention(inbox.data), ...attention(data, app)].sort((a, b) => rank[a.severity] - rank[b.severity]);

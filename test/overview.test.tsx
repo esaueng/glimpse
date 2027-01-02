@@ -295,6 +295,15 @@ describe("one app", async () => {
     expect(words(out)).toContain("Fewer than 5 visits in this range");
     expect(out).not.toContain("Top sources");
   });
+  it("shows starts when a browser app has activity but no web or API traffic", () => {
+    const starts: Loaded = { basic: { ...health.basic, rows: [
+      { app: "openfea", day: day(1), event: "workspace_session", count: 39, level: "basic", bucket: "none" }
+    ] }, optional: { ...health.optional, rows: [] } };
+    const out = words(page("openfea", { report: never, health: starts }));
+    expect(out).toContain("App active");
+    expect(out).toMatch(/App starts 39/);
+    expect(out).not.toContain("No OpenFEA");
+  });
   it("shows requests, health and how to connect a website when it has no visits", () => {
     const out = page("openzcad", { report: never, health, app: config("openzcad", { hosts: [], lastSeen: null }) }),
       seen = words(out);

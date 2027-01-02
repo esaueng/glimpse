@@ -441,6 +441,32 @@ describe("Cloudflare collection and protected settings persistence", () => {
       /private-config|test-only-credential|DO_NOT_STORE/,
     );
   });
+  it("matches existing dashed container usage with inventory unless explicitly assigned", async () => {
+    const db = await mf.getD1Database("DB");
+    const dashed = "12345678-abcd-1234-5678-123456789abc", compact = dashed.replaceAll("-", "");
+    const resource = (id: string) => "Containers:" + id;
+    const read = async () => (await (await mf.dispatchFetch("https://example.test/_test/read")).json()) as CloudflareData;
+    try {
+      for (const id of [dashed, compact]) {
+        await db.prepare("INSERT INTO cf_resources(id,native_id,name,kind,app,active,seen_at) VALUES(?,?,?,'Containers',?,?,?)")
+          .bind(resource(id), id, id, id === compact ? "app-a" : "unassigned", Number(id === compact), now.toISOString()).run();
+      }
+      await db.prepare("INSERT INTO cf_usage VALUES('2026-10-23',?,'containerMemory',100,'byte-seconds','sum')").bind(resource(dashed)).run();
+      const data = await read();
+      expect(data.resources.some((r) => r.id === resource(dashed))).toBe(false);
+      const rows = data.usage.filter((u) => u.resource === resource(compact));
+      expect(rows).toHaveLength(1);
+      const charge = { ...(await normalizeCharges([billingRow], [period]))[0]!, family: "Containers", description: "Container Memory" };
+      expect(allocate([charge], rows, data.resources).get("app-a")).toBe(charge.cost);
+      await db.prepare("UPDATE cf_resources SET active=0 WHERE id=?").bind(resource(compact)).run();
+      expect((await read()).usage.some((u) => u.resource === resource(compact))).toBe(true);
+      await db.prepare("UPDATE cf_resources SET manual=1 WHERE id=?").bind(resource(dashed)).run();
+      expect((await read()).usage.some((u) => u.resource === resource(dashed))).toBe(true);
+    } finally {
+      await db.prepare("DELETE FROM cf_usage WHERE resource=?").bind(resource(dashed)).run();
+      await db.prepare("DELETE FROM cf_resources WHERE id IN (?,?)").bind(resource(dashed), resource(compact)).run();
+    }
+  });
   it("reconciles charges and daily counters without adding cumulative values", async () => {
     const db = await mf.getD1Database("DB");
     const before = await db

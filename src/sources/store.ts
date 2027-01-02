@@ -184,8 +184,14 @@ export async function ingest(db: D1Database, source: string, event: IssueEvent, 
         -- cannot hide an occurrence that happened after it.
         status_at=CASE WHEN ${next} <> status THEN ?2 ELSE status_at END,
         occurrences=CASE WHEN ?3 IS NULL THEN occurrences + (CASE WHEN ?1 = 1 THEN 0 ELSE 1 END) ELSE MAX(occurrences, ?3) END,
-        last_seen=CASE WHEN ?1 = 0 AND ?2 > last_seen THEN ?2 ELSE last_seen END,
-        app=COALESCE(?5,app), service=COALESCE(?6,service), category=?7, severity=?8, title=?9, detail=?10,
+        first_seen=MIN(first_seen, ?14),
+        -- Earlier deliveries without a service used receipt time. Replace that
+        -- estimate on the first attributed replay with a provider timestamp.
+        last_seen=CASE WHEN ?1 = 0 AND (?2 > last_seen OR
+          (service IS NULL AND ?6 IS NOT NULL AND ?15 = 1 AND last_seen=first_seen AND deliveries=1))
+          THEN ?2 ELSE last_seen END,
+        app=CASE WHEN ?16=1 THEN NULL ELSE COALESCE(?5,app) END,
+        service=CASE WHEN ?16=1 THEN NULL ELSE COALESCE(?6,service) END, category=?7, severity=?8, title=?9, detail=?10,
         url=COALESCE(?11,url), deliveries=deliveries+1, updated_at=?4
        WHERE source=?12 AND fingerprint=?13
        RETURNING prev_status, status`,
@@ -204,6 +210,9 @@ export async function ingest(db: D1Database, source: string, event: IssueEvent, 
       event.url,
       source,
       fingerprint,
+      event.firstSeen && event.firstSeen <= seen ? event.firstSeen : seen,
+      event.lastSeen && event.lastSeen <= at ? 1 : 0,
+      event.shared ? 1 : 0,
     )
     .first<{ prev_status: Status; status: Status }>();
   if (!row) return { id, created: false };
