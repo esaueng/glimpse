@@ -87,6 +87,12 @@ describe("the form", () => {
 });
 
 describe("the review", () => {
+  it("explains the app's visit switch instead of promising a tracker banner", () => {
+    const from = app({ id: "openfea", builtin: true, policy: presetPolicy("none") });
+    expect(words(review(from))).toContain("Only people who enable Count visits");
+    expect(words(review(from))).not.toContain("from everyone");
+    expect(words(review(from, presetPolicy("ask")))).not.toContain("Asks visitors");
+  });
   it("leaves every deletion off, and says that it cannot be undone", () => {
     const out = review(app(), presetPolicy("pages"));
     expect(out.match(/type="checkbox"/g)).toHaveLength(5);

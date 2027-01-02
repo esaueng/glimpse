@@ -234,6 +234,8 @@ describe("Privacy page", () => {
     expect(text).toContain("OpenZCAD Beta and Stable are separate apps");
     for (const id of BUILTIN_APPS) expect(text).toContain(APP_NAMES[id]);
     expect(text).toContain("Built-in apps can be paused, not deleted");
+    expect(text).toContain("only when the visitor enables Count visits");
+    expect(text).toContain("On sites with the Glimpse script");
   });
   it("says what is true of web analytics since records gave way to totals", () => {
     for (const fact of [
