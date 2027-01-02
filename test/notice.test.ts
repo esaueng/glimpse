@@ -25,6 +25,8 @@ describe("the public page", () => {
     const config = app(presetPolicy("visits"), { id, name: "<test>" });
     for (const text of [read(noticeHtml(config, NOW)), privacyText(config, "https://example.com")]) {
       expect(text).toContain("off by default");
+      expect(text).toContain("looks up your country from your IP address");
+      expect(text).toContain("Browser information tells Glimpse");
       expect(text).toContain(id === "openfea" ? "Storage → Count visits" : "Privacy & data → Count visits");
       expect(text).toContain("25 months");
       expect(text).not.toMatch(/#glimpse|from everyone|counted from everyone/i);
@@ -32,6 +34,7 @@ describe("the public page", () => {
     expect(noticeHtml(config, NOW)).not.toContain("<test>");
     expect(read(page(presetPolicy("none"), { id, collecting: false }))).toContain("Visit counting is paused");
     expect(privacyText({ ...config, policy: presetPolicy("ask") }, "")).toContain("count no app pageviews");
+    expect(privacyText({ ...config, policy: presetPolicy("pages") }, "")).not.toMatch(/looks up your country|Browser information tells/);
   });
   it("allows its own style and nothing else", () => {
     const html = page(presetPolicy("visits")),

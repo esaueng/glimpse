@@ -4,7 +4,7 @@ import "./analytics.css";
 import "./overview.css";
 import { useState, type ReactNode } from "react";
 import { previousPeriod, type AppConfig, type Overview, type OverviewApp, type Point, type Report, type Totals } from "../../src/analytics/contract";
-import { sendsAnything } from "../../src/analytics/policy";
+import { visitSetting } from "../../src/analytics/notice";
 import { isBuiltinApp } from "../../src/contract";
 import { isoDay } from "../../src/dates";
 import { TableScroll } from "../charts";
@@ -550,7 +550,7 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
       />
       {web.length === 0 && waiting.length === 0 && overview ? (
         <SetUpLine action="Open settings" onOpen={() => navigate("apps", "all")}>
-          No app counts web visitors yet. Give one a hostname and paste one script tag into its pages.
+          No app counts web visitors yet. Check the hostname and visit settings. Built-in apps need a visitor to enable Count visits.
         </SetUpLine>
       ) : (
         todo.length > 0 && (
@@ -564,12 +564,14 @@ export function AllApps({ overview, apps, health, inbox, navigate, openDay }: Co
 }
 
 /** What is missing before a built-in app counts web visitors. */
-const nextStep = (app: AppConfig) =>
-  !app.hosts.length
-    ? { text: `No website is connected. Add the hostname of ${app.name} and paste one script tag into its pages to count visitors.`, action: "Add hostname" }
-    : !app.collecting || !sendsAnything(app.policy)
-      ? { text: `Web visits of ${app.name} are not counted.`, action: "Open settings" }
-      : { text: `Waiting for the first web visit from ${app.hosts[0]}.`, action: "Get the install snippet" };
+const nextStep = (app: AppConfig) => {
+  if (!app.hosts.length) return { text: `No website is connected. Add the hostname of ${app.name}.`, action: "Add hostname" };
+  if (!app.collecting || appState(app) === "off") return { text: `Web visits of ${app.name} are not counted. Check collection and visit settings.`, action: "Open settings" };
+  const waiting = `Waiting for the first web visit from ${app.hosts[0]}.`;
+  return isBuiltinApp(app.id)
+    ? { text: `${waiting} Visitors can opt in at ${visitSetting[app.id]}.`, action: "View visit settings" }
+    : { text: waiting, action: "Get the install snippet" };
+};
 
 /** One app: its own numbers, what needs attention there, and where its visitors come from. */
 export function OneApp({ report, app, apps, health, inbox, navigate, openDay }: ContentProps & { report: Report | null; app: AppConfig }) {

@@ -29,6 +29,16 @@ const review = (from: AppConfig, to = presetPolicy("visits")) =>
   html(<Review app={from} plan={planOf(from, to, new Date("2026-12-26T12:00:00Z"))} busy={false} error="" onSave={() => {}} onBack={() => {}} />);
 
 describe("the form", () => {
+  it("previews only the opted-in root view and explains what blocks it", () => {
+    const builtIn = { id: "openfea", builtin: true };
+    const out = words(editor(builtIn));
+    expect(out).toContain("Storage → Count visits");
+    expect(out).toContain("daily visitors and visits");
+    expect(out).not.toMatch(/the careful choice|\/pricing|LinkedIn|Try it: one visit|of everyone/);
+    expect(words(editor({ ...builtIn, policy: presetPolicy("ask") }))).toContain("count no app pageviews");
+    expect(words(editor({ ...builtIn, policy: { ...presetPolicy("visits"), skip: ["/"] } }))).toContain("count no app pageviews");
+    expect(words(editor())).toContain("Ask first is the careful choice");
+  });
   it("asks every question with a labelled group of radios, one of them chosen", () => {
     const out = editor(),
       groups = [...out.matchAll(/<fieldset class="choice-row"[^>]*>(.*?)<\/fieldset>/g)].map((m) => m[1]!);
@@ -92,6 +102,7 @@ describe("the review", () => {
     expect(words(review(from))).toContain("Only people who enable Count visits");
     expect(words(review(from))).not.toContain("from everyone");
     expect(words(review(from, presetPolicy("ask")))).not.toContain("Asks visitors");
+    expect(words(review(from, presetPolicy("ask")))).toContain("Ask first blocks all app pageviews");
   });
   it("leaves every deletion off, and says that it cannot be undone", () => {
     const out = review(app(), presetPolicy("pages"));
@@ -133,6 +144,9 @@ describe("the review", () => {
 });
 
 it("says what a new key means for visitors and for the public page", () => {
+  const direct = rotateWords(app({ id: "openzcad", policy: presetPolicy("ask") }));
+  expect(direct).toContain("update the app with the new key");
+  expect(direct).not.toMatch(/paste|asked again/);
   const visits = rotateWords(app());
   expect(visits).toContain("The address of the public page changes too, so copy the privacy text again.");
   expect(visits).toContain("Visitors who switched counting off stay off.");

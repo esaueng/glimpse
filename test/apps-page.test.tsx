@@ -185,12 +185,14 @@ describe("Apps page", () => {
   it("offers no snippet before there is a hostname", () => {
     const out = page(builtinApps, { selected: "openzcad" });
     expect(out).toContain("Start with one website");
+    expect(out).not.toContain("code to paste");
     expect(out).not.toContain("&lt;script");
     expect(page([...builtinApps, app()])).not.toContain("Start with one website");
   });
   it("shows built-in consent directions instead of a second tracker", () => {
     const out = page([app({ id: "openfea", builtin: true })], { selected: "openfea" });
     expect(out).toContain("Storage → Count visits");
+    expect(out).not.toMatch(/The code for your site|link to the visitor’s switch/);
     expect(out).not.toContain("#glimpse");
     expect(out).not.toContain("&lt;script");
   });

@@ -114,11 +114,12 @@ export const visitSetting: Record<BuiltinApp, string> = {
   "openzcad-stable": "Settings → Privacy & data → Count visits",
 };
 
-function visitScope(policy: Policy): string {
-  const accepted = accept(policy, { v: 2, kind: "view", site: "", page: "/" });
-  if (!accepted.ok) return "Glimpse is set to count no app pageviews.";
+export const acceptsAppView = (policy: Policy) => accept(policy, { v: 2, kind: "view", site: "", page: "/" }).ok;
+
+export function visitScope(policy: Policy, secret = true): string {
+  if (!acceptsAppView(policy)) return "Glimpse is set to count no app pageviews.";
   const fields = ["pageviews"];
-  if (allowed(policy, "visitor", undefined)) fields.push("daily visitors and visits");
+  if (secret && allowed(policy, "visitor", undefined)) fields.push("daily visitors and visits");
   if (allowed(policy, "country", undefined)) fields.push("country");
   if (allowed(policy, "client", undefined)) fields.push("browser, operating system and device type");
   return `With permission, Glimpse counts ${and(fields)}.`;
@@ -130,8 +131,10 @@ function visitNotice(id: BuiltinApp, policy: Policy): string[] {
     `Visit counting is off by default. Turn it on or off in ${visitSetting[id]}. Versions without this switch send no web visits. This choice stays in this browser on this site. Do Not Track and Global Privacy Control pause it.${cad ? " Turning off Cloud features also pauses it. Native apps send no pageviews." : ""}`,
     "When you opt in, the web app sends one pageview for / per visible load, including the load when you opt in. No project path, query, referrer, campaign, time in view or cookies are sent.",
     visitScope(policy),
-    "Glimpse uses your IP address and browser information in memory for rate limits and does not save either.",
-    ...(allowed(policy, "visitor", undefined) ? [
+    "Glimpse uses your IP address and browser information in memory to limit requests and filter out robots. It does not save either.",
+    ...(acceptsAppView(policy) && allowed(policy, "country", undefined) ? ["Glimpse looks up your country from your IP address."] : []),
+    ...(acceptsAppView(policy) && allowed(policy, "client", undefined) ? ["Browser information tells Glimpse your browser, operating system and device type."] : []),
+    ...(acceptsAppView(policy) && allowed(policy, "visitor", undefined) ? [
       "To count daily visitors, Glimpse makes a code from the site, IP address and browser information using a daily random number and a secret key. It records the day, last five-minute time slot, visit count and whether a visit went beyond one page. The code and random number are deleted in the first hour after midnight UTC.",
     ] : []),
     `Visit totals are kept for ${RETENTION_MONTHS} months. Turning off Count visits stops future sends. Totals already counted stay. Cloudflare can restore earlier data for up to 7 or 30 days depending on the plan.`,

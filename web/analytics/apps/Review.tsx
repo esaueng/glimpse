@@ -1,6 +1,7 @@
 // The step between choosing and saving: what happens when, and what may be deleted with it.
 import { useEffect, useRef, useState } from "react";
 import { isBuiltinApp } from "../../../src/contract";
+import { visitScope } from "../../../src/analytics/notice";
 import type { AppConfig, Erasable } from "../../../src/analytics/contract";
 import { eventsToErase, type Plan, type Step } from "./plan";
 import { eraseWords, moment, upper } from "./words";
@@ -115,7 +116,8 @@ export function Review({
           {builtIn && (
             <p className="muted small">
               These settings limit what Glimpse accepts. Only people who enable Count visits send a fixed / view.
-              The app sends no referrer, campaign, time in view or tracker response. Fields set to Ask first will stay empty.
+              The app sends no referrer, campaign, time in view or tracker response. Ask first blocks all app pageviews.{" "}
+              {visitScope(plan.policy)}
             </p>
           )}
           <section>

@@ -477,6 +477,13 @@ describe("shared parts", async () => {
   it("says what to do when nothing has arrived or loading failed", () => {
     const setUp = (over: Partial<AppConfig>) => text(<SetUp apps={[with_({ lastSeen: null, ...over })]} app="studio" navigate={nothing} />);
     expect(setUp({})).toContain("Waiting for the first visit");
+    expect(setUp({})).toContain("Get the install snippet");
+    const builtIn = with_({ id: "openfea", lastSeen: null, builtin: true, policy: presetPolicy("visits") });
+    const setupApp = (app: string, list = [builtIn]) => text(<SetUp apps={list} app={app} navigate={nothing} />);
+    expect(setupApp("openfea")).toContain("Storage → Count visits");
+    expect(setupApp("all")).toContain("Count visits");
+    expect(setupApp("all")).not.toContain("script tag");
+    expect(setupApp("openfea", [{ ...builtIn, policy: presetPolicy("ask") }])).toContain("blocks even opted-in views");
     expect(setUp({ hosts: [] })).toContain("Add a hostname to Studio Website");
     expect(setUp({ collecting: false })).toContain("Collection is off");
     expect(setUp({ policy: presetPolicy("none") })).toContain("Studio Website counts nothing yet");

@@ -1,6 +1,8 @@
 // What an app's registry entry says about its collection, in words. The registry knows the hour of
 // the last counted page and nothing finer, so no text here says "now" or "live".
 import type { AppConfig } from "../../../src/analytics/contract";
+import { acceptsAppView } from "../../../src/analytics/notice";
+import { isBuiltinApp } from "../../../src/contract";
 import { FIELDS, type Policy } from "../../../src/analytics/policy";
 import { number } from "../../data";
 
@@ -16,7 +18,7 @@ const hoursSince = (iso: string, now: number) => Math.max(0, Math.floor(now / HO
 export function appState(app: AppConfig, now = Date.now()): AppState {
   if (!app.hosts.length) return "unset";
   if (!app.collecting) return "paused";
-  if (!countsPages(app.policy)) return "off";
+  if (isBuiltinApp(app.id) ? !acceptsAppView(app.policy) : !countsPages(app.policy)) return "off";
   if (!app.lastSeen) return "waiting";
   const hours = hoursSince(app.lastSeen, now);
   return hours <= 1 ? "live" : hours < QUIET_AFTER ? "receiving" : "quiet";
