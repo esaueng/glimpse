@@ -1,5 +1,5 @@
 // Fictional inbox for the public demo. In memory only: changes last until reload.
-import type { Issue, IssueDetail, IssuesClient, IssueStatus, SourceRow } from "./issues-api";
+import { issueApps, type Issue, type IssueDetail, type IssuesClient, type IssueStatus, type SourceRow } from "./issues-api";
 
 const hours = (n: number) => new Date(Date.now() - n * 3600_000).toISOString();
 const base = {
@@ -114,7 +114,7 @@ export function demoIssues(): IssuesClient {
   return {
     async list(f) {
       const scoped = issues.filter(
-        (i) => (f.app === "all" || i.app === f.app) && (!f.category || i.category === f.category),
+        (i) => (f.app === "all" || issueApps(i).includes(f.app)) && (!f.category || i.category === f.category),
       );
       const counts = { open: 0, acknowledged: 0, resolved: 0, ignored: 0 };
       for (const i of scoped) counts[i.status]++;

@@ -490,6 +490,28 @@ describe("webhook and inbox service", () => {
       .toEqual({ app: null, service: null, status: "resolved" });
   });
 
+  it("scopes one shared alert to the affected apps, retaining membership on status-only deliveries", async () => {
+    const { id, secret } = (await (await api("/api/sources", {
+      method: "POST", body: JSON.stringify({ kind: "cloudflare-issues", name: "Multi" }),
+    })).json()) as Record<string, string>;
+    const issue = { id: "many", title: "Multi-service incident", risk: "critical" };
+    const inbox = async (app: string) => (await (await api(`/api/issues?app=${app}&status=active&category=error`)).json()) as {
+      issues: { title: string; detail: { affectedApps?: string[] } }[]; counts: { open: number };
+    };
+    const before = (await inbox("openfea")).counts.open;
+    const services = ["openzcad-stable", "openfea", "openfea-api", "unknown"].map((name) => ({ name }));
+    await deliver(id, secret, { data: { issue: { ...issue, services } } });
+    await deliver(id, secret, { data: { issue } });
+    for (const app of ["all", "openfea", "openzcad-stable"]) {
+      const rows = (await inbox(app)).issues.filter((i) => i.title === issue.title);
+      expect(rows.map((i) => i.detail.affectedApps)).toEqual([["openzcad-stable", "openfea"]]);
+    }
+    expect((await inbox("openfea")).counts.open).toBe(before + 1);
+    expect((await inbox("openzcad")).issues.map((i) => i.title)).not.toContain(issue.title);
+    await deliver(id, secret, { data: { issue: { ...issue, services: [{ name: "openzcad-stable" }] } } });
+    expect((await inbox("openfea")).counts.open).toBe(before);
+  });
+
   it("ignores replays and stale end events when choosing a status", async () => {
     const { id: source, secret } = (await (
       await api("/api/sources", { method: "POST", body: JSON.stringify({ kind: "cloudflare-issues", name: "Order" }) })

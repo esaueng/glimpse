@@ -11,7 +11,7 @@ import { TableScroll } from "../charts";
 import { number, percent, type Loaded } from "../data";
 import { appHealth, attention, statusReason, type AppHealth, type Attention } from "../health";
 import { useLoader, useQueryParam } from "../hooks";
-import type { IssueList, IssuesClient } from "../issues-api";
+import { criticalApps, type IssueList, type IssuesClient } from "../issues-api";
 import { issueAttention, StatusPill } from "../pages";
 import { SortHeader, sortRows, useUrlSort, type Sortable } from "../table";
 import { AppSwatch, Skeleton } from "../ui";
@@ -88,9 +88,6 @@ export function combineSeries(apps: OverviewApp[]): Point[] {
 }
 
 export type Row = { app: AppConfig; web: OverviewApp | null; health: AppHealth | null };
-/** Apps with an open critical issue. */
-const criticalApps = (inbox: IssueList | null): ReadonlySet<string | null> =>
-  new Set(inbox?.issues.filter((i) => i.status === "open" && i.severity === "critical").map((i) => i.app));
 /** A built-in app's health; an open critical issue makes a healthy one degraded. */
 function healthOf(health: Loaded | null | undefined, id: string, critical: ReadonlySet<string | null>): AppHealth | null {
   if (!health || !isBuiltinApp(id)) return null;
@@ -347,7 +344,8 @@ const LOW = 120;
 function Requests({ list, range, head, openDay }: { list: AppHealth[]; range: { from: string; to: string }; head?: ReactNode; openDay?: (day: string) => void }) {
   const [id, setMetric] = useQueryParam("metric", ""),
     starts = list.length === 1 && list[0]!.dailyStarts.some(Boolean),
-    metric = starts && (id === "starts" || (id !== "errors" && id !== "requests" && !list[0]!.requests)) ? "starts" : id === "errors" ? "errors" : "requests",
+    preferStarts = starts && (!list[0]!.requests || list[0]!.app === "openlattice3d"),
+    metric = id === "errors" ? "errors" : id === "requests" ? "requests" : (starts && id === "starts") || preferStarts ? "starts" : "requests",
     sum = (of: (h: AppHealth) => number) => list.reduce((n, h) => n + of(h), 0),
     requests = sum((h) => h.requests),
     errors = sum((h) => h.errors),

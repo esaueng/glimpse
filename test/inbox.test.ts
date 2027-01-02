@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ago, countIssues, findIssues, issueFiltersSearch, moved, readIssueFilters, readTab, sortIssues } from "../web/inbox";
-import type { Issue } from "../web/issues-api";
+import { criticalApps, type Issue } from "../web/issues-api";
 import { demoIssues } from "../web/issues-demo";
 import { issueAttention } from "../web/pages";
 
@@ -27,6 +27,15 @@ const issue = (id: string, over: Partial<Issue> = {}): Issue => ({
 const ids = (issues: Issue[]) => issues.map((i) => i.id).join("");
 
 describe("inbox helpers", () => {
+  it("marks and filters every known app in a shared critical issue once", () => {
+    const shared = issue("s", { app: null, service: null, severity: "critical", detail: { affectedApps: ["openzcad", "openfea"] } });
+    const list = { issues: [shared], counts: { open: 1, acknowledged: 0, resolved: 0, ignored: 0 } };
+    expect(criticalApps(list)).toEqual(new Set(["openzcad", "openfea"]));
+    expect(findIssues([shared], [{ field: "apps", values: ["openfea"] }])).toEqual([shared]);
+    expect(findIssues([shared], [{ field: "apps", values: ["openzcad-stable"] }])).toEqual([]);
+    expect([...countIssues([shared], "apps")]).toEqual([["openfea", 1], ["openzcad", 1]]);
+    expect(issueAttention(list)[0]?.detail).toContain("Shared across Workers");
+  });
   it("formats time since last seen", () => {
     const now = Date.parse("2026-11-15T12:00:00Z");
     expect(ago("2026-11-15T11:59:40Z", now)).toBe("now");

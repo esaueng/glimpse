@@ -16,14 +16,14 @@ export type IssueEvent = {
   category: Category;
   severity: Severity;
   service: string | null;
-  shared?: boolean;
+  sharedServices?: string[];
   occurrences: number | null;
   firstSeen: string | null;
   lastSeen: string | null;
   url: string | null;
   /** The source reports the problem as over (for example an alert end event). */
   resolved: boolean;
-  detail: { errorType?: string; frames?: string[]; trigger?: string; risk?: string };
+  detail: { affectedApps?: string[]; errorType?: string; frames?: string[]; trigger?: string; risk?: string };
 };
 
 export type Parsed =
@@ -150,7 +150,7 @@ export const cloudflareIssues: Adapter = {
           category: security ? "security" : "error",
           severity,
           service,
-          shared,
+          ...(shared ? { sharedServices: services.map((s) => scrub(pick(s, ["name"]), 100)).filter((s): s is string => !!s) } : {}),
           occurrences: count(pick(payload, ["data.issue.count", "data.issue.occurrences", "data.occurrences", "data.occurrence_count", "data.count"])),
           firstSeen: time(pick(payload, ["data.issue.first_observed", "data.issue.first_seen", "data.first_seen", "data.episode.first_failed", "data.episode.first_fired"])),
           lastSeen: end ?? time(pick(payload, ["data.issue.last_observed", "data.issue.last_seen", "data.last_seen", "data.episode.last_failed", "ts"])),

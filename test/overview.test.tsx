@@ -304,6 +304,16 @@ describe("one app", async () => {
     expect(out).toMatch(/App starts 39/);
     expect(out).not.toContain("No OpenFEA");
   });
+  it("defaults to starts on OpenLattice3D even with historical 404 counts and permits switching", () => {
+    const data: Loaded = { basic: { ...health.basic, rows: [
+      { app: "openlattice3d", day: day(1), event: "workspace_session", count: 12, level: "basic", bucket: "none" },
+      { app: "openlattice3d", day: day(1), event: "api_request", count: 15, level: "basic", bucket: "none" },
+    ] }, optional: { ...health.optional, rows: [] } };
+    const view = () => page("openlattice3d", { report: never, health: data });
+    expect(view()).toContain('aria-pressed="true" title="Chart app starts"');
+    open("?metric=requests");
+    expect(view()).toContain('aria-pressed="true" title="Chart api requests"');
+  });
   it("shows requests, health and how to connect a website when it has no visits", () => {
     const out = page("openzcad", { report: never, health, app: config("openzcad", { hosts: [], lastSeen: null }) }),
       seen = words(out);

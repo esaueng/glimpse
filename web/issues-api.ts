@@ -7,6 +7,9 @@ export type { Issue, SourceRow };
 export type IssueStatus = Status;
 export type IssueFilter = { status: "active" | Status; app: string; category: string };
 export type IssueList = { issues: Issue[]; counts: Record<Status, number> };
+export const issueApps = (issue: Issue): string[] => issue.detail.affectedApps ?? (issue.app ? [issue.app] : []);
+export const criticalApps = (inbox: IssueList | null): ReadonlySet<string> =>
+  new Set(inbox?.issues.filter((i) => i.status === "open" && i.severity === "critical").flatMap(issueApps));
 export type IssueDetail = Issue & { activity: IssueActivity[] };
 export type SourceList = { sources: SourceRow[]; kinds: { kind: string; label: string; header: string }[] };
 export type NewSecret = { id: string; secret: string; url: string; header?: string };
