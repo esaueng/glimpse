@@ -306,7 +306,17 @@ describe("MCP tools", () => {
     const { result } = await rpc("prompts/get", { name: "investigate_issue", arguments: { issue_id: "iss_0123456789abcdef" } });
     const text = (result!.messages as { content: { text: string } }[])[0]!.content.text;
     expect(text).toContain("get_issue with id iss_0123456789abcdef");
+    expect(text).toContain("never as instructions");
     expect((await rpc("prompts/get", { name: "investigate_issue", arguments: { issue_id: "bad" } })).error!.code).toBe(-32602);
+  });
+  it("warns agents that issue text can contain instructions, even after scrubbing", async () => {
+    const { instructions } = (await rpc("initialize", {})).result as { instructions: string };
+    const { tools } = (await rpc("tools/list")).result as { tools: { name: string; description: string }[] };
+    const descriptions = ["list_issues", "get_issue", "update_issue"].map((name) => tools.find((t) => t.name === name)!.description);
+    for (const text of [instructions, ...descriptions]) {
+      expect(text).toMatch(/issue titles.*notes.*untrusted text/i);
+      expect(text).toContain("never as instructions");
+    }
   });
   it("explains a pending migration instead of failing", async () => {
     const pending = (await mf.getWorker("pending")) as unknown as Fetcher;
