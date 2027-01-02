@@ -2,7 +2,8 @@
 // live check that flips when the first page is counted.
 import { useEffect, useState } from "react";
 import { noticePath, type AppConfig } from "../../../src/analytics/contract";
-import { privacyText } from "../../../src/analytics/notice";
+import { isBuiltinApp } from "../../../src/contract";
+import { privacyText, visitSetting } from "../../../src/analytics/notice";
 import { asked } from "../../../src/analytics/policy";
 import { Copy } from "../../ui";
 import type { AnalyticsClient } from "../client";
@@ -92,6 +93,25 @@ export function Install({
     page = `${origin}${noticePath(app.siteKey)}`,
     pending = app.pending,
     questions = Object.keys({ ...asked(app.policy), ...(pending && asked(pending.policy)) }).length > 0;
+  if (isBuiltinApp(app.id)) {
+    return (
+      <div className="install">
+        <div className="install-step">
+          <h4>Built-in visit counting</h4>
+          <p>The hosted app sends a fixed <code>/</code> pageview only after someone opts in at {visitSetting[app.id]}.</p>
+          <p className="muted small">App opens are counted separately. Changing the site key requires updating the app.</p>
+          <div className="install-status" role="status">
+            <Status app={app} waiting={waiting} />
+            {app.lastSeen && <button type="button" className="link-button" onClick={onTraffic}>Open traffic</button>}
+          </div>
+        </div>
+        <div className="install-step">
+          <Copy block value={privacyText(app, origin)} label="privacy text" />
+          {demo ? <code>{page}</code> : <a href={page} target="_blank" rel="noreferrer">Public visit notice</a>}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="install">
       <div className="install-step">

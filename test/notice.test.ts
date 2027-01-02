@@ -21,6 +21,18 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const event = { who: "all" as const, says: "Someone signs up" };
 
 describe("the public page", () => {
+  it.each(["openfea", "openlattice3d", "openzcad", "openzcad-stable"])("explains %s's direct opt-in instead of the script", (id) => {
+    const config = app(presetPolicy("visits"), { id, name: "<test>" });
+    for (const text of [read(noticeHtml(config, NOW)), privacyText(config, "https://example.com")]) {
+      expect(text).toContain("off by default");
+      expect(text).toContain(id === "openfea" ? "Storage → Count visits" : "Privacy & data → Count visits");
+      expect(text).toContain("25 months");
+      expect(text).not.toMatch(/#glimpse|from everyone|counted from everyone/i);
+    }
+    expect(noticeHtml(config, NOW)).not.toContain("<test>");
+    expect(read(page(presetPolicy("none"), { id, collecting: false }))).toContain("Visit counting is paused");
+    expect(privacyText({ ...config, policy: presetPolicy("ask") }, "")).toContain("count no app pageviews");
+  });
   it("allows its own style and nothing else", () => {
     const html = page(presetPolicy("visits")),
       style = /<style>(.*?)<\/style>/s.exec(html)![1]!;

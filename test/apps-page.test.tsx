@@ -188,6 +188,12 @@ describe("Apps page", () => {
     expect(out).not.toContain("&lt;script");
     expect(page([...builtinApps, app()])).not.toContain("Start with one website");
   });
+  it("shows built-in consent directions instead of a second tracker", () => {
+    const out = page([app({ id: "openfea", builtin: true })], { selected: "openfea" });
+    expect(out).toContain("Storage → Count visits");
+    expect(out).not.toContain("#glimpse");
+    expect(out).not.toContain("&lt;script");
+  });
   it("never offers to delete a built-in app", () => {
     for (const id of BUILTIN_APPS) {
       const out = page(builtinApps, { selected: id });

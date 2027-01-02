@@ -403,6 +403,19 @@ own settings. This section describes the code with migration `0011`. Whether tha
 In one sentence: Glimpse adds each page view to daily totals and keeps no record of a visit. To count a visitor once,
 it uses a nameless code that is deleted after the day ends.
 
+### Visit counting in the four built-in apps
+
+OpenZCAD Beta and Stable, OpenFEA and OpenLattice3D have a separate **Count visits** switch.
+It starts off on each origin. A saved usage analytics preference never enables visits. Versions
+without the switch send no web visits. The app sends one fixed `/` view per visible load with
+permission, including the load on which the person opts in. It omits credentials and referrer
+and sends no project address, campaign or time in view. Do Not Track and Global Privacy Control
+pause it. OpenZCAD also requires Cloud features and a hosted web browser.
+
+The server's Visits preset accepts this message. The app controls who sends it, independently of
+the anonymous app-open counter. These four apps never load the website script and use their
+in-app switch instead of a URL fragment. The visitor code and retention rules below still apply.
+
 ### What a site can count
 
 Each line is set on the Apps page to **Everyone**, **With a yes** (only visitors who said yes) or **Never**.

@@ -1,9 +1,11 @@
 // The public page that says what a site collects, and the privacy text its owner can paste. Every
 // sentence is a promise: change one only together with the code that keeps it and docs/PRIVACY.md.
 import { CHOICE_MONTHS, OTHER, RETENTION_MONTHS, SMALL_GROUP, noticePath } from "./contract";
-import { changes, counted, fieldNames, FIELDS, sendsAnything, type Field, type Policy, type Who } from "./policy";
+import { isBuiltinApp, type BuiltinApp } from "../contract";
+import { accept, allowed, changes, counted, fieldNames, FIELDS, sendsAnything, type Field, type Policy, type Who } from "./policy";
 
 export interface NoticeApp {
+  id?: string;
   name: string;
   siteKey: string;
   /** The site's main address: its first full hostname, or "*.example.com" when it has no other. */
@@ -103,6 +105,56 @@ function history(app: NoticeApp): string {
   return `<h2>What has changed</h2>${list(entries.reverse())}`;
 }
 
+// These apps post a single fixed view after their own opt-in. They never
+// load the site script, and no tracker banner or hash switch exists there.
+export const visitSetting: Record<BuiltinApp, string> = {
+  openfea: "Project menu → Storage → Count visits",
+  openlattice3d: "OpenLattice3D menu → Privacy & data → Count visits",
+  openzcad: "Settings → Privacy & data → Count visits",
+  "openzcad-stable": "Settings → Privacy & data → Count visits",
+};
+
+function visitScope(policy: Policy): string {
+  const accepted = accept(policy, { v: 2, kind: "view", site: "", page: "/" });
+  if (!accepted.ok) return "Glimpse is set to count no app pageviews.";
+  const fields = ["pageviews"];
+  if (allowed(policy, "visitor", undefined)) fields.push("daily visitors and visits");
+  if (allowed(policy, "country", undefined)) fields.push("country");
+  if (allowed(policy, "client", undefined)) fields.push("browser, operating system and device type");
+  return `With permission, Glimpse counts ${and(fields)}.`;
+}
+
+function visitNotice(id: BuiltinApp, policy: Policy): string[] {
+  const cad = id === "openzcad" || id === "openzcad-stable";
+  return [
+    `Visit counting is off by default. Turn it on or off in ${visitSetting[id]}. Versions without this switch send no web visits. This choice stays in this browser on this site. Do Not Track and Global Privacy Control pause it.${cad ? " Turning off Cloud features also pauses it. Native apps send no pageviews." : ""}`,
+    "When you opt in, the web app sends one pageview for / per visible load, including the load when you opt in. No project path, query, referrer, campaign, time in view or cookies are sent.",
+    visitScope(policy),
+    "Glimpse uses your IP address and browser information in memory for rate limits and does not save either.",
+    ...(allowed(policy, "visitor", undefined) ? [
+      "To count daily visitors, Glimpse makes a code from the site, IP address and browser information using a daily random number and a secret key. It records the day, last five-minute time slot, visit count and whether a visit went beyond one page. The code and random number are deleted in the first hour after midnight UTC.",
+    ] : []),
+    `Visit totals are kept for ${RETENTION_MONTHS} months. Turning off Count visits stops future sends. Totals already counted stay. Cloudflare can restore earlier data for up to 7 or 30 days depending on the plan.`,
+    "The app’s daily count of opens and its optional usage analytics are separate from these web visits.",
+  ];
+}
+
+function documentHtml(name: string, out: string[]): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What ${name} counts</title>
+<style>${STYLE}</style>
+</head>
+<body><main>
+${out.filter(Boolean).join("\n")}
+</main></body>
+</html>
+`;
+}
+
 export function noticeHtml(app: NoticeApp, now: Date): string {
   const { policy } = app,
     name = esc(app.name),
@@ -116,6 +168,16 @@ export function noticeHtml(app: NoticeApp, now: Date): string {
     off = any ? FIELDS.filter((f) => policy.fields[f] === "off").map((f) => fieldNames[f].toLowerCase()) : [],
     visitor = policy.fields.visitor,
     use = uses(policy);
+  if (isBuiltinApp(app.id)) {
+    return documentHtml(name, [
+      `<h1>Web visits in ${name}</h1>`,
+      ...(!app.collecting ? ["<p><strong>Visit counting is paused.</strong></p>"] : []),
+      ...visitNotice(app.id, policy).map((paragraph) => `<p>${esc(paragraph)}</p>`),
+      ...(pending ? [`<h2>From ${date(pending.starts)}</h2><p>${esc(visitScope(pending.policy))}</p>`] : []),
+      ...(app.history.length ? ["<h2>Visit settings over time</h2>", list(app.history.slice().reverse().map((h) =>
+        `<strong>${date(h.starts)}</strong><span>${esc(visitScope(h.policy))}</span>`))] : []),
+    ]);
+  }
   const out: string[] = [
     `<h1>What ${name} counts</h1>`,
     `<p class="lead">${name} uses Glimpse to count how it is used. Glimpse keeps daily totals and no record of what a single person did.</p>`,
@@ -170,23 +232,11 @@ export function noticeHtml(app: NoticeApp, now: Date): string {
     history(app),
     `<footer>The people who run ${name} decide what is counted and can answer questions about it. This page is made from the settings that are in force.</footer>`,
   );
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>What ${name} counts</title>
-<style>${STYLE}</style>
-</head>
-<body><main>
-${out.filter(Boolean).join("\n")}
-</main></body>
-</html>
-`;
+  return documentHtml(name, out);
 }
 
 /** Paragraphs for the site's own privacy page, as plain text. `origin` is the Glimpse address. */
-export function privacyText(app: Pick<NoticeApp, "name" | "siteKey" | "policy">, origin: string): string {
+export function privacyText(app: Pick<NoticeApp, "id" | "name" | "siteKey" | "policy">, origin: string): string {
   const { name, policy } = app,
     any = sendsAnything(policy),
     // Without a detail it is an event, in the owner's own words: quoted.
@@ -197,6 +247,7 @@ export function privacyText(app: Pick<NoticeApp, "name" | "siteKey" | "policy">,
     use = uses(policy),
     link = `${origin.replace(/\/+$/, "")}${noticePath(app.siteKey)}`,
     last = `What is counted now, and what has changed: ${link}\nTo switch counting off, add #glimpse to the address of any page of this website. Global Privacy Control and Do Not Track in your browser also switch it off.`;
+  if (isBuiltinApp(app.id)) return [`Web visits in ${name}`, ...visitNotice(app.id, policy), link].join("\n\n");
   if (!any)
     return [
       `${name} has the statistics tool Glimpse built in, but it is set to count nothing.`,
