@@ -11,7 +11,7 @@ import { Events } from "./Events";
 import { planOf } from "./plan";
 import { Review } from "./Review";
 import { LiveSample } from "./LiveSample";
-import { CAREFUL, erasedWords, fieldWords, moment, presetWords, whoWords } from "./words";
+import { CAREFUL, changeWords, erasedWords, fieldWords, moment, presetWords, whoWords } from "./words";
 
 const presets = PRESETS.map((id) => ({ id, ...presetWords[id] })),
   who = WHO.map((id) => ({ id, name: whoWords[id] }));
@@ -169,7 +169,7 @@ export function PolicyEditor({
           </p>
           <ul className="plain-list small">
             {changes(base.policy, planned.policy).map((change) => (
-              <li key={change.text}>{change.text}</li>
+              <li key={change.text}>{changeWords(change, builtIn)}</li>
             ))}
           </ul>
           <button type="button" className="link-button" onClick={() => edit(draftOf(base.policy))}>
@@ -182,6 +182,7 @@ export function PolicyEditor({
           <Review
             app={base}
             plan={plan}
+            secret={secret}
             unchanged={!dirty}
             busy={busy}
             error={error}

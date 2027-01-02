@@ -1,7 +1,7 @@
 // The words of the Apps page for what a site sends: presets, fields, reasons and dates.
 import type { Purpose } from "../../../packages/glimpse/src/file";
 import type { AppConfig, Erasable, RefusalReason } from "../../../src/analytics/contract";
-import { fieldNames, presetOf, sendsAnything, type Field, type Policy, type Preset, type Who } from "../../../src/analytics/policy";
+import { fieldNames, presetOf, sendsAnything, type Change, type Field, type Policy, type Preset, type Who } from "../../../src/analytics/policy";
 import { DAY } from "../../../src/dates";
 
 export const presetWords: Record<Preset, { name: string; text: string }> = {
@@ -14,6 +14,11 @@ export const presetWords: Record<Preset, { name: string; text: string }> = {
 export const CAREFUL = "For visitors in the EU, UK or Switzerland, Ask first is the careful choice.";
 
 export const whoWords: Record<Who, string> = { all: "Everyone", ask: "With a yes", off: "Never" };
+/** Keep event descriptions and page rules verbatim. Only field labels describe app consent. */
+export const changeWords = ({ item, text }: Change, builtIn: boolean) =>
+  builtIn && Object.hasOwn(fieldNames, item)
+    ? text.replaceAll("from everyone", "on opted-in views").replaceAll("only with a yes", "tracker only")
+    : text;
 export const fieldWords: Record<Field, string> = {
   page: "The address on your site, such as /pricing. Never what follows a “?”, except campaign labels.",
   source: "The website a visit came from, such as google.com. Never which page there.",

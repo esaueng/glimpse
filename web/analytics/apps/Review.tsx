@@ -4,18 +4,14 @@ import { isBuiltinApp } from "../../../src/contract";
 import { visitScope } from "../../../src/analytics/notice";
 import type { AppConfig, Erasable } from "../../../src/analytics/contract";
 import { eventsToErase, type Plan, type Step } from "./plan";
-import { eraseWords, moment, upper } from "./words";
+import { changeWords, eraseWords, moment, upper } from "./words";
 
 function Changes({ step, builtIn }: { step: Step; builtIn: boolean }) {
   return (
     <>
       <ul className="plain-list">
         {step.changes.map((change) => (
-          <li key={change.text}>
-            {builtIn && !change.item.startsWith("event:")
-              ? change.text.replaceAll("from everyone", "on received views").replaceAll("only with a yes", "requires a tracker response")
-              : change.text}
-          </li>
+          <li key={change.text}>{changeWords(change, builtIn)}</li>
         ))}
       </ul>
       {!builtIn && step.sentences.length > 0 && (
@@ -35,6 +31,7 @@ function Changes({ step, builtIn }: { step: Step; builtIn: boolean }) {
 export function Review({
   app,
   plan,
+  secret,
   unchanged = false,
   busy,
   error,
@@ -43,6 +40,7 @@ export function Review({
 }: {
   app: AppConfig;
   plan: Plan;
+  secret: boolean;
   /** Nothing is saved but the deletion of what was switched off earlier. */
   unchanged?: boolean;
   busy: boolean;
@@ -117,7 +115,7 @@ export function Review({
             <p className="muted small">
               These settings limit what Glimpse accepts. Only people who enable Count visits send a fixed / view.
               The app sends no referrer, campaign, time in view or tracker response. Ask first blocks all app pageviews.{" "}
-              {visitScope(plan.policy)}
+              {visitScope(plan.policy, secret)}
             </p>
           )}
           <section>

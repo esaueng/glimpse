@@ -25,8 +25,8 @@ const editor = (over: Partial<AppConfig> = {}, secret = true) =>
   html(
     <PolicyEditor client={{ origin: "https://glimpse.example.com" } as AnalyticsClient} app={app(over)} secret={secret} onChanged={() => {}} onApps={() => {}} />,
   );
-const review = (from: AppConfig, to = presetPolicy("visits")) =>
-  html(<Review app={from} plan={planOf(from, to, new Date("2026-12-26T12:00:00Z"))} busy={false} error="" onSave={() => {}} onBack={() => {}} />);
+const review = (from: AppConfig, to = presetPolicy("visits"), secret = true) =>
+  html(<Review app={from} plan={planOf(from, to, new Date("2026-12-26T12:00:00Z"))} secret={secret} busy={false} error="" onSave={() => {}} onBack={() => {}} />);
 
 describe("the form", () => {
   it("previews only the opted-in root view and explains what blocks it", () => {
@@ -97,6 +97,16 @@ describe("the form", () => {
 });
 
 describe("the review", () => {
+  it("keeps app permission labels on scheduled changes and checks the visitor secret in review", () => {
+    const from = app({ id: "openfea", builtin: true, policy: presetPolicy("none") });
+    const pending = { policy: presetPolicy("visits"), starts: "2026-12-27T00:00:00Z" };
+    const scheduled = words(editor({ ...from, pending }));
+    expect(scheduled).toContain("Country: on opted-in views, was never");
+    expect(scheduled).not.toContain("from everyone");
+    expect(words(editor({ policy: from.policy, pending }))).toContain("Country: from everyone, was never");
+    expect(words(review(from, pending.policy, false))).not.toContain("daily visitors and visits");
+    expect(words(review(from, pending.policy, true))).toContain("daily visitors and visits");
+  });
   it("explains the app's visit switch instead of promising a tracker banner", () => {
     const from = app({ id: "openfea", builtin: true, policy: presetPolicy("none") });
     expect(words(review(from))).toContain("Only people who enable Count visits");
@@ -129,7 +139,7 @@ describe("the review", () => {
   });
   it("only deletes where nothing changes, and not before something is chosen", () => {
     const from = app({ policy: presetPolicy("pages") }),
-      out = html(<Review app={from} plan={planOf(from, from.policy)} unchanged busy={false} error="" onSave={() => {}} onBack={() => {}} />);
+      out = html(<Review app={from} plan={planOf(from, from.policy)} secret unchanged busy={false} error="" onSave={() => {}} onBack={() => {}} />);
     expect(out).toMatch(/<button type="submit" class="primary" disabled="">Delete<\/button>/);
     expect(words(out)).not.toMatch(/Applies now|Check before you save/);
     expect(words(out)).toContain("Deleting cannot be undone");
