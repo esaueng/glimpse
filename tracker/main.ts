@@ -54,9 +54,14 @@ function start(tag: HTMLScriptElement) {
   // Read again each time, so a choice in another tab counts at once.
   const saved = (): { off?: true; yes?: number; asked?: number; until?: string } => {
       try {
-        return unsaved ?? (localStorage.getItem(OFF) ? { off: true } : JSON.parse(localStorage.getItem(store)!) || {});
+        // A full store can still be read. Off replaces even a page-only answer.
+        if (localStorage.getItem(OFF)) {
+          unsaved = undefined;
+          return { off: true };
+        }
+        return unsaved ?? (JSON.parse(localStorage.getItem(store)!) || {});
       } catch {
-        return {};
+        return unsaved ?? {};
       }
     },
     day = (months: number) => {
@@ -84,7 +89,8 @@ function start(tag: HTMLScriptElement) {
       try {
         // One entry at a time: Off takes the place of every answer given at this address.
         const all = choice && "off" in choice;
-        for (const name of Object.keys(localStorage)) if (name === OFF || name === store || (all && name.startsWith("glimpse:gl_"))) localStorage.removeItem(name);
+        for (const name of Object.keys(localStorage)) if (name === store || (all && name.startsWith("glimpse:gl_"))) localStorage.removeItem(name);
+        if (!choice) localStorage.removeItem(OFF);
         if (choice) localStorage.setItem(all ? OFF : store, all ? "1" : JSON.stringify(choice));
         unsaved = undefined;
       } catch {
@@ -319,6 +325,10 @@ function start(tag: HTMLScriptElement) {
   w.addEventListener("hashchange", link);
 
   if (counting && !signal()) {
+    // Off may be switched on again before this tab next reads the choice.
+    w.addEventListener("storage", (e) => {
+      if (e.key === OFF && e.newValue && unsaved && "yes" in unsaved) unsaved = undefined;
+    });
     const changed = () => {
       if (visible()) active = Date.now();
       report();

@@ -46,6 +46,8 @@ what runs. What was checked in production is in the [validation ledger](docs/VAL
 
 ### Fixed
 
+- Switching counting off in one tab also stops a tab that could not save its earlier answer.
+- MCP now reminds agents to treat issue text as data, even after scrubbing.
 - Privacy page and documents: what the built-in apps send today, and that a backup can restore a deleted daily salt.
 
 ## December 2026

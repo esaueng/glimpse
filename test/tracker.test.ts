@@ -548,6 +548,38 @@ describe("the visitor's choice", () => {
     expect(t.sent).toHaveLength(1);
   });
 
+  it("honours Off from another tab even when this page could not save its answer", () => {
+    const storage = new Map<string, string>(),
+      p = policy({ events: { signup: { who: "ask", says: "Sign-ups" } }, since: { ...ASK.since, "event:signup": 1 } }, "ask"),
+      tab = load({ policy: p, storage, full: true }),
+      other = load({ policy: p, storage, key: "gl_ffeeddccbbaa9988" });
+    tab.press("Yes");
+    expect([storage.size, tab.glimpse.choice(), tab.kinds()]).toEqual([0, "yes", ["view"]]);
+
+    expect(other.glimpse.off()).toBe(true);
+    tab.push("/next");
+    tab.glimpse.count("signup");
+    tab.pass(4 * MINUTE);
+    expect(tab.kinds()).toEqual(["view"]);
+    expect(tab.glimpse.choice()).toBe("off");
+    expect(tab.glimpse.allow()).toBe(false);
+    expect(storage.get(OFF)).toBe("1");
+
+    // Turning counting back on cannot restore the old yes.
+    expect(other.glimpse.on()).toBe(true);
+    tab.push("/again");
+    expect([tab.glimpse.choice(), tab.kinds()]).toEqual(["ask", ["view"]]);
+  });
+
+  it("forgets a page-only yes when another tab switches off and back on between views", () => {
+    const tab = load({ policy: ASK, full: true });
+    tab.press("Yes");
+    tab.fire("window", "storage", { key: OFF, newValue: "1" });
+    tab.fire("window", "storage", { key: OFF, newValue: null });
+    tab.push("/next");
+    expect([tab.glimpse.choice(), tab.paths()]).toEqual(["ask", ["/"]]);
+  });
+
   it("keeps a choice for the page when the browser does not store it, and says so", () => {
     for (const options of [{ storage: "blocked" }, { full: true }] satisfies Options[]) {
       const t = load(options);
